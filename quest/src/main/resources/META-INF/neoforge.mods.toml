@@ -28,7 +28,7 @@ Module Shop 附属模组：双层积分赛季通行证（免费基础线 + 星�
 [[dependencies.module_shop_quest]]
     modId="module_shop"
     type="required"
-    versionRange="[1.1.0,)"
+    versionRange="${module_shop_version_range}"
     ordering="AFTER"
     side="BOTH"
 

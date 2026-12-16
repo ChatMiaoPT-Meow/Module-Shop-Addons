@@ -18,8 +18,33 @@ import net.minecraft.world.item.ItemStack;
  * 客户端快照缓存与 OP 可视化配置工作区副本。
  */
 public final class QuestClientState {
-    public record RewardView(long money, long points, List<ItemStack> items) {
-        public static final RewardView EMPTY = new RewardView(0L, 0L, List.of());
+    public record RewardView(long money, long points, List<ItemStack> items, List<Integer> itemCounts) {
+        public static final RewardView EMPTY = new RewardView(0L, 0L, List.of(), List.of());
+
+        public RewardView(long money, long points, List<ItemStack> items) {
+            this(money, points, items, defaultCounts(items));
+        }
+
+        private static List<Integer> defaultCounts(List<ItemStack> items) {
+            if (items == null || items.isEmpty()) {
+                return List.of();
+            }
+            List<Integer> counts = new ArrayList<>(items.size());
+            for (ItemStack st : items) {
+                counts.add(st == null ? 1 : Math.max(1, st.getCount()));
+            }
+            return Collections.unmodifiableList(counts);
+        }
+
+        public int countAt(int index) {
+            if (itemCounts != null && index >= 0 && index < itemCounts.size()) {
+                return Math.max(1, itemCounts.get(index));
+            }
+            if (items != null && index >= 0 && index < items.size()) {
+                return Math.max(1, items.get(index).getCount());
+            }
+            return 1;
+        }
 
         public boolean hasAny() {
             return money > 0L || points > 0L || !items.isEmpty();
@@ -97,6 +122,7 @@ public final class QuestClientState {
     private static long nextWeeklyResetSec = 0L;
     private static boolean isOp = false;
     private static long walletBalance = 0L;
+    private static String currencyName = "星币";
 
     private static String seasonId = "";
     private static String seasonName = "";
@@ -176,6 +202,7 @@ public final class QuestClientState {
         onlineRows = List.of();
         deluxeReward = RewardView.EMPTY;
         totalClaimable = 0;
+        currencyName = "星币";
         bannerMessage = "";
         bannerExpireMs = 0L;
     }
@@ -270,6 +297,8 @@ public final class QuestClientState {
         nextWeeklyResetSec = root.getLong("nextWeeklyResetSec");
         isOp = root.getBoolean("isOp");
         walletBalance = root.getLong("walletBalance");
+        String cName = root.getString("currencyName");
+        currencyName = (cName == null || cName.isBlank()) ? "星币" : cName;
 
         seasonId = root.getString("seasonId");
         seasonName = root.getString("seasonName");
@@ -420,15 +449,26 @@ public final class QuestClientState {
         long points = t.getLong("points");
         ListTag itemsTag = t.getList("items", Tag.TAG_COMPOUND);
         List<ItemStack> stacks = new ArrayList<>(itemsTag.size());
+        List<Integer> counts = new ArrayList<>(itemsTag.size());
         if (regs != null) {
             for (int i = 0; i < itemsTag.size(); i++) {
-                ItemStack parsed = ItemStack.parseOptional(regs, itemsTag.getCompound(i));
+                CompoundTag entry = itemsTag.getCompound(i);
+                ItemStack parsed;
+                int realCount;
+                if (entry.contains("stack", Tag.TAG_COMPOUND)) {
+                    parsed = ItemStack.parseOptional(regs, entry.getCompound("stack"));
+                    realCount = Math.max(1, entry.contains("realCount") ? entry.getInt("realCount") : parsed.getCount());
+                } else {
+                    parsed = ItemStack.parseOptional(regs, entry);
+                    realCount = Math.max(1, parsed.getCount());
+                }
                 if (!parsed.isEmpty()) {
                     stacks.add(parsed);
+                    counts.add(realCount);
                 }
             }
         }
-        return new RewardView(money, points, Collections.unmodifiableList(stacks));
+        return new RewardView(money, points, Collections.unmodifiableList(stacks), Collections.unmodifiableList(counts));
     }
 
     public static boolean received() { return received; }
@@ -436,6 +476,7 @@ public final class QuestClientState {
     public static String zoneId() { return zoneId; }
     public static boolean isOp() { return isOp; }
     public static long walletBalance() { return walletBalance; }
+    public static String currencyName() { return currencyName; }
     public static String seasonId() { return seasonId; }
     public static String seasonName() { return seasonName; }
     public static long seasonPoints() { return seasonPoints; }

@@ -10,8 +10,7 @@ import cn.autoforged.module_shop_quest.config.ConfigModels.RewardBundleSpec;
 import cn.autoforged.module_shop_quest.config.ConfigModels.SeasonPassConfig;
 import cn.autoforged.module_shop_quest.config.ConfigModels.TaskTarget;
 import cn.autoforged.module_shop_quest.config.QuestDataConfig;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
+import cn.autoforged.module_shop_quest.network.ChunkedPayloadCodec;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -22,8 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.zip.GZIPInputStream;
-import java.util.zip.GZIPOutputStream;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -184,26 +181,27 @@ public final class QuestSavedData extends SavedData {
         return root;
     }
 
-    /** 规避 NBT StringTag 65535 字节硬上限：大 JSON 统一以 GZIP ByteArray 落盘并兼容读取旧字段。 */
+    /** 规避 NBT StringTag 65535 字节硬上限：超长文本仅以 GZIP ByteArray 落盘、旧字符串键置空，并兼容读取旧字段。 */
     public static void writeLargeString(CompoundTag root, String legacyKey, String gzipKey, String value) {
         String safe = value == null ? "" : value;
         if (safe.isEmpty()) {
             root.putString(legacyKey, "");
+            root.remove(gzipKey);
             return;
         }
         byte[] utf8 = safe.getBytes(StandardCharsets.UTF_8);
-        try (ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.min(utf8.length, 4096));
-             GZIPOutputStream gzip = new GZIPOutputStream(baos)) {
-            gzip.write(utf8);
-            gzip.finish();
-            root.putByteArray(gzipKey, baos.toByteArray());
-            // 仅在安全长度内同步保留 legacyKey，超长配置绝不写入超限 StringTag
-            root.putString(legacyKey, utf8.length <= SAFE_NBT_STRING_BYTES ? safe : "");
+        if (utf8.length <= SAFE_NBT_STRING_BYTES) {
+            root.putString(legacyKey, safe);
+            root.remove(gzipKey);
+            return;
+        }
+        try {
+            root.putByteArray(gzipKey, ChunkedPayloadCodec.gzipCompress(utf8));
+            // 超长配置绝不写入超限 StringTag，防止 DataOutputStream.writeUTF 抛 UTFDataFormatException 回档
+            root.putString(legacyKey, "");
         } catch (Exception e) {
             QuestMod.LOGGER.warn("[{}] 压缩存档字段 {} 失败：{}", QuestMod.MODID, gzipKey, e.getMessage());
-            if (utf8.length <= SAFE_NBT_STRING_BYTES) {
-                root.putString(legacyKey, safe);
-            }
+            root.putString(legacyKey, "");
         }
     }
 
@@ -211,14 +209,8 @@ public final class QuestSavedData extends SavedData {
         if (root.contains(gzipKey, Tag.TAG_BYTE_ARRAY)) {
             byte[] compressed = root.getByteArray(gzipKey);
             if (compressed.length > 0) {
-                try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(compressed));
-                     ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-                    byte[] buf = new byte[4096];
-                    int read;
-                    while ((read = gis.read(buf)) >= 0) {
-                        out.write(buf, 0, read);
-                    }
-                    return out.toString(StandardCharsets.UTF_8);
+                try {
+                    return ChunkedPayloadCodec.gunzipString(compressed, ChunkedPayloadCodec.MAX_S2C_DECOMPRESSED_BYTES);
                 } catch (Exception e) {
                     QuestMod.LOGGER.warn("[{}] 解压存档字段 {} 失败，尝试回退读取旧字段：{}", QuestMod.MODID, gzipKey, e.getMessage());
                 }
@@ -585,10 +577,33 @@ public final class QuestSavedData extends SavedData {
             ListTag itemsTag = new ListTag();
             if (fallbackReward != null && fallbackReward.items != null) {
                 for (ItemRewardSpec item : fallbackReward.items) {
+                    if (item == null) {
+                        continue;
+                    }
                     CompoundTag it = new CompoundTag();
                     it.putString("item", item.item == null ? "" : item.item);
                     it.putInt("count", item.count);
                     it.putString("customName", item.customName == null ? "" : item.customName);
+                    if (item.componentsSnbt != null && !item.componentsSnbt.isEmpty()) {
+                        writeLargeString(it, "componentsSnbt", "componentsSnbtGz", item.componentsSnbt);
+                    }
+                    if (item.stackNbtBase64 != null && !item.stackNbtBase64.isEmpty()) {
+                        writeLargeString(it, "stackNbtBase64", "stackNbtBase64Gz", item.stackNbtBase64);
+                    }
+                    if (item.snbtHash != null && !item.snbtHash.isEmpty()) {
+                        it.putString("snbtHash", item.snbtHash);
+                    }
+                    if (item.enchantments != null && !item.enchantments.isEmpty()) {
+                        CompoundTag enchTag = new CompoundTag();
+                        for (Map.Entry<String, Integer> e : item.enchantments.entrySet()) {
+                            if (e.getKey() != null && !e.getKey().isBlank() && e.getValue() != null && e.getValue() > 0) {
+                                enchTag.putInt(e.getKey(), e.getValue());
+                            }
+                        }
+                        if (!enchTag.isEmpty()) {
+                            it.put("enchantments", enchTag);
+                        }
+                    }
                     itemsTag.add(it);
                 }
             }
@@ -623,7 +638,20 @@ public final class QuestSavedData extends SavedData {
             ListTag itemsTag = t.getList("rItems", Tag.TAG_COMPOUND);
             for (int i = 0; i < itemsTag.size(); i++) {
                 CompoundTag it = itemsTag.getCompound(i);
-                items.add(new ItemRewardSpec(it.getString("item"), it.getInt("count"), it.getString("customName")));
+                ItemRewardSpec spec = new ItemRewardSpec(it.getString("item"), it.getInt("count"), it.getString("customName"));
+                spec.componentsSnbt = readLargeString(it, "componentsSnbt", "componentsSnbtGz");
+                spec.stackNbtBase64 = readLargeString(it, "stackNbtBase64", "stackNbtBase64Gz");
+                spec.snbtHash = it.getString("snbtHash");
+                if (it.contains("enchantments", Tag.TAG_COMPOUND)) {
+                    CompoundTag enchTag = it.getCompound("enchantments");
+                    for (String k : enchTag.getAllKeys()) {
+                        int lvl = enchTag.getInt(k);
+                        if (lvl > 0) {
+                            spec.enchantments.put(k, lvl);
+                        }
+                    }
+                }
+                items.add(spec);
             }
             q.fallbackReward = new RewardBundleSpec(t.getLong("rMoney"), t.getLong("rPoints"), items);
             return q;

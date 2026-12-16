@@ -37,6 +37,22 @@ public final class QuestMod {
     public static final Logger LOGGER = LoggerFactory.getLogger(MODID);
 
     public QuestMod(IEventBus modBus, ModContainer container) {
+        boolean apiOk;
+        String apiDesc;
+        try {
+            apiOk = ApiVersion.atLeast(1, 5);
+            apiDesc = ApiVersion.describe();
+        } catch (LinkageError e) {
+            throw new IllegalStateException(
+                    "星途纪行附属需要 Module-Shop >= 1.8.0 或 Module-Shop-Eco >= 2.7.0（API >= 1.5.0），"
+                            + "当前主模组版本过旧（缺少 ApiVersion.atLeast），请升级主模组后再启动。",
+                    e);
+        }
+        if (!apiOk) {
+            throw new IllegalStateException(
+                    "星途纪行附属需要 Module-Shop >= 1.8.0 或 Module-Shop-Eco >= 2.7.0（API >= 1.5.0），当前版本："
+                            + apiDesc);
+        }
         container.registerConfig(ModConfig.Type.COMMON, QuestTomlConfig.SPEC);
 
         modBus.addListener(this::onCommonSetup);

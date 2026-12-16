@@ -127,7 +127,8 @@ public final class RedPacketState {
         if (waiting) {
             return false;
         }
-        Component error = validate(currencyName(fallbackCurrency), knownBalance, true);
+        String cur = fallbackCurrency != null && !fallbackCurrency.isEmpty() ? fallbackCurrency : currencyName("");
+        Component error = validate(cur, knownBalance, true);
         if (error != null) {
             showError(error);
             return false;

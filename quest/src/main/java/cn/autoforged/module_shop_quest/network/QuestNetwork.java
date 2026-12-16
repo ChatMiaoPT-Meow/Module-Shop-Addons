@@ -150,9 +150,14 @@ public final class QuestNetwork {
         try {
             EncodedPayload encoded = encodeTagCompressedWithStats(tag);
             List<byte[]> chunks = splitChunks(encoded.compressed(), MAX_S2C_CHUNK_BYTES);
-            if (encoded.rawBytes() >= 32 * 1024 || chunks.size() > 1) {
+            if (chunks.size() > 1 || encoded.compressed().length >= 128 * 1024) {
                 QuestMod.LOGGER.info(
-                        "[{}] S2C 大载荷传输诊断（player={}, type={}）：raw={}B -> gzip={}B, chunks={}",
+                        "[{}] S2C 大载荷分片传输（player={}, type={}）：raw={}B -> gzip={}B, chunks={}",
+                        QuestMod.MODID, player.getGameProfile().getName(), tag.getString("type"),
+                        encoded.rawBytes(), encoded.compressed().length, chunks.size());
+            } else if (encoded.rawBytes() >= 32 * 1024) {
+                QuestMod.LOGGER.debug(
+                        "[{}] S2C 压缩传输诊断（player={}, type={}）：raw={}B -> gzip={}B, chunks={}",
                         QuestMod.MODID, player.getGameProfile().getName(), tag.getString("type"),
                         encoded.rawBytes(), encoded.compressed().length, chunks.size());
             }
@@ -210,10 +215,18 @@ public final class QuestNetwork {
 
     public static void sendActionResult(ServerPlayer player, boolean ok, String messageOrKey,
                                         String soundKind, boolean includeSnapshot) {
+        sendActionResult(player, ok, messageOrKey, "", soundKind, includeSnapshot);
+    }
+
+    public static void sendActionResult(ServerPlayer player, boolean ok, String messageOrKey, String messageArg,
+                                        String soundKind, boolean includeSnapshot) {
         CompoundTag out = new CompoundTag();
         out.putString("type", "action_result");
         out.putBoolean("ok", ok);
         out.putString("message", messageOrKey == null ? "" : messageOrKey);
+        if (messageArg != null && !messageArg.isBlank()) {
+            out.putString("messageArg", messageArg);
+        }
         out.putString("sound", soundKind == null ? "" : soundKind);
         if (includeSnapshot) {
             out.put("snapshot", QuestManager.buildSnapshotTag(player));

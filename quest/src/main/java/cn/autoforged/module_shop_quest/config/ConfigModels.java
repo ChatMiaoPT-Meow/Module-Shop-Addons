@@ -1,5 +1,14 @@
 package cn.autoforged.module_shop_quest.config;
 
+import com.google.gson.JsonDeserializationContext;
+import com.google.gson.JsonDeserializer;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonSerializationContext;
+import com.google.gson.JsonSerializer;
+import com.google.gson.annotations.JsonAdapter;
+import com.google.gson.annotations.SerializedName;
+import java.lang.reflect.Type;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -16,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 
@@ -28,11 +38,38 @@ public final class ConfigModels {
 
     // ================================================================ 通用奖励模型
 
+    /**
+     * 兼容 JSON 字符串与 JSON 对象格式的 SNBT 读取器：
+     * 第三方配置写成 {@code "nbt": {"GunId":"tacz:ak47"}} 时自动转成 JSON/SNBT 字符串，绝不炸毁整份配置。
+     */
+    public static final class FlexibleSnbtDeserializer implements JsonSerializer<String>, JsonDeserializer<String> {
+        @Override
+        public JsonElement serialize(String src, Type typeOfSrc, JsonSerializationContext context) {
+            return new JsonPrimitive(src == null ? "" : src);
+        }
+
+        @Override
+        public String deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) {
+            if (json == null || json.isJsonNull()) {
+                return "";
+            }
+            if (json.isJsonPrimitive()) {
+                return json.getAsString();
+            }
+            return json.toString();
+        }
+    }
+
     public static final class ItemRewardSpec {
         public String item = "minecraft:emerald";
         public int count = 1;
         public String customName = "";
         public Map<String, Integer> enchantments = new LinkedHashMap<>();
+        @SerializedName(value = "componentsSnbt", alternate = {"nbt", "components", "tag"})
+        @JsonAdapter(FlexibleSnbtDeserializer.class)
+        public String componentsSnbt = "";
+        public String stackNbtBase64 = "";
+        public String snbtHash = "";
 
         public ItemRewardSpec() {
         }
@@ -46,6 +83,66 @@ public final class ConfigModels {
             this.item = item;
             this.count = count;
             this.customName = customName == null ? "" : customName;
+        }
+
+        public static String computeSnbtHash(String item, String componentsSnbt) {
+            String i = item == null ? "" : item.trim();
+            String s = componentsSnbt == null ? "" : componentsSnbt.trim();
+            return Integer.toHexString(Objects.hash(i, s));
+        }
+
+        public boolean shouldUseBase64() {
+            if (stackNbtBase64 == null || stackNbtBase64.isBlank()) {
+                return false;
+            }
+            if (snbtHash != null && !snbtHash.isBlank()) {
+                return snbtHash.equals(computeSnbtHash(item, componentsSnbt));
+            }
+            return componentsSnbt == null || componentsSnbt.isBlank();
+        }
+
+        public ItemRewardSpec copy() {
+            return copyWithCount(this.count);
+        }
+
+        public ItemRewardSpec copyWithCount(int newCount) {
+            ItemRewardSpec c = new ItemRewardSpec(
+                    this.item == null ? "" : this.item,
+                    newCount,
+                    this.customName == null ? "" : this.customName
+            );
+            if (this.enchantments != null && !this.enchantments.isEmpty()) {
+                c.enchantments.putAll(this.enchantments);
+            }
+            c.componentsSnbt = this.componentsSnbt == null ? "" : this.componentsSnbt;
+            c.stackNbtBase64 = this.stackNbtBase64 == null ? "" : this.stackNbtBase64;
+            c.snbtHash = this.snbtHash == null ? "" : this.snbtHash;
+            return c;
+        }
+
+        public boolean sameStackTemplate(ItemRewardSpec other) {
+            if (other == null) {
+                return false;
+            }
+            if (!safeTrim(this.item).equals(safeTrim(other.item))) {
+                return false;
+            }
+            if (!safeTrim(this.componentsSnbt).equals(safeTrim(other.componentsSnbt))) {
+                return false;
+            }
+            if (!safeTrim(this.stackNbtBase64).equals(safeTrim(other.stackNbtBase64))) {
+                return false;
+            }
+            if (!safeTrim(this.customName).equals(safeTrim(other.customName))) {
+                return false;
+            }
+            Map<String, Integer> a = this.enchantments == null ? Collections.emptyMap() : this.enchantments;
+            Map<String, Integer> b = other.enchantments == null ? Collections.emptyMap() : other.enchantments;
+            return a.equals(b);
+        }
+
+        private static String safeTrim(String s) {
+            return s == null ? "" : s.trim();
         }
     }
 
@@ -543,18 +640,29 @@ public final class ConfigModels {
 
     /**
      * 通用目标匹配：支持通配符（空 / {@code *}）、管道多选（{@code a|b}）、标签匹配（{@code #namespace:tag}）、
-     * 完整注册名精确匹配（含 {@code :}）以及旧版子串匹配（如 {@code _ore}）。
+     * 完整注册名精确匹配（含 {@code :}）、子类型限定匹配（如 {@code tacz:modern_kinetic_gun{GunId:"tacz:ak47"}}）
+     * 以及旧版子串匹配（如 {@code _ore}）。
      */
     public static boolean matchesTargetPattern(String pattern, String actualKey, Set<String> actualTags) {
+        return matchesTargetPattern(pattern, actualKey, actualTags, null);
+    }
+
+    public static boolean matchesTargetPattern(String pattern, String actualKey, Set<String> actualTags,
+                                               Map<String, String> actualProps) {
         if (isWildcardPattern(pattern)) {
             return true;
         }
-        String actual = actualKey == null ? "" : actualKey.trim().toLowerCase(Locale.ROOT);
-        for (String rawToken : pattern.toLowerCase(Locale.ROOT).split("\\|")) {
-            String t = rawToken.trim();
-            if (t.isEmpty()) {
+        String rawActual = actualKey == null ? "" : actualKey.trim();
+        String actualBase = extractBaseTargetId(rawActual).toLowerCase(Locale.ROOT);
+        String actualFull = rawActual.toLowerCase(Locale.ROOT);
+        Map<String, String> mergedProps = null;
+
+        for (String rawToken : pattern.split("\\|")) {
+            String tOrig = rawToken.trim();
+            if (tOrig.isEmpty()) {
                 continue;
             }
+            String t = tOrig.toLowerCase(Locale.ROOT);
             if ("*".equals(t)) {
                 return true;
             }
@@ -577,24 +685,314 @@ public final class ConfigModels {
                         }
                     }
                 }
-                if (!actual.isEmpty() && (actual.equals(t) || actual.equals(tagId))) {
+                if (!actualBase.isEmpty() && (actualBase.equals(t) || actualBase.equals(tagId))) {
                     return true;
                 }
                 continue;
             }
-            if (actual.isEmpty()) {
+            if (actualBase.isEmpty() && actualFull.isEmpty()) {
                 continue;
             }
+
+            int braceIdx = tOrig.indexOf('{');
+            if (braceIdx >= 0 && tOrig.endsWith("}")) {
+                String patBase = tOrig.substring(0, braceIdx).trim().toLowerCase(Locale.ROOT);
+                Map<String, String> reqProps = parseSubtypeProps(tOrig);
+                if (!patBase.isEmpty() && !actualBase.equals(patBase)) {
+                    continue;
+                }
+                if (reqProps.isEmpty()) {
+                    if (actualBase.equals(patBase)) {
+                        return true;
+                    }
+                    continue;
+                }
+                if (mergedProps == null) {
+                    mergedProps = mergeActualSubtypeProps(rawActual, actualProps);
+                }
+                if (matchesSubtypeProps(reqProps, mergedProps)) {
+                    return true;
+                }
+                continue;
+            }
+
             if (t.contains(":")) {
-                // 带命名空间的完整注册名按精确匹配（若实际值为带空格的商店流水描述则允许包含匹配）
-                if (actual.equals(t) || (actual.indexOf(' ') >= 0 && actual.contains(t))) {
+                // 带命名空间的完整注册名按精确匹配（允许忽略实际值尾部的子类型花括号，或兼容带空格的商店流水描述）
+                if (actualBase.equals(t) || actualFull.equals(t)
+                        || (actualFull.indexOf(' ') >= 0 && actualFull.contains(t))) {
                     return true;
                 }
-            } else if (actual.equals(t) || actual.contains(t)) {
+            } else if (actualBase.equals(t) || actualBase.contains(t)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** 提取目标串中去除 {@code {...}} 子类型子句后的基础注册名。 */
+    public static String extractBaseTargetId(String target) {
+        if (target == null) {
+            return "";
+        }
+        String trimmed = target.trim();
+        int brace = trimmed.indexOf('{');
+        return (brace >= 0 && trimmed.endsWith("}")) ? trimmed.substring(0, brace).trim() : trimmed;
+    }
+
+    /** 解析目标串中 {@code {Key:"Val",Key2:"Val2"}} 子类型鉴别键值对（保留键原大小写）。 */
+    public static Map<String, String> parseSubtypeProps(String target) {
+        if (target == null) {
+            return Collections.emptyMap();
+        }
+        String trimmed = target.trim();
+        int open = trimmed.indexOf('{');
+        if (open < 0 || !trimmed.endsWith("}")) {
+            return Collections.emptyMap();
+        }
+        String body = trimmed.substring(open + 1, trimmed.length() - 1).trim();
+        if (body.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> out = new LinkedHashMap<>();
+        int i = 0;
+        int len = body.length();
+        while (i < len) {
+            while (i < len && (body.charAt(i) == ',' || Character.isWhitespace(body.charAt(i)))) {
+                i++;
+            }
+            if (i >= len) {
+                break;
+            }
+            int keyStart = i;
+            boolean quotedKey = body.charAt(i) == '"' || body.charAt(i) == '\'';
+            String key;
+            if (quotedKey) {
+                char q = body.charAt(i++);
+                StringBuilder kb = new StringBuilder();
+                while (i < len && body.charAt(i) != q) {
+                    if (body.charAt(i) == '\\' && i + 1 < len) {
+                        i++;
+                    }
+                    kb.append(body.charAt(i++));
+                }
+                if (i < len) {
+                    i++;
+                }
+                key = kb.toString().trim();
+            } else {
+                while (i < len && body.charAt(i) != ':' && body.charAt(i) != ',') {
+                    i++;
+                }
+                key = body.substring(keyStart, i).trim();
+            }
+            while (i < len && Character.isWhitespace(body.charAt(i))) {
+                i++;
+            }
+            if (i >= len || body.charAt(i) != ':') {
+                break;
+            }
+            i++; // skip ':'
+            while (i < len && Character.isWhitespace(body.charAt(i))) {
+                i++;
+            }
+            String val;
+            if (i < len && (body.charAt(i) == '"' || body.charAt(i) == '\'')) {
+                char q = body.charAt(i++);
+                StringBuilder vb = new StringBuilder();
+                while (i < len && body.charAt(i) != q) {
+                    if (body.charAt(i) == '\\' && i + 1 < len) {
+                        i++;
+                    }
+                    vb.append(body.charAt(i++));
+                }
+                if (i < len) {
+                    i++;
+                }
+                val = vb.toString();
+            } else {
+                int valStart = i;
+                while (i < len && body.charAt(i) != ',') {
+                    i++;
+                }
+                val = body.substring(valStart, i).trim();
+            }
+            if (!key.isEmpty()) {
+                out.put(key, val);
+            }
+        }
+        return out;
+    }
+
+    /** 将基础物品 ID 与子类型鉴别属性组装为标准目标串，如 {@code tacz:modern_kinetic_gun{GunId:"tacz:ak47"}}。 */
+    public static String formatTargetId(String baseId, Map<String, String> subtypeProps) {
+        String base = baseId == null ? "" : baseId.trim();
+        if (subtypeProps == null || subtypeProps.isEmpty()) {
+            return base;
+        }
+        StringBuilder sb = new StringBuilder(base);
+        sb.append('{');
+        boolean first = true;
+        for (Map.Entry<String, String> e : subtypeProps.entrySet()) {
+            if (e.getKey() == null || e.getKey().isBlank() || e.getValue() == null || e.getValue().isBlank()) {
+                continue;
+            }
+            if (!first) {
+                sb.append(',');
+            }
+            first = false;
+            sb.append(e.getKey().trim()).append(":\"")
+                    .append(e.getValue().replace("\\", "\\\\").replace("\"", "\\\""))
+                    .append('"');
+        }
+        if (first) {
+            return base;
+        }
+        sb.append('}');
+        return sb.toString();
+    }
+
+    private static Map<String, String> mergeActualSubtypeProps(String rawActual, Map<String, String> explicitProps) {
+        Map<String, String> merged = new HashMap<>();
+        Map<String, String> parsed = parseSubtypeProps(rawActual);
+        for (Map.Entry<String, String> e : parsed.entrySet()) {
+            merged.put(e.getKey().toLowerCase(Locale.ROOT), e.getValue().trim().toLowerCase(Locale.ROOT));
+        }
+        if (explicitProps != null) {
+            for (Map.Entry<String, String> e : explicitProps.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) {
+                    merged.put(e.getKey().trim().toLowerCase(Locale.ROOT), e.getValue().trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        return merged;
+    }
+
+    private static boolean matchesSubtypeProps(Map<String, String> required, Map<String, String> actualLower) {
+        if (actualLower.isEmpty()) {
+            return false;
+        }
+        for (Map.Entry<String, String> e : required.entrySet()) {
+            String k = e.getKey().trim().toLowerCase(Locale.ROOT);
+            String reqVal = e.getValue() == null ? "" : e.getValue().trim().toLowerCase(Locale.ROOT);
+            String actVal = actualLower.get(k);
+            if (actVal == null || !actVal.equals(reqVal)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 统一纯文本显示清洗函数：
+     * <ul>
+     *     <li>剥离 {@code §#RRGGBB}、{@code §x§R§R§G§G§B§B} 与普通 {@code §} + 完整 Unicode 码点（按码点跳过，绝不截断 Emoji 代理对）；</li>
+     *     <li>过滤全部 Unicode 私有区码位（PUA: BMP / Plane 15 / Plane 16），杜绝自定义字体图标退化成 {@code □□□}；</li>
+     *     <li>清除零宽字符、BiDi 控制符与不可见控制字符。</li>
+     * </ul>
+     */
+    public static String cleanDisplayString(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        int len = raw.length();
+        StringBuilder sb = new StringBuilder(len);
+        int i = 0;
+        while (i < len) {
+            char ch = raw.charAt(i);
+            if (ch == '§') {
+                // 1. §x§R§R§G§G§B§B (14 chars)
+                if (i + 13 < len && (raw.charAt(i + 1) == 'x' || raw.charAt(i + 1) == 'X')
+                        && isBungeeHexSequence(raw, i + 2)) {
+                    i += 14;
+                    continue;
+                }
+                // 2. §#RRGGBB (8 chars)
+                if (i + 7 < len && raw.charAt(i + 1) == '#' && isHex6(raw, i + 2)) {
+                    i += 8;
+                    continue;
+                }
+                // 3. 普通 § + 完整 Unicode 码点（绝不撕裂代理对）
+                if (i + 1 < len) {
+                    int nextCp = raw.codePointAt(i + 1);
+                    i += 1 + Character.charCount(nextCp);
+                } else {
+                    i++;
+                }
+                continue;
+            }
+            int cp = raw.codePointAt(i);
+            int charCount = Character.charCount(cp);
+            i += charCount;
+            if (cp == '\r' || cp == '\n' || cp == '\t' || cp == ' ') {
+                if (sb.length() > 0 && sb.charAt(sb.length() - 1) != ' ') {
+                    sb.append(' ');
+                }
+                continue;
+            }
+            if (isInvisibleOrPuaCodePoint(cp)) {
+                continue;
+            }
+            sb.appendCodePoint(cp);
+        }
+        return sb.toString().trim();
+    }
+
+    public static boolean isPuaCodePoint(int cp) {
+        return (cp >= 0xE000 && cp <= 0xF8FF)
+                || (cp >= 0xF0000 && cp <= 0xFFFFD)
+                || (cp >= 0x100000 && cp <= 0x10FFFD);
+    }
+
+    public static boolean containsPua(String s) {
+        if (s == null || s.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); ) {
+            int cp = s.codePointAt(i);
+            if (isPuaCodePoint(cp)) {
+                return true;
+            }
+            i += Character.charCount(cp);
+        }
+        return false;
+    }
+
+    private static boolean isInvisibleOrPuaCodePoint(int cp) {
+        if (isPuaCodePoint(cp)) {
+            return true;
+        }
+        // 控制字符
+        if (cp < 0x20 || cp == 0x7F || (cp >= 0x80 && cp <= 0x9F)) {
+            return true;
+        }
+        // 零宽与方向控制字符
+        return cp == 0x200B || cp == 0x200C || cp == 0x200D || cp == 0x200E || cp == 0x200F
+                || cp == 0x2060 || cp == 0xFEFF
+                || (cp >= 0x202A && cp <= 0x202E)
+                || (cp >= 0x2066 && cp <= 0x2069);
+    }
+
+    private static boolean isHexChar(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    }
+
+    private static boolean isHex6(String s, int start) {
+        for (int k = 0; k < 6; k++) {
+            if (!isHexChar(s.charAt(start + k))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isBungeeHexSequence(String s, int start) {
+        for (int k = 0; k < 6; k++) {
+            int pos = start + k * 2;
+            if (s.charAt(pos) != '§' || !isHexChar(s.charAt(pos + 1))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static final class QuestDefSpec {

@@ -117,7 +117,7 @@ public final class PortfolioView implements StockView {
         out.add(new Col("value", tr("gui.stock.v2.col.value"), 50, Text.Align.RIGHT, true));
         out.add(new Col("pnl", tr("gui.stock.v2.col.pnl"), 46, Text.Align.RIGHT, true));
         out.add(new Col("pct", tr("gui.stock.v2.col.ret"), 44, Text.Align.RIGHT, true));
-        if (w >= 420.0F) {
+        if (w >= 485.0F) {
             out.add(new Col("margin", tr("gui.stock.v2.col.margin"), 46, Text.Align.RIGHT, false));
         }
         if (w >= 520.0F) {
@@ -354,7 +354,7 @@ public final class PortfolioView implements StockView {
     }
 
     private void drawOrders(Canvas c, AddonFrame f, float x, float y, float w, float h) {
-        boolean wide = w >= 440.0F;
+        boolean wide = w >= 495.0F;
         List<Float> spec = new ArrayList<>();
         List<String> heads = new ArrayList<>();
         List<Text.Align> aligns = new ArrayList<>();

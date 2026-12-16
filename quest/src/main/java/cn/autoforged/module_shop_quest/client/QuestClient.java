@@ -78,7 +78,10 @@ public final class QuestClient {
                     QuestClientState.applySnapshot(tag.getCompound("snapshot"));
                 }
                 if (!msgKey.isBlank()) {
-                    String localized = Component.translatable(msgKey).getString();
+                    String arg = tag.getString("messageArg");
+                    String localized = (arg != null && !arg.isBlank())
+                            ? Component.translatable(msgKey, arg).getString()
+                            : Component.translatable(msgKey).getString();
                     QuestClientState.postBanner(ok, localized);
                 }
                 switch (sound) {

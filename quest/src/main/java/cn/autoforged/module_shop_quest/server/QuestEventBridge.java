@@ -10,6 +10,7 @@ import cn.autoforged.module_shop.api.event.StallListedEvent;
 import cn.autoforged.module_shop.api.view.TransactionInfo;
 import cn.autoforged.module_shop_quest.QuestMod;
 import cn.autoforged.module_shop_quest.config.ConfigModels.QuestTaskType;
+import cn.autoforged.module_shop_quest.config.QuestItemHelper;
 import cn.autoforged.module_shop_quest.config.QuestTomlConfig;
 import java.util.HashSet;
 import java.util.List;
@@ -130,7 +131,7 @@ public final class QuestEventBridge {
                 markApiEventSeen(e.playerId(), "buy:" + src);
                 OnlineTimeService.recordRealAction(e.playerId());
                 String itemId = e.item() != null && !e.item().isEmpty()
-                        ? BuiltInRegistries.ITEM.getKey(e.item().getItem()).toString()
+                        ? QuestItemHelper.buildTargetId(e.item())
                         : e.itemId();
                 Set<String> itemTags = extractItemTags(e.item());
                 if ("mall".equalsIgnoreCase(src)) {
@@ -149,7 +150,7 @@ public final class QuestEventBridge {
                 markApiEventSeen(e.playerId(), "sell");
                 OnlineTimeService.recordRealAction(e.playerId());
                 String itemId = e.item() != null && !e.item().isEmpty()
-                        ? BuiltInRegistries.ITEM.getKey(e.item().getItem()).toString()
+                        ? QuestItemHelper.buildTargetId(e.item())
                         : e.itemId();
                 QuestManager.recordProgress(server, e.playerId(), QuestTaskType.SHOP_SELL_BUYBACK,
                         itemId, extractItemTags(e.item()), 1, true);
@@ -180,7 +181,7 @@ public final class QuestEventBridge {
                 markApiEventSeen(e.playerId(), "stall_list");
                 OnlineTimeService.recordRealAction(e.playerId());
                 String itemId = e.stack() != null && !e.stack().isEmpty()
-                        ? BuiltInRegistries.ITEM.getKey(e.stack().getItem()).toString()
+                        ? QuestItemHelper.buildTargetId(e.stack())
                         : "";
                 QuestManager.recordProgress(server, e.playerId(), QuestTaskType.STALL_LIST,
                         itemId, extractItemTags(e.stack()), 1, true);
@@ -235,7 +236,7 @@ public final class QuestEventBridge {
                     || !QuestManager.hasActiveUnfinishedType(player.server, player.getUUID(), QuestTaskType.VANILLA_CRAFT_ITEM)) {
                 return;
             }
-            String itemKey = BuiltInRegistries.ITEM.getKey(e.getCrafting().getItem()).toString();
+            String itemKey = QuestItemHelper.buildTargetId(e.getCrafting());
             int craftedCount = Math.max(1, e.getCrafting().getCount());
             QuestManager.recordProgress(player.server, player.getUUID(), QuestTaskType.VANILLA_CRAFT_ITEM,
                     itemKey, extractItemTags(e.getCrafting()), craftedCount, true);
@@ -250,7 +251,7 @@ public final class QuestEventBridge {
                 return;
             }
             ItemStack primary = e.getDrops().get(0);
-            String fishKey = BuiltInRegistries.ITEM.getKey(primary.getItem()).toString();
+            String fishKey = QuestItemHelper.buildTargetId(primary);
             QuestManager.recordProgress(player.server, player.getUUID(), QuestTaskType.VANILLA_FISH,
                     fishKey, extractItemTags(primary), 1, true);
         });
@@ -385,12 +386,8 @@ public final class QuestEventBridge {
                 QuestManager.recordProgress(server, uuid, QuestTaskType.PLAYER_TRADE, cp, 1);
             }
             case "external" -> {
-                // 识别股市真实现货成交（含市价买/平、限价平多成交与限价买多差额/补扣成交；严禁纳入可零成本撤单退款的「股市限价买多冻结」）
-                if (note.startsWith("股市买多 ")
-                        || note.startsWith("股市平多 ")
-                        || note.startsWith("股市限价平多成交 ")
-                        || note.startsWith("股市买多差额退回 ")
-                        || note.startsWith("股市买多补扣 ")) {
+                // 识别股市真实成交（含多头买多/平多与空头卖空/平空市价及限价成交；严禁纳入可零成本撤单退款的限价挂单冻结）
+                if (cn.autoforged.module_shop_quest.config.StockTradeNoteMatcher.isVerifiedStockSpotTradeNote(note)) {
                     OnlineTimeService.recordRealAction(uuid);
                     QuestManager.recordProgress(server, uuid, QuestTaskType.STOCK_SPOT_TRADE, note, 1);
                 } else if (note.contains("抽卡") || note.contains("刮刮乐") || cp.toLowerCase().contains("lottery")) {

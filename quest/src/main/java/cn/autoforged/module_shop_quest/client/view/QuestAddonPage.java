@@ -4,6 +4,7 @@ import cn.autoforged.module_shop.api.client.AddonFrame;
 import cn.autoforged.module_shop.api.client.AddonPage;
 import cn.autoforged.module_shop.api.client.AddonPageHost;
 import cn.autoforged.module_shop.api.client.ShopTheme;
+import cn.autoforged.module_shop.api.view.CurrencyUnit;
 import cn.autoforged.module_shop.client.ui.render.Draw;
 import cn.autoforged.module_shop.client.ui.render.ItemOverlay;
 import cn.autoforged.module_shop.client.ui.render.Text;
@@ -18,16 +19,17 @@ import cn.autoforged.module_shop_quest.client.QuestClientState.QuestRow;
 import cn.autoforged.module_shop_quest.client.QuestClientState.RewardView;
 import cn.autoforged.module_shop_quest.client.QuestClientState.TargetProgress;
 import cn.autoforged.module_shop_quest.config.ConfigModels.QuestTaskType;
+import cn.autoforged.module_shop_quest.config.QuestItemHelper;
 import io.github.humbleui.skija.Canvas;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.Rarity;
 
 /**
  * 通行证与任务主界面（全皮肤自适应 + 去 AI 味直白交互 + 内置 OP 可视化配置台）。
@@ -108,18 +110,29 @@ public final class QuestAddonPage implements AddonPage {
 
     private static ItemStack coinIconCache;
     private static ItemStack ptIconCache;
+    private boolean syncRequestedThisOpen;
+    private long lastLazySyncMs;
 
     @Override
     public void init(AddonPageHost host) {
         adminView.rebindInputs(host);
-        QuestClient.requestSync();
-        if (subView == SUBVIEW_ADMIN) {
-            QuestClient.sendFetchAdminConfig();
-        }
+        // 延迟到真正打开/渲染通行证页签时再按需拉取，避免每次开商店其他页签也重复触发全量快照。
+        this.syncRequestedThisOpen = false;
     }
 
     @Override
     public void render(Canvas c, AddonFrame f) {
+        if (!this.syncRequestedThisOpen) {
+            this.syncRequestedThisOpen = true;
+            long now = System.currentTimeMillis();
+            if (!QuestClientState.received() || (now - this.lastLazySyncMs) >= 3_000L) {
+                this.lastLazySyncMs = now;
+                QuestClient.requestSync();
+            }
+            if (subView == SUBVIEW_ADMIN) {
+                QuestClient.sendFetchAdminConfig();
+            }
+        }
         hitZones.clear();
         PASS_H_SCROLL.update();
         DAILY_V_SCROLL.update();
@@ -145,7 +158,7 @@ public final class QuestAddonPage implements AddonPage {
         if (!QuestClientState.received()) {
             V2.empty(c, tr("gui.module_shop_quest.loading"), x, bodyY, w, bodyH);
             V2.foot(c, x, footTop, w,
-                    tr("gui.module_shop_quest.foot_balance", V2.money(f.host().balance()), f.host().currencyName()),
+                    tr("gui.module_shop_quest.foot_balance", V2.money(f.host().activeBalance()), f.host().activeCurrencyName()),
                     "");
             return;
         }
@@ -262,7 +275,7 @@ public final class QuestAddonPage implements AddonPage {
                 case SUBVIEW_ADMIN -> "通行证与任务配置管理";
                 default -> "";
             };
-            V2.bold(c, subTitle, V2.FS_T, ShopTheme.text(), cursorX, cy, Math.max(80.0F, w - cursorX - 160.0F), Text.Align.LEFT);
+            V2.bold(c, subTitle, V2.FS_T, ShopTheme.text(), cursorX, cy, Math.max(60.0F, x + w - cursorX - 150.0F), Text.Align.LEFT);
             segRects = null;
         } else {
             String[] labels = {
@@ -486,7 +499,7 @@ public final class QuestAddonPage implements AddonPage {
         long curPts = QuestClientState.seasonPoints();
         boolean premUnlocked = QuestClientState.premiumUnlocked();
         boolean premEnabled = QuestClientState.premiumEnabled();
-        String currency = f.host().currencyName();
+        String currency = f.host().activeCurrencyName();
 
         int save = c.save();
         Draw.clip(c, vpX, gridY, vpW, gridH);
@@ -604,7 +617,8 @@ public final class QuestAddonPage implements AddonPage {
         Draw.fill(c, cx, freeY, colW, freeH, 4.0F, freeBg);
         Draw.stroke(c, cx, freeY, colW, freeH, 4.0F, 0.6F, isCurrent ? ShopTheme.accent() : ShopTheme.borderDim());
 
-        List<SlotVisual> freeVisuals = buildPaidSlotVisuals(r.freeReward(), currency);
+        ItemStack coinIcon = currencyIconStack(f.host());
+        List<SlotVisual> freeVisuals = buildPaidSlotVisuals(r.freeReward(), currency, coinIcon);
         boolean freeHas = !freeVisuals.isEmpty();
         boolean freeCanClaim = reached && freeHas && !r.freeClaimed();
 
@@ -641,7 +655,7 @@ public final class QuestAddonPage implements AddonPage {
                 milestone ? goldBorder() : ShopTheme.borderDim());
 
         if (premEnabled) {
-            List<SlotVisual> premVisuals = buildPaidSlotVisuals(r.premReward(), currency);
+            List<SlotVisual> premVisuals = buildPaidSlotVisuals(r.premReward(), currency, coinIcon);
             boolean premHas = !premVisuals.isEmpty();
             boolean premCanClaim = reached && premUnlocked && premHas && !r.premClaimed();
 
@@ -921,7 +935,7 @@ public final class QuestAddonPage implements AddonPage {
         Draw.stroke(c, cardX, cardY, cardW, cardH, 6.0F, 1.2F, goldBorder());
 
         RewardView spotReward = spot.premReward().hasAny() ? spot.premReward() : spot.freeReward();
-        ItemStack heroStack = !spotReward.items().isEmpty() ? spotReward.items().get(0) : coinStack();
+        ItemStack heroStack = !spotReward.items().isEmpty() ? spotReward.items().get(0) : currencyIconStack(f.host());
         float iconSz = Math.min(28.0F, cardH * 0.40F);
         float iconX = cardX + (cardW - iconSz) / 2.0F;
         float iconY = cardY + cardH * 0.16F;
@@ -932,12 +946,17 @@ public final class QuestAddonPage implements AddonPage {
             }
         }
 
-        String itemName = stripFormatting(heroStack.getHoverName().getString());
-        if (heroStack.getCount() > 1) itemName += " ×" + heroStack.getCount();
+        String itemName = QuestItemHelper.cleanDisplayText(heroStack.getHoverName());
+        if (itemName.isBlank()) {
+            itemName = BuiltInRegistries.ITEM.getKey(heroStack.getItem()).getPath();
+        }
+        int heroCount = !spotReward.items().isEmpty() ? spotReward.countAt(0) : heroStack.getCount();
+        if (heroCount > 1) itemName += " ×" + heroCount;
         V2.bold(c, itemName, 6.1F, ShopTheme.text(), cardX + 4.0F, cardY + cardH * 0.71F, cardW - 8.0F, Text.Align.CENTER);
 
+        String activeCurName = f.host().activeCurrencyName();
         if (spotReward.money() > 0L) {
-            String bonusCoin = "+" + V2.money(spotReward.money()) + " " + f.host().currencyName();
+            String bonusCoin = "+" + V2.money(spotReward.money()) + " " + activeCurName;
             V2.bold(c, bonusCoin, 5.7F, goldAccentText(), cardX + 4.0F, cardY + cardH * 0.87F, cardW - 8.0F, Text.Align.CENTER);
         }
 
@@ -951,7 +970,7 @@ public final class QuestAddonPage implements AddonPage {
         float sumCy2 = cardY + cardH + (bottomAreaTop - (cardY + cardH)) * 0.76F;
         if (bottomAreaTop - (cardY + cardH) >= 22.0F) {
             V2.text(c, "进阶满级总计额外可领", 5.3F, ShopTheme.text2(), x + 8.0F, sumCy1, w - 16.0F, Text.Align.CENTER);
-            String totalLine = "+" + V2.money(totalPaidCoins) + " " + f.host().currencyName() + " · " + totalPaidStacks + " 项物品";
+            String totalLine = "+" + V2.money(totalPaidCoins) + " " + activeCurName + " · " + totalPaidStacks + " 项物品";
             V2.bold(c, totalLine, 6.1F, goldAccentText(), x + 6.0F, sumCy2, w - 12.0F, Text.Align.CENTER);
         }
 
@@ -994,8 +1013,8 @@ public final class QuestAddonPage implements AddonPage {
         float pad = 8.0F;
         float ix = x + pad;
         float iw = w - pad * 2.0F;
-        String currency = f.host().currencyName();
-        long balance = f.host().balance();
+        String currency = f.host().activeCurrencyName();
+        long balance = f.host().activeBalance();
 
         boolean showLeftArt = iw >= 480.0F;
         float leftW = showLeftArt ? clamp(iw * 0.32F, 156.0F, 228.0F) : 0.0F;
@@ -1079,7 +1098,7 @@ public final class QuestAddonPage implements AddonPage {
         V2.bold(c, instantTxt, 7.0F, ShopTheme.text(), rx, y + h * 0.16F, rw, Text.Align.LEFT);
         V2.text(c, "● 满级累计额外可领", 5.8F, ShopTheme.text2(), rx, y + h * 0.31F, rw, Text.Align.LEFT);
 
-        List<SlotVisual> summarySlots = buildSeasonPaidSummaryVisuals(currency);
+        List<SlotVisual> summarySlots = buildSeasonPaidSummaryVisuals(currency, currencyIconStack(f.host()));
         float slotSz = clamp(h * 0.26F, 26.0F, 36.0F);
         float slotY = y + h * 0.38F;
         int maxShow = Math.min(summarySlots.size(), Math.max(1, (int) ((rw + 4.0F) / (slotSz + 5.0F))));
@@ -1108,7 +1127,7 @@ public final class QuestAddonPage implements AddonPage {
                 subView = SUBVIEW_MAIN;
             });
         } else {
-            V2.button(c, "星币不足（需 " + V2.money(cost) + "）", V2.Btn.DISABLED, btnX, btnY, btnW, btnH, 0.0F);
+            V2.button(c, currency + "不足（需 " + V2.money(cost) + "）", V2.Btn.DISABLED, btnX, btnY, btnW, btnH, 0.0F);
         }
     }
 
@@ -1144,7 +1163,7 @@ public final class QuestAddonPage implements AddonPage {
 
         V2.bold(c, "● 额外立即领取", 5.8F, ShopTheme.text2(), rx, y + h * 0.41F, rw, Text.Align.LEFT);
 
-        List<SlotVisual> extraVisuals = buildPaidSlotVisuals(QuestClientState.deluxeReward(), currency);
+        List<SlotVisual> extraVisuals = buildPaidSlotVisuals(QuestClientState.deluxeReward(), currency, currencyIconStack(f.host()));
         float slotSz = clamp(h * 0.25F, 26.0F, 36.0F);
         float slotY = y + h * 0.47F;
         int maxShow = Math.min(extraVisuals.size(), Math.max(1, (int) ((rw + 4.0F) / (slotSz + 5.0F))));
@@ -1170,7 +1189,7 @@ public final class QuestAddonPage implements AddonPage {
         if (deluxeDone) {
             renderGoldPillButton(c, "已解锁典藏版", btnX, btnY, btnW, btnH, 0.0F, false);
         } else if (!canAfford) {
-            V2.button(c, "星币不足（需 " + V2.money(effCost) + "）", V2.Btn.DISABLED, btnX, btnY, btnW, btnH, 0.0F);
+            V2.button(c, currency + "不足（需 " + V2.money(effCost) + "）", V2.Btn.DISABLED, btnX, btnY, btnW, btnH, 0.0F);
         } else {
             boolean over = inRect(mx, my, btnX, btnY, btnW, btnH);
             tier2BtnHover = Motion.hover(tier2BtnHover, over, dt);
@@ -1242,7 +1261,7 @@ public final class QuestAddonPage implements AddonPage {
         V2.bold(c, unlockedNote, 6.8F, ShopTheme.text(), ix + 12.0F, previewY + 13.0F, iw - 24.0F, Text.Align.LEFT);
 
         List<SlotVisual> previewVisuals = collectRangeRewardVisuals(
-                curLv + 1, targetLv, QuestClientState.premiumUnlocked(), f.host().currencyName());
+                curLv + 1, targetLv, QuestClientState.premiumUnlocked(), f.host().activeCurrencyName(), currencyIconStack(f.host()));
         float slotSz = clamp(previewH * 0.42F, 30.0F, 42.0F);
         float slotsStartY = previewY + 26.0F + Math.max(0.0F, (previewH - 30.0F - slotSz) / 2.0F);
         int maxCols = Math.max(1, (int) ((iw - 24.0F) / (slotSz + 6.0F)));
@@ -1259,19 +1278,20 @@ public final class QuestAddonPage implements AddonPage {
         Draw.stroke(c, ix, footCardY, iw, botBarH, 6.0F, 0.7F, ShopTheme.borderDim());
 
         long totalCost = QuestClientState.buyLevelCost() * buyLevelDelta;
-        long bal = f.host().balance();
-        String currency = f.host().currencyName();
+        long bal = f.host().activeBalance();
+        String currency = f.host().activeCurrencyName();
         boolean enough = bal >= totalCost;
-
-        String costInfo = V2.money(QuestClientState.buyLevelCost()) + " × " + buyLevelDelta + " 级  =  "
-                + V2.money(totalCost) + " " + currency;
-        V2.bold(c, costInfo, 7.5F, enough ? goldAccentText() : ShopTheme.red(),
-                ix + 14.0F, footCardY + botBarH / 2.0F, iw * 0.62F, Text.Align.LEFT);
 
         float okW = 142.0F;
         float okH = 22.0F;
         float okX = ix + iw - okW - 12.0F;
         float okY = footCardY + (botBarH - okH) / 2.0F;
+
+        String costInfo = V2.money(QuestClientState.buyLevelCost()) + " × " + buyLevelDelta + " 级  =  "
+                + V2.money(totalCost) + " " + currency;
+        V2.bold(c, costInfo, 7.5F, enough ? goldAccentText() : ShopTheme.red(),
+                ix + 14.0F, footCardY + botBarH / 2.0F, Math.max(60.0F, okX - (ix + 14.0F) - 8.0F), Text.Align.LEFT);
+
         if (enough) {
             String okLbl = "确认购买 +" + buyLevelDelta + " 级";
             boolean over = inRect(mx, my, okX, okY, okW, okH);
@@ -1283,7 +1303,7 @@ public final class QuestAddonPage implements AddonPage {
                 subView = SUBVIEW_MAIN;
             });
         } else {
-            V2.button(c, tr("gui.module_shop_quest.btn_not_enough_money"), V2.Btn.DISABLED, okX, okY, okW, okH, 0.0F);
+            V2.button(c, tr("gui.module_shop_quest.btn_not_enough_money", currency), V2.Btn.DISABLED, okX, okY, okW, okH, 0.0F);
         }
     }
 
@@ -1359,7 +1379,7 @@ public final class QuestAddonPage implements AddonPage {
         c.restoreToCount(save);
 
         if (scroll.canScroll()) {
-            V2.scrollbar(c, ix + iw - 3.0F, gridY, gridH, contentH, offsetY, 1.0F);
+            V2.scrollbar(c, ix + iw - 3.0F, gridY, gridH, contentH, gridH, offsetY);
         }
     }
 
@@ -1404,7 +1424,7 @@ public final class QuestAddonPage implements AddonPage {
                 QuestClientState.formatCountdown(QuestClientState.secondsUntilWeeklyReset()));
         V2.tag(c, resetTxt, ShopTheme.accent2(), midX + tw + 6.0F, y + h * 0.32F);
 
-        String poolYield = "本页合计：+" + V2.money(totalCoins) + " " + f.host().currencyName()
+        String poolYield = "本页合计：+" + V2.money(totalCoins) + " " + f.host().activeCurrencyName()
                 + "  ·  +" + V2.money(totalPts) + " 通行证积分";
         V2.text(c, poolYield, 6.0F, ShopTheme.text2(), midX, y + h * 0.68F, midW, Text.Align.LEFT);
 
@@ -1444,7 +1464,7 @@ public final class QuestAddonPage implements AddonPage {
         float topCy = y + 14.0F;
         float tagW = V2.tag(c, sourceLabel(r.requiredMod(), r.period()), catColor, innerX, topCy);
 
-        List<SlotVisual> rewards = buildPaidSlotVisuals(r.reward(), f.host().currencyName());
+        List<SlotVisual> rewards = buildPaidSlotVisuals(r.reward(), f.host().activeCurrencyName(), currencyIconStack(f.host()));
         float rSlotSz = clamp(h * 0.30F, 24.0F, 30.0F);
         int maxInlineSlots = Math.min(rewards.size(), Math.max(1, (int) ((w * 0.44F) / (rSlotSz + 3.0F))));
         float totalRw = maxInlineSlots * (rSlotSz + 3.0F) - 3.0F;
@@ -1493,7 +1513,7 @@ public final class QuestAddonPage implements AddonPage {
             for (int ti = 0; ti < subTargets.size(); ti++) {
                 TargetProgress tp = subTargets.get(ti);
                 String name = (tp.label() != null && !tp.label().isBlank())
-                        ? tp.label()
+                        ? QuestItemHelper.cleanDisplayString(tp.label())
                         : QuestTargetCatalog.resolveDisplayName(tKind, tp.target(),
                         QuestClientState.syncedBiomes(), QuestClientState.syncedStructures(),
                         QuestClientState.worldRegistryRevision());
@@ -1580,12 +1600,12 @@ public final class QuestAddonPage implements AddonPage {
         float ix = x + pad;
         float iw = w - pad * 2.0F;
 
-        float teleH = clamp(h * 0.18F, 50.0F, 62.0F);
+        float teleH = clamp(h * 0.18F, 44.0F, 62.0F);
         renderOnlineTelemetryHeader(c, ix, y + 1.0F, iw, teleH, daily, weekly, graceCount, mx, my);
 
-        float remY = y + teleH + 7.0F;
-        float remH = Math.max(120.0F, h - teleH - 9.0F);
-        float rowGap = 8.0F;
+        float remY = y + teleH + 6.0F;
+        float remH = Math.max(110.0F, h - teleH - 8.0F);
+        float rowGap = h < 230.0F ? 6.0F : 8.0F;
         float trackH = (remH - rowGap) / 2.0F;
 
         renderOnlineTrackRow(c, f, items, "每日在线奖励", daily, false, ix, remY, iw, trackH, mx, my);
@@ -1673,8 +1693,9 @@ public final class QuestAddonPage implements AddonPage {
         float[] vpOut = isWeekly ? onlineWeeklyVp : onlineDailyVp;
         float[] barOut = isWeekly ? onlineWeeklyBar : onlineDailyBar;
 
+        float headerH = h < 86.0F ? 17.0F : 20.0F;
         V2.bold(c, sectionTitle + (tiers.size() > 4 ? ("（共 " + tiers.size() + " 档）") : ""),
-                7.0F, ShopTheme.text(), x + 12.0F, y + 11.5F, w - 90.0F, Text.Align.LEFT);
+                7.0F, ShopTheme.text(), x + 12.0F, y + headerH * 0.56F, w - 90.0F, Text.Align.LEFT);
         if (tiers.isEmpty()) {
             vpOut[2] = 0.0F;
             barOut[2] = 0.0F;
@@ -1693,9 +1714,10 @@ public final class QuestAddonPage implements AddonPage {
         float totalContentW = n * cardW + Math.max(0, n - 1) * gap;
         hScroll.setContent(totalContentW, vpW);
 
-        float scrollBarH = needScroll ? 9.0F : 0.0F;
-        float cardsTop = y + 20.0F;
-        float cardsH = Math.max(54.0F, h - 24.0F - scrollBarH);
+        float scrollBarH = needScroll ? 8.0F : 0.0F;
+        float bottomPad = needScroll ? 2.0F : 4.0F;
+        float cardsTop = y + headerH;
+        float cardsH = Math.max(40.0F, h - headerH - scrollBarH - bottomPad);
         vpOut[0] = vpX;
         vpOut[1] = cardsTop;
         vpOut[2] = vpW;
@@ -1704,16 +1726,17 @@ public final class QuestAddonPage implements AddonPage {
         // 当档位较多（如 5~12 档）时，在右上角提供左右快翻按钮，彻底杜绝卡片挤扁与奖励跨格重叠！
         if (needScroll) {
             float stepW = 15.0F;
-            float stepY = y + 4.5F;
+            float stepH = Math.min(13.0F, headerH - 3.0F);
+            float stepY = y + (headerH - stepH) / 2.0F;
             float rBtnX = x + w - padX - stepW;
             float lBtnX = rBtnX - stepW - 3.0F;
-            drawMiniStepBtn(c, "‹", lBtnX, stepY, stepW, 13.0F, inRect(mx, my, lBtnX, stepY, stepW, 13.0F));
-            registerHit(lBtnX, stepY, stepW, 13.0F, () -> {
+            drawMiniStepBtn(c, "‹", lBtnX, stepY, stepW, stepH, inRect(mx, my, lBtnX, stepY, stepW, stepH));
+            registerHit(lBtnX, stepY, stepW, stepH, () -> {
                 hScroll.scrollTo(Math.max(0.0F, hScroll.offset() - (cardW + gap) * 2.0F), true);
                 QuestClient.playClickSound(1.03F);
             });
-            drawMiniStepBtn(c, "›", rBtnX, stepY, stepW, 13.0F, inRect(mx, my, rBtnX, stepY, stepW, 13.0F));
-            registerHit(rBtnX, stepY, stepW, 13.0F, () -> {
+            drawMiniStepBtn(c, "›", rBtnX, stepY, stepW, stepH, inRect(mx, my, rBtnX, stepY, stepW, stepH));
+            registerHit(rBtnX, stepY, stepW, stepH, () -> {
                 hScroll.scrollTo(Math.min(hScroll.maxScroll(), hScroll.offset() + (cardW + gap) * 2.0F), true);
                 QuestClient.playClickSound(1.03F);
             });
@@ -1726,7 +1749,8 @@ public final class QuestAddonPage implements AddonPage {
             items.pushClip(vpX, cardsTop, vpW, cardsH);
         }
 
-        float nodeY = cardsTop + 10.5F;
+        boolean compactCard = cardsH < 56.0F;
+        float nodeY = cardsTop + (compactCard ? 7.0F : 10.5F);
         float lineStart = vpX + cardW * 0.5F - offX;
         float lineEnd = vpX + totalContentW - cardW * 0.5F - offX;
         if (n > 1) {
@@ -1734,7 +1758,8 @@ public final class QuestAddonPage implements AddonPage {
                     2.0F, Draw.alpha(isWeekly ? GOLD_BORDER_LIGHT : ShopTheme.accent(), 0.28F));
         }
 
-        String currency = f.host().currencyName();
+        String currency = f.host().activeCurrencyName();
+        ItemStack coinIcon = currencyIconStack(f.host());
         for (int i = 0; i < n; i++) {
             float cx = vpX + i * (cardW + gap) - offX;
             if (cx + cardW < vpX - 2.0F) continue;
@@ -1765,20 +1790,21 @@ public final class QuestAddonPage implements AddonPage {
 
             float nodeCx = cx + cardW / 2.0F;
             String minLbl = r.reqMin() + " 分钟";
-            drawDiamond(c, nodeCx - V2.width(minLbl, 6.2F, true) / 2.0F - 5.5F, nodeY,
-                    2.4F, done ? GOLD_BRIGHT : ShopTheme.text3());
-            V2.bold(c, minLbl, 6.4F, done ? ShopTheme.accent() : ShopTheme.text(),
+            float titleFs = compactCard ? 5.8F : 6.4F;
+            drawDiamond(c, nodeCx - V2.width(minLbl, titleFs, true) / 2.0F - 5.5F, nodeY,
+                    2.2F, done ? GOLD_BRIGHT : ShopTheme.text3());
+            V2.bold(c, minLbl, titleFs, done ? ShopTheme.accent() : ShopTheme.text(),
                     cx + 5.0F, nodeY, cardW - 10.0F, Text.Align.CENTER);
 
-            float btnH = clamp(cardsH * 0.20F, 15.0F, 18.0F);
+            float btnH = clamp(cardsH * 0.24F, 13.0F, 18.0F);
             float btnW = Math.min(cardW - 12.0F, 100.0F);
             float bx = cx + (cardW - btnW) / 2.0F;
-            float by = cardsTop + cardsH - btnH - 4.0F;
+            float by = cardsTop + cardsH - btnH - (compactCard ? 2.5F : 4.0F);
 
             // 奖励区严格限定在标题下沿与底部按钮上沿之间，超宽自动分页
-            float slotAreaTop = cardsTop + 19.0F;
-            float slotAreaH = Math.max(20.0F, by - slotAreaTop - 3.0F);
-            List<SlotVisual> visuals = buildPaidSlotVisuals(r.reward(), currency);
+            float slotAreaTop = cardsTop + (compactCard ? 13.5F : 19.0F);
+            float slotAreaH = Math.max(14.0F, by - slotAreaTop - 2.0F);
+            List<SlotVisual> visuals = buildPaidSlotVisuals(r.reward(), currency, coinIcon);
             renderOnlineCardVisuals(c, f, items, visuals, "online:" + r.period() + ":" + r.id(),
                     cx + 4.0F, slotAreaTop, cardW - 8.0F, slotAreaH,
                     r.claimed(), canClaim, lmx, lmy, clipMinX, clipMaxX);
@@ -1811,7 +1837,7 @@ public final class QuestAddonPage implements AddonPage {
 
         // 底部迷你横向滚动条（支持直接拖拽滑块！）
         if (needScroll && hScroll.maxScroll() > 1.0F) {
-            float barY = cardsTop + cardsH + 2.5F;
+            float barY = cardsTop + cardsH + 1.5F;
             float barH = 6.0F;
             float barCy = barY + barH / 2.0F;
             Draw.fill(c, vpX, barCy - 1.5F, vpW, 3.0F, 1.5F,
@@ -1841,16 +1867,23 @@ public final class QuestAddonPage implements AddonPage {
                                          float x, float y, float w, float h,
                                          boolean claimed, boolean claimable,
                                          float mx, float my, float clipMinX, float clipMaxX) {
-        if (visuals == null || visuals.isEmpty() || w <= 12.0F || h <= 14.0F) {
+        if (visuals == null || visuals.isEmpty() || w <= 12.0F || h <= 12.0F) {
             return;
         }
         float gap = 3.0F;
-        float maxSlotH = Math.min(30.0F, h - 2.0F);
-        int maxPerRow = Math.max(1, (int) ((w + gap) / (22.0F + gap)));
+        float minSlotW = h < 22.0F ? 16.0F : 22.0F;
+        int maxPerRow = Math.max(1, (int) ((w + gap) / (minSlotW + gap)));
         boolean needPager = visuals.size() > maxPerRow;
-        float pagerH = needPager ? 10.0F : 0.0F;
-        float slotAreaH = Math.max(18.0F, h - pagerH - (needPager ? 1.5F : 0.0F));
-        int pageSize = Math.max(1, Math.min(visuals.size(), maxPerRow));
+        boolean sidePager = needPager && h < 30.0F;
+
+        float pagerH = (needPager && !sidePager) ? 10.0F : 0.0F;
+        float sideBtnW = sidePager ? 10.5F : 0.0F;
+        float slotZoneX = x + (sidePager ? (sideBtnW + 2.0F) : 0.0F);
+        float slotZoneW = Math.max(16.0F, w - (sidePager ? (sideBtnW + 2.0F) * 2.0F : 0.0F));
+        float slotAreaH = Math.max(14.0F, h - pagerH - ((needPager && !sidePager) ? 1.5F : 0.0F));
+
+        int effectiveMaxPerRow = Math.max(1, (int) ((slotZoneW + gap) / (minSlotW + gap)));
+        int pageSize = Math.max(1, Math.min(visuals.size(), effectiveMaxPerRow));
         int pageCount = (visuals.size() + pageSize - 1) / pageSize;
         int curPage = Math.max(0, Math.min(pageCount - 1, CELL_PAGE_MAP.getOrDefault(pageKey, 0)));
 
@@ -1858,9 +1891,10 @@ public final class QuestAddonPage implements AddonPage {
         int end = Math.min(visuals.size(), start + pageSize);
         int shown = end - start;
 
-        float slotSz = clamp(Math.min((w - (shown - 1) * gap) / shown, Math.min(maxSlotH, slotAreaH)), 18.0F, 30.0F);
+        float slotSz = Math.min(slotAreaH, Math.min(30.0F, (slotZoneW - (shown - 1) * gap) / shown));
+        slotSz = Math.max(13.0F, Math.min(slotSz, slotAreaH));
         float rowW = shown * slotSz + (shown - 1) * gap;
-        float sx = x + (w - rowW) / 2.0F;
+        float sx = slotZoneX + (slotZoneW - rowW) / 2.0F;
         float sy = y + Math.max(0.0F, (slotAreaH - slotSz) / 2.0F);
 
         for (int i = start; i < end; i++) {
@@ -1869,32 +1903,58 @@ public final class QuestAddonPage implements AddonPage {
                     false, claimed, claimable, mx, my, clipMinX, clipMaxX);
         }
 
-        if (needPager) {
-            float py = y + h - pagerH;
-            float bw = 12.0F;
+        if (needPager && pageCount > 1) {
             boolean inClip = mx >= clipMinX && mx < clipMaxX;
-            drawMiniStepBtn(c, "‹", x, py, bw, pagerH, inClip && inRect(mx, my, x, py, bw, pagerH));
-            drawMiniStepBtn(c, "›", x + w - bw, py, bw, pagerH, inClip && inRect(mx, my, x + w - bw, py, bw, pagerH));
-            V2.bold(c, (curPage + 1) + "/" + pageCount, 4.6F, ShopTheme.text2(),
-                    x + bw, py + pagerH / 2.0F, Math.max(8.0F, w - bw * 2.0F), Text.Align.CENTER);
-            if (inClip) {
-                final int prevP = (curPage - 1 + pageCount) % pageCount;
-                final int nextP = (curPage + 1) % pageCount;
-                float lx1 = Math.max(x, clipMinX);
-                float lx2 = Math.min(x + bw, clipMaxX);
-                if (lx2 > lx1) {
-                    registerHit(lx1, py, lx2 - lx1, pagerH, () -> {
-                        CELL_PAGE_MAP.put(pageKey, prevP);
-                        QuestClient.playClickSound(1.04F);
-                    });
+            final int prevP = (curPage - 1 + pageCount) % pageCount;
+            final int nextP = (curPage + 1) % pageCount;
+            if (sidePager) {
+                float pBtnH = Math.min(14.0F, h);
+                float py = y + (h - pBtnH) / 2.0F;
+                drawMiniStepBtn(c, "‹", x, py, sideBtnW, pBtnH, inClip && inRect(mx, my, x, py, sideBtnW, pBtnH));
+                drawMiniStepBtn(c, "›", x + w - sideBtnW, py, sideBtnW, pBtnH,
+                        inClip && inRect(mx, my, x + w - sideBtnW, py, sideBtnW, pBtnH));
+                if (inClip) {
+                    float lx1 = Math.max(x, clipMinX);
+                    float lx2 = Math.min(x + sideBtnW, clipMaxX);
+                    if (lx2 > lx1) {
+                        registerHit(lx1, py, lx2 - lx1, pBtnH, () -> {
+                            CELL_PAGE_MAP.put(pageKey, prevP);
+                            QuestClient.playClickSound(1.04F);
+                        });
+                    }
+                    float rx1 = Math.max(x + w - sideBtnW, clipMinX);
+                    float rx2 = Math.min(x + w, clipMaxX);
+                    if (rx2 > rx1) {
+                        registerHit(rx1, py, rx2 - rx1, pBtnH, () -> {
+                            CELL_PAGE_MAP.put(pageKey, nextP);
+                            QuestClient.playClickSound(1.04F);
+                        });
+                    }
                 }
-                float rx1 = Math.max(x + w - bw, clipMinX);
-                float rx2 = Math.min(x + w, clipMaxX);
-                if (rx2 > rx1) {
-                    registerHit(rx1, py, rx2 - rx1, pagerH, () -> {
-                        CELL_PAGE_MAP.put(pageKey, nextP);
-                        QuestClient.playClickSound(1.04F);
-                    });
+            } else {
+                float py = y + h - pagerH;
+                float bw = 12.0F;
+                drawMiniStepBtn(c, "‹", x, py, bw, pagerH, inClip && inRect(mx, my, x, py, bw, pagerH));
+                drawMiniStepBtn(c, "›", x + w - bw, py, bw, pagerH, inClip && inRect(mx, my, x + w - bw, py, bw, pagerH));
+                V2.bold(c, (curPage + 1) + "/" + pageCount, 4.6F, ShopTheme.text2(),
+                        x + bw, py + pagerH / 2.0F, Math.max(8.0F, w - bw * 2.0F), Text.Align.CENTER);
+                if (inClip) {
+                    float lx1 = Math.max(x, clipMinX);
+                    float lx2 = Math.min(x + bw, clipMaxX);
+                    if (lx2 > lx1) {
+                        registerHit(lx1, py, lx2 - lx1, pagerH, () -> {
+                            CELL_PAGE_MAP.put(pageKey, prevP);
+                            QuestClient.playClickSound(1.04F);
+                        });
+                    }
+                    float rx1 = Math.max(x + w - bw, clipMinX);
+                    float rx2 = Math.min(x + w, clipMaxX);
+                    if (rx2 > rx1) {
+                        registerHit(rx1, py, rx2 - rx1, pagerH, () -> {
+                            CELL_PAGE_MAP.put(pageKey, nextP);
+                            QuestClient.playClickSound(1.04F);
+                        });
+                    }
                 }
             }
         }
@@ -1911,22 +1971,25 @@ public final class QuestAddonPage implements AddonPage {
                                     float clipMinX, float clipMaxX) {
         if (!reward.items().isEmpty()) {
             ItemStack st = reward.items().get(0);
-            SlotVisual sv = new SlotVisual(st, "×" + st.getCount(), inferItemRarity(st, reward.money()), "");
+            SlotVisual sv = new SlotVisual(st, "×" + reward.countAt(0), inferItemRarity(st, reward.money()), "");
             renderSlotVisual(c, f, items, sv, x, y, size, false, claimed, claimable, mx, my, clipMinX, clipMaxX);
         } else if (reward.money() > 0L) {
-            SlotVisual sv = new SlotVisual(coinStack(), "+" + V2.money(reward.money()),
+            SlotVisual sv = new SlotVisual(currencyIconStack(f.host()), "+" + V2.money(reward.money()),
                     inferCoinRarity(reward.money()), "+" + V2.money(reward.money()) + " " + currency);
             renderSlotVisual(c, f, items, sv, x, y, size, false, claimed, claimable, mx, my, clipMinX, clipMaxX);
         }
     }
 
-    private List<SlotVisual> buildPaidSlotVisuals(RewardView reward, String currency) {
+    private List<SlotVisual> buildPaidSlotVisuals(RewardView reward, String currency, ItemStack coinIcon) {
         List<SlotVisual> out = new ArrayList<>(4);
-        for (ItemStack st : reward.items()) {
-            out.add(new SlotVisual(st, "×" + st.getCount(), inferItemRarity(st, 0L), ""));
+        List<ItemStack> rItems = reward.items();
+        for (int i = 0; i < rItems.size(); i++) {
+            ItemStack st = rItems.get(i);
+            out.add(new SlotVisual(st, "×" + reward.countAt(i), inferItemRarity(st, 0L), ""));
         }
         if (reward.money() > 0L) {
-            out.add(new SlotVisual(coinStack(), "+" + V2.money(reward.money()),
+            ItemStack icon = (coinIcon != null && !coinIcon.isEmpty()) ? coinIcon : coinStack();
+            out.add(new SlotVisual(icon, "+" + V2.money(reward.money()),
                     inferCoinRarity(reward.money()), "+" + V2.money(reward.money()) + " " + currency));
         }
         if (reward.points() > 0L) {
@@ -1936,14 +1999,15 @@ public final class QuestAddonPage implements AddonPage {
         return out;
     }
 
-    private List<SlotVisual> buildQuestRewardVisuals(RewardView reward, String currency) {
+    private List<SlotVisual> buildQuestRewardVisuals(RewardView reward, String currency, ItemStack coinIcon) {
         List<SlotVisual> out = new ArrayList<>(4);
         for (int i = 0; i < Math.min(2, reward.items().size()); i++) {
             ItemStack st = reward.items().get(i);
-            out.add(new SlotVisual(st, "×" + st.getCount(), inferItemRarity(st, 0L), ""));
+            out.add(new SlotVisual(st, "×" + reward.countAt(i), inferItemRarity(st, 0L), ""));
         }
         if (reward.money() > 0L) {
-            out.add(new SlotVisual(coinStack(), "+" + V2.money(reward.money()),
+            ItemStack icon = (coinIcon != null && !coinIcon.isEmpty()) ? coinIcon : coinStack();
+            out.add(new SlotVisual(icon, "+" + V2.money(reward.money()),
                     inferCoinRarity(reward.money()), "+" + V2.money(reward.money()) + " " + currency));
         }
         if (reward.points() > 0L) {
@@ -1953,62 +2017,85 @@ public final class QuestAddonPage implements AddonPage {
         return out;
     }
 
-    private List<SlotVisual> buildSeasonPaidSummaryVisuals(String currency) {
+    private static final class AggregatedStack {
+        final ItemStack proto;
+        int totalCount;
+
+        AggregatedStack(ItemStack proto, int initialCount) {
+            this.proto = proto;
+            this.totalCount = Math.max(1, initialCount);
+        }
+    }
+
+    private static void mergeAggregatedStack(List<AggregatedStack> list, ItemStack stack, int count, int maxDistinct) {
+        if (stack == null || stack.isEmpty() || count <= 0) {
+            return;
+        }
+        for (AggregatedStack agg : list) {
+            if (ItemStack.isSameItemSameComponents(agg.proto, stack)) {
+                agg.totalCount += count;
+                return;
+            }
+        }
+        if (maxDistinct <= 0 || list.size() < maxDistinct) {
+            ItemStack copy = stack.copy();
+            copy.setCount(1);
+            list.add(new AggregatedStack(copy, count));
+        }
+    }
+
+    private List<SlotVisual> buildSeasonPaidSummaryVisuals(String currency, ItemStack coinIcon) {
         List<PassRow> rows = QuestClientState.passRows();
         long totalMoney = 0L;
-        Map<String, ItemStack> milestoneAgg = new LinkedHashMap<>();
+        List<AggregatedStack> milestoneAgg = new ArrayList<>(4);
         for (int i = rows.size() - 1; i >= 0; i--) {
             PassRow r = rows.get(i);
             totalMoney += r.premReward().money();
             if (r.highlight()) {
-                for (ItemStack st : r.premReward().items()) {
-                    String key = BuiltInRegistries.ITEM.getKey(st.getItem()).toString();
-                    if (!milestoneAgg.containsKey(key) && milestoneAgg.size() < 4) {
-                        milestoneAgg.put(key, st.copy());
-                    }
+                List<ItemStack> rItems = r.premReward().items();
+                for (int k = 0; k < rItems.size(); k++) {
+                    mergeAggregatedStack(milestoneAgg, rItems.get(k), r.premReward().countAt(k), 4);
                 }
             }
         }
         List<SlotVisual> out = new ArrayList<>();
         if (totalMoney > 0L) {
-            out.add(new SlotVisual(coinStack(), "+" + V2.money(totalMoney), 5,
+            ItemStack icon = (coinIcon != null && !coinIcon.isEmpty()) ? coinIcon : coinStack();
+            out.add(new SlotVisual(icon, "+" + V2.money(totalMoney), 5,
                     "进阶通行证满级合计 +" + V2.money(totalMoney) + " " + currency));
         }
-        for (ItemStack st : milestoneAgg.values()) {
-            out.add(new SlotVisual(st, "×" + st.getCount(), inferItemRarity(st, 200L), ""));
+        for (AggregatedStack agg : milestoneAgg) {
+            out.add(new SlotVisual(agg.proto, "×" + agg.totalCount, inferItemRarity(agg.proto, 200L), ""));
         }
         return out;
     }
 
-    private List<SlotVisual> collectRangeRewardVisuals(int fromLv, int toLv, boolean includePaid, String currency) {
+    private List<SlotVisual> collectRangeRewardVisuals(int fromLv, int toLv, boolean includePaid, String currency, ItemStack coinIcon) {
         long coins = 0L;
-        Map<String, Integer> counts = new LinkedHashMap<>();
-        Map<String, ItemStack> proto = new LinkedHashMap<>();
+        List<AggregatedStack> aggList = new ArrayList<>();
         for (PassRow r : QuestClientState.passRows()) {
             if (r.level() < fromLv || r.level() > toLv) continue;
             coins += r.freeReward().money();
-            for (ItemStack st : r.freeReward().items()) {
-                String k = BuiltInRegistries.ITEM.getKey(st.getItem()).toString();
-                counts.merge(k, st.getCount(), Integer::sum);
-                proto.putIfAbsent(k, st);
+            List<ItemStack> freeItems = r.freeReward().items();
+            for (int k = 0; k < freeItems.size(); k++) {
+                mergeAggregatedStack(aggList, freeItems.get(k), r.freeReward().countAt(k), 0);
             }
             if (includePaid && QuestClientState.premiumEnabled()) {
                 coins += r.premReward().money();
-                for (ItemStack st : r.premReward().items()) {
-                    String k = BuiltInRegistries.ITEM.getKey(st.getItem()).toString();
-                    counts.merge(k, st.getCount(), Integer::sum);
-                    proto.putIfAbsent(k, st);
+                List<ItemStack> premItems = r.premReward().items();
+                for (int k = 0; k < premItems.size(); k++) {
+                    mergeAggregatedStack(aggList, premItems.get(k), r.premReward().countAt(k), 0);
                 }
             }
         }
         List<SlotVisual> out = new ArrayList<>();
         if (coins > 0L) {
-            out.add(new SlotVisual(coinStack(), "+" + V2.money(coins), 5,
+            ItemStack icon = (coinIcon != null && !coinIcon.isEmpty()) ? coinIcon : coinStack();
+            out.add(new SlotVisual(icon, "+" + V2.money(coins), 5,
                     "累计 +" + V2.money(coins) + " " + currency));
         }
-        for (var e : counts.entrySet()) {
-            ItemStack st = proto.get(e.getKey());
-            out.add(new SlotVisual(st, "×" + e.getValue(), inferItemRarity(st, 0L), ""));
+        for (AggregatedStack agg : aggList) {
+            out.add(new SlotVisual(agg.proto, "×" + agg.totalCount, inferItemRarity(agg.proto, 0L), ""));
         }
         return out;
     }
@@ -2092,19 +2179,32 @@ public final class QuestAddonPage implements AddonPage {
     }
 
     private static int inferItemRarity(ItemStack st, long bonusMoney) {
-        String id = BuiltInRegistries.ITEM.getKey(st.getItem()).getPath();
-        if (id.contains("nether_star") || id.contains("totem") || id.contains("enchanted_golden_apple")
-                || id.contains("netherite_ingot") || id.contains("beacon") || bonusMoney >= 600L) {
-            return 5;
+        int tier = 2;
+        if (st != null && !st.isEmpty()) {
+            Rarity r = st.getRarity();
+            if (r == Rarity.EPIC) {
+                return 5;
+            } else if (r == Rarity.RARE) {
+                tier = Math.max(tier, 4);
+            } else if (r == Rarity.UNCOMMON) {
+                tier = Math.max(tier, 3);
+            }
+            if (st.isEnchanted()) {
+                tier = Math.max(tier, 3);
+            }
+            String id = BuiltInRegistries.ITEM.getKey(st.getItem()).getPath();
+            if (id.contains("nether_star") || id.contains("totem") || id.contains("enchanted_golden_apple")
+                    || id.contains("netherite_ingot") || id.contains("beacon") || bonusMoney >= 600L) {
+                return 5;
+            }
+            if (id.contains("diamond") || id.contains("netherite") || id.contains("emerald_block")
+                    || id.contains("golden_apple")) {
+                tier = Math.max(tier, 4);
+            } else if (id.contains("emerald") || id.contains("golden_carrot") || id.contains("gold") || id.contains("iron")) {
+                tier = Math.max(tier, 3);
+            }
         }
-        if (id.contains("diamond") || id.contains("netherite") || id.contains("emerald_block")
-                || id.contains("golden_apple")) {
-            return 4;
-        }
-        if (id.contains("emerald") || id.contains("golden_carrot") || id.contains("gold") || id.contains("iron")) {
-            return 3;
-        }
-        return 2;
+        return tier;
     }
 
     private static int inferCoinRarity(long money) {
@@ -2216,8 +2316,8 @@ public final class QuestAddonPage implements AddonPage {
 
     private void renderFootBar(Canvas c, AddonFrame f, float x, float footTop, float w) {
         String leftInfo = tr("gui.module_shop_quest.foot_summary",
-                V2.money(f.host().balance()),
-                f.host().currencyName(),
+                V2.money(f.host().activeBalance()),
+                f.host().activeCurrencyName(),
                 V2.money(QuestClientState.seasonPoints()),
                 QuestClientState.currentLevel(),
                 QuestClientState.maxLevel());
@@ -2485,6 +2585,16 @@ public final class QuestAddonPage implements AddonPage {
         }
     }
 
+    private static ItemStack currencyIconStack(AddonPageHost host) {
+        if (host != null) {
+            CurrencyUnit cur = host.activeCurrency();
+            if (cur != null && cur.physical() && cur.icon() != null && !cur.icon().isEmpty()) {
+                return cur.icon();
+            }
+        }
+        return coinStack();
+    }
+
     private static ItemStack coinStack() {
         if (coinIconCache == null || coinIconCache.isEmpty()) {
             coinIconCache = new ItemStack(Items.SUNFLOWER);
@@ -2500,7 +2610,7 @@ public final class QuestAddonPage implements AddonPage {
     }
 
     private static String stripFormatting(String s) {
-        return s == null ? "" : s.replaceAll("§[0-9a-fk-orA-FK-OR]", "");
+        return QuestItemHelper.cleanDisplayString(s);
     }
 
     private static int sourceColor(String requiredMod, String period) {

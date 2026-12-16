@@ -131,8 +131,12 @@ public final class StockServer {
         out.putInt("barSeconds", StockMarketConfig.BAR_SECONDS.get());
 
         BalanceView balance = ModuleShopApi.economy().balanceView(player.getUUID());
+        String currency = ModuleShopApi.economy().currencyName();
+        if (currency == null || currency.isBlank()) {
+            currency = balance == null || balance.currencyName() == null ? "" : balance.currencyName();
+        }
         out.putLong("balance", balance == null ? 0L : balance.balance());
-        out.putString("currency", balance == null ? "" : balance.currencyName());
+        out.putString("currency", currency);
 
         out.put("defs", defsTag(data));
         out.put("quotes", quotesTag(data, false));

@@ -119,10 +119,11 @@ tasks.withType(ProcessResources).configureEach {
 
 tasks.named('processResources', ProcessResources).configure {
     def replaceProperties = [
-            minecraft_version: minecraft_version,
-            mod_id           : mod_id,
-            mod_name         : mod_name,
-            mod_version      : mod_version,
+            minecraft_version        : minecraft_version,
+            mod_id                   : mod_id,
+            mod_name                 : mod_name,
+            mod_version              : mod_version,
+            module_shop_version_range: module_shop_version_range,
     ]
     inputs.properties replaceProperties
     filesMatching('META-INF/neoforge.mods.toml') {

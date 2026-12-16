@@ -47,6 +47,10 @@ public final class RedPacket {
     public final String greeting;
     public final long createdAt;
     public final long expiresAt;
+    /** 发出时锁定的币种 tierKey（"" = 虚拟主货币；旧存档缺省读为 ""）。 */
+    public final String currencyTierKey;
+    /** 发出时锁定的币种名称（缺省读为 ""）。 */
+    public final String currencyName;
     /** 还没被领走的份额（按领取顺序）。 */
     public final List<Long> pending;
     public final List<Claim> claims;
@@ -58,7 +62,8 @@ public final class RedPacket {
     public long finishedAt;
 
     public RedPacket(String id, UUID sender, String senderName, long total, int count, boolean lucky,
-            String password, String greeting, long createdAt, long expiresAt, List<Long> pending) {
+            String password, String greeting, long createdAt, long expiresAt, List<Long> pending,
+            String currencyTierKey, String currencyName) {
         this.id = id;
         this.sender = sender;
         this.senderName = senderName;
@@ -69,6 +74,8 @@ public final class RedPacket {
         this.greeting = greeting == null ? "" : greeting;
         this.createdAt = createdAt;
         this.expiresAt = expiresAt;
+        this.currencyTierKey = currencyTierKey == null ? "" : currencyTierKey;
+        this.currencyName = currencyName == null ? "" : currencyName;
         this.pending = new ArrayList<>(pending);
         this.claims = new ArrayList<>();
     }
@@ -122,6 +129,8 @@ public final class RedPacket {
         tag.putString("greeting", this.greeting);
         tag.putLong("createdAt", this.createdAt);
         tag.putLong("expiresAt", this.expiresAt);
+        tag.putString("currencyTierKey", this.currencyTierKey);
+        tag.putString("currencyName", this.currencyName);
         ListTag pendingTag = new ListTag();
         for (Long amount : this.pending) {
             pendingTag.add(LongTag.valueOf(amount));
@@ -146,7 +155,8 @@ public final class RedPacket {
         }
         RedPacket packet = new RedPacket(tag.getString("id"), tag.getUUID("sender"), tag.getString("senderName"),
                 tag.getLong("total"), tag.getInt("count"), tag.getBoolean("lucky"), tag.getString("password"),
-                tag.getString("greeting"), tag.getLong("createdAt"), tag.getLong("expiresAt"), pending);
+                tag.getString("greeting"), tag.getLong("createdAt"), tag.getLong("expiresAt"), pending,
+                tag.getString("currencyTierKey"), tag.getString("currencyName"));
         ListTag claimTag = tag.getList("claims", Tag.TAG_COMPOUND);
         for (int i = 0; i < claimTag.size(); i++) {
             packet.claims.add(Claim.load(claimTag.getCompound(i)));

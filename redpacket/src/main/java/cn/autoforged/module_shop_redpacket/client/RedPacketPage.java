@@ -100,12 +100,20 @@ public final class RedPacketPage implements AddonPage {
         return Component.translatable(key, args).getString();
     }
 
+    private static String liveCurrency(AddonPageHost host) {
+        String hostName = host == null ? "" : host.activeCurrencyName();
+        if (hostName != null && !hostName.isEmpty()) {
+            return hostName;
+        }
+        return RedPacketState.currencyName("");
+    }
+
     private void submit() {
         fields().forEach(SkiaTextField::blur);
         if (this.host == null) {
             RedPacketState.submit("");
         } else {
-            RedPacketState.submit(this.host.currencyName(), this.host.balance());
+            RedPacketState.submit(liveCurrency(this.host), this.host.activeBalance());
         }
     }
 
@@ -129,8 +137,8 @@ public final class RedPacketPage implements AddonPage {
 
     @Override
     public void render(Canvas c, AddonFrame f) {
-        String currency = RedPacketState.currencyName(f.host().currencyName());
-        long balance = f.host().balance();
+        String currency = liveCurrency(f.host());
+        long balance = f.host().activeBalance();
         float x = f.x();
         float y = f.y();
         float w = f.w();
@@ -432,7 +440,7 @@ public final class RedPacketPage implements AddonPage {
                 }
             }
             if (inRect(this.allRect, mx, my)) {
-                long balance = f.host().balance();
+                long balance = f.host().activeBalance();
                 if (balance > 0L) {
                     RedPacketState.total = Long.toString(Math.min(balance, RedPacketState.maxTotal));
                 }

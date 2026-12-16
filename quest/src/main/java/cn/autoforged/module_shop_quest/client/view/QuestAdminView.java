@@ -25,14 +25,19 @@ import cn.autoforged.module_shop_quest.config.ConfigModels.RewardBundleSpec;
 import cn.autoforged.module_shop_quest.config.ConfigModels.SeasonPassConfig;
 import cn.autoforged.module_shop_quest.config.ConfigModels.TaskTarget;
 import cn.autoforged.module_shop_quest.config.QuestDataConfig;
+import cn.autoforged.module_shop_quest.config.QuestItemHelper;
 import io.github.humbleui.skija.Canvas;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import org.lwjgl.glfw.GLFW;
@@ -85,6 +90,7 @@ public final class QuestAdminView {
     private static int pickerBatchCount = 1; // 1, 4, 16, 64
     private static String persistedSearchText = "";
     private static boolean dirty = false;
+    private static boolean dockCollapsed = false;
 
     private static final ScrollController LEVEL_STRIP_SCROLL = new ScrollController(false);
     private static final ScrollController FREE_ITEMS_SCROLL = new ScrollController(false);
@@ -142,7 +148,9 @@ public final class QuestAdminView {
         }
         for (int i = 0; i < FIELD_POOL_SIZE; i++) {
             final int slot = i;
-            int maxLen = (i == SEARCH_IDX) ? 64 : (i >= TARGET_CNT_BASE ? 8 : 128);
+            int maxLen = (i == SEARCH_IDX) ? 64
+                    : (i >= TARGET_CNT_BASE ? 8
+                    : (i >= TARGET_ID_BASE ? 512 : 128));
             SkiaTextField tf = new SkiaTextField(host.screen(), host.font(), maxLen)
                     .fontSize(6.2F);
             tf.visible(false);
@@ -340,9 +348,9 @@ public final class QuestAdminView {
         float bodyY = y + barH + 5.0F;
         float bodyH = Math.max(100.0F, h - barH - 7.0F);
 
-        // 右侧常驻双模式面板（全物品库/背包/任务目标选择器）
-        float dockW = clamp(iw * 0.295F, 180.0F, 232.0F);
-        float mainW = iw - dockW - 8.0F;
+        // 右侧弹性可折叠双模式面板（全物品库/背包/任务目标选择器）
+        float dockW = dockCollapsed ? 0.0F : clamp(iw * 0.285F, 146.0F, 228.0F);
+        float mainW = dockCollapsed ? iw : (iw - dockW - 8.0F);
         float dockX = ix + mainW + 8.0F;
 
         boolean[] usedFields = new boolean[FIELD_POOL_SIZE];
@@ -361,7 +369,11 @@ public final class QuestAdminView {
 
     private void renderSubToolbar(Canvas c, float x, float y, float w, float h,
                                   float mx, float my, float dt) {
-        String[] tabs = {"等级奖励", "通行证设置", "每日与每周任务", "在线时长奖励"};
+        String[] tabs = w < 490.0F
+                ? new String[]{"等级", "设置", "任务", "在线"}
+                : (w < 560.0F
+                ? new String[]{"等级奖励", "通行证", "任务", "在线"}
+                : new String[]{"等级奖励", "通行证设置", "每日与每周任务", "在线时长奖励"});
         float ctrlY = y + (h - V2.CTRL) / 2.0F;
         if (tabRects != null && tabRects.length == 4) {
             for (int i = 0; i < 4; i++) {
@@ -373,9 +385,13 @@ public final class QuestAdminView {
         tabY = ctrlY;
         tabRects = V2.segmented(c, tabs, subTab, x, ctrlY, tabHovers);
 
+        float segRight = (tabRects != null && tabRects.length > 0)
+                ? (tabRects[tabRects.length - 1][0] + tabRects[tabRects.length - 1][1] + 6.0F)
+                : (x + 140.0F);
+
         float right = x + w;
-        String saveLbl = dirty ? "● 保存更改" : "保存配置";
-        float sw = V2.buttonWidth(saveLbl) + 14.0F;
+        String saveLbl = w < 520.0F ? (dirty ? "● 保存" : "保存") : (dirty ? "● 保存更改" : "保存配置");
+        float sw = V2.buttonWidth(saveLbl) + (w < 520.0F ? 8.0F : 14.0F);
         float sx = right - sw;
         boolean overSave = inRect(mx, my, sx, ctrlY, sw, V2.CTRL);
         saveHover = Motion.hover(saveHover, overSave, dt);
@@ -390,35 +406,49 @@ public final class QuestAdminView {
                     false
             );
         });
-        right = sx - 6.0F;
+        right = sx - 5.0F;
 
-        if (subTab == 2) {
-            String rerollLbl = "保存并刷新我的任务";
-            float rw = V2.buttonWidth(rerollLbl) + 10.0F;
-            float rx = right - rw;
-            boolean overR = inRect(mx, my, rx, ctrlY, rw, V2.CTRL);
-            rerollSaveHover = Motion.hover(rerollSaveHover, overR, dt);
-            V2.button(c, rerollLbl, V2.Btn.NORMAL, rx, ctrlY, rw, V2.CTRL, rerollSaveHover);
-            hit(rx, ctrlY, rw, V2.CTRL, () -> {
-                syncAllQuestLegacyFields();
-                dirty = false;
-                QuestClient.sendSaveAdminConfig(
-                        QuestClientState.editPass(),
-                        QuestClientState.editPools(),
-                        QuestClientState.editOnline(),
-                        true
-                );
+        String dockLbl = dockCollapsed
+                ? (w < 520.0F ? "展开库" : "展开物品库")
+                : (w < 520.0F ? "收起库" : "收起物品库");
+        float dw = V2.buttonWidth(dockLbl) + 6.0F;
+        float dx = right - dw;
+        if (dx >= segRight) {
+            V2.button(c, dockLbl, V2.Btn.NORMAL, dx, ctrlY, dw, V2.CTRL,
+                    inRect(mx, my, dx, ctrlY, dw, V2.CTRL) ? 1.0F : 0.0F);
+            hit(dx, ctrlY, dw, V2.CTRL, () -> {
+                dockCollapsed = !dockCollapsed;
+                QuestClient.playClickSound(1.04F);
             });
-            right = rx - 6.0F;
+            right = dx - 5.0F;
         }
 
-        String reloadLbl = "放弃重读";
+        if (subTab == 2) {
+            String rerollLbl = w < 590.0F ? "保存并刷新" : "保存并刷新我的任务";
+            float rw = V2.buttonWidth(rerollLbl) + (w < 590.0F ? 6.0F : 10.0F);
+            float rx = right - rw;
+            if (rx >= segRight) {
+                boolean overR = inRect(mx, my, rx, ctrlY, rw, V2.CTRL);
+                rerollSaveHover = Motion.hover(rerollSaveHover, overR, dt);
+                V2.button(c, rerollLbl, V2.Btn.NORMAL, rx, ctrlY, rw, V2.CTRL, rerollSaveHover);
+                hit(rx, ctrlY, rw, V2.CTRL, () -> {
+                    syncAllQuestLegacyFields();
+                    dirty = false;
+                    QuestClient.sendSaveAdminConfig(
+                            QuestClientState.editPass(),
+                            QuestClientState.editPools(),
+                            QuestClientState.editOnline(),
+                            true
+                    );
+                });
+                right = rx - 5.0F;
+            }
+        }
+
+        String reloadLbl = w < 520.0F ? "重读" : "放弃重读";
         float rlw = V2.buttonWidth(reloadLbl) + 6.0F;
         float rlx = right - rlw;
-        float segRight = (tabRects != null && tabRects.length > 0)
-                ? (tabRects[tabRects.length - 1][0] + tabRects[tabRects.length - 1][1] + 6.0F)
-                : (x + 240.0F);
-        if (rlx > segRight) {
+        if (rlx >= segRight) {
             V2.button(c, reloadLbl, V2.Btn.GHOST, rlx, ctrlY, rlw, V2.CTRL,
                     inRect(mx, my, rlx, ctrlY, rlw, V2.CTRL) ? 1.0F : 0.0F);
             hit(rlx, ctrlY, rlw, V2.CTRL, () -> {
@@ -553,11 +583,13 @@ public final class QuestAdminView {
         } else {
             List<PassLevelSpec> resolved = pass.resolvedLevels();
             long reqPts = resolved.get(Math.min(resolved.size() - 1, selectedLevel - 1)).requiredPoints;
+            boolean compactBar = w < 310.0F;
             float rx = x + w - 6.0F;
             if (explicitSpec != null) {
-                float bw = 60.0F;
+                String lbl = compactBar ? "恢复" : "恢复通用";
+                float bw = V2.width(lbl, 5.4F, true) + 8.0F;
                 rx -= bw;
-                drawChip(c, "恢复通用", rx, infoY + 3.0F, bw, infoH - 6.0F, false, inRect(mx, my, rx, infoY + 3.0F, bw, infoH - 6.0F));
+                drawChip(c, lbl, rx, infoY + 3.0F, bw, infoH - 6.0F, false, inRect(mx, my, rx, infoY + 3.0F, bw, infoH - 6.0F));
                 final int lvClear = selectedLevel;
                 hit(rx, infoY + 3.0F, bw, infoH - 6.0F, () -> {
                     pass.levels.removeIf(s -> s != null && s.level == lvClear);
@@ -568,9 +600,10 @@ public final class QuestAdminView {
                 rx -= 4.0F;
             }
             if (selectedLevel > 1) {
-                float bw = 60.0F;
+                String lbl = compactBar ? "复制上级" : "复制上一级";
+                float bw = V2.width(lbl, 5.4F, true) + 8.0F;
                 rx -= bw;
-                drawChip(c, "复制上一级", rx, infoY + 3.0F, bw, infoH - 6.0F, false, inRect(mx, my, rx, infoY + 3.0F, bw, infoH - 6.0F));
+                drawChip(c, lbl, rx, infoY + 3.0F, bw, infoH - 6.0F, false, inRect(mx, my, rx, infoY + 3.0F, bw, infoH - 6.0F));
                 final int cur = selectedLevel;
                 hit(rx, infoY + 3.0F, bw, infoH - 6.0F, () -> {
                     PassLevelSpec prevResolved = pass.resolvedLevels().get(Math.max(0, cur - 2));
@@ -585,9 +618,10 @@ public final class QuestAdminView {
             }
             boolean isHi = explicitSpec != null ? explicitSpec.highlight
                     : (selectedLevel % Math.max(1, rule.milestoneEveryLevels) == 0);
-            float hw = 60.0F;
+            String hiLbl = compactBar ? (isHi ? "★ 重点" : "☆ 普通") : (isHi ? "★ 重点展示" : "☆ 普通展示");
+            float hw = V2.width(hiLbl, 5.4F, true) + 8.0F;
             rx -= hw;
-            drawChip(c, isHi ? "★ 重点展示" : "☆ 普通展示", rx, infoY + 3.0F, hw, infoH - 6.0F, isHi,
+            drawChip(c, hiLbl, rx, infoY + 3.0F, hw, infoH - 6.0F, isHi,
                     inRect(mx, my, rx, infoY + 3.0F, hw, infoH - 6.0F));
             hit(rx, infoY + 3.0F, hw, infoH - 6.0F, () -> {
                 PassLevelSpec target = getOrCreateExplicitLevel(pass, selectedLevel);
@@ -595,10 +629,15 @@ public final class QuestAdminView {
                 dirty = true;
                 QuestClient.playClickSound(1.04F);
             });
-            float textMaxW = Math.max(60.0F, rx - (x + 10.0F) - 6.0F);
-            String state = explicitSpec != null
-                    ? ("第 " + selectedLevel + " 级（独立配置 · 需 " + reqPts + " 积分）")
-                    : ("第 " + selectedLevel + " 级（沿用模板 · 需 " + reqPts + " 积分）");
+            float textMaxW = Math.max(20.0F, rx - (x + 10.0F) - 6.0F);
+            String state;
+            if (textMaxW < 110.0F) {
+                state = "Lv." + selectedLevel + (explicitSpec != null ? " (独立·" : " (模板·") + reqPts + "分)";
+            } else {
+                state = explicitSpec != null
+                        ? ("第 " + selectedLevel + " 级（独立配置 · 需 " + reqPts + " 积分）")
+                        : ("第 " + selectedLevel + " 级（沿用模板 · 需 " + reqPts + " 积分）");
+            }
             V2.bold(c, state, 6.0F, explicitSpec != null ? ShopTheme.accent() : ShopTheme.text2(),
                     x + 10.0F, infoY + infoH / 2.0F, textMaxW, Text.Align.LEFT);
         }
@@ -628,16 +667,18 @@ public final class QuestAdminView {
                 () -> selectedLevel >= 1 ? getOrCreateExplicitLevel(pass, selectedLevel).premiumReward : premBundle,
                 x + colW + 8.0F, cardsY, colW, cardsH, mx, my, dt);
 
-        String targetName = pickTargetPremium ? pass.premiumTrack.trackName : pass.freeTrackName;
-        renderRightItemRewardDock(c, f, items, used, "添加至：" + targetName, spec -> {
-            RewardBundleSpec dest = selectedLevel >= 1
-                    ? (pickTargetPremium
-                    ? getOrCreateExplicitLevel(pass, selectedLevel).premiumReward
-                    : getOrCreateExplicitLevel(pass, selectedLevel).freeReward)
-                    : (pickTargetPremium ? premBundle : freeBundle);
-            appendOrMergeItem(dest, spec);
-            dirty = true;
-        }, dockX, y, dockW, h, mx, my, dt);
+        if (dockW > 0.0F) {
+            String targetName = pickTargetPremium ? pass.premiumTrack.trackName : pass.freeTrackName;
+            renderRightItemRewardDock(c, f, items, used, "添加至：" + targetName, spec -> {
+                RewardBundleSpec dest = selectedLevel >= 1
+                        ? (pickTargetPremium
+                        ? getOrCreateExplicitLevel(pass, selectedLevel).premiumReward
+                        : getOrCreateExplicitLevel(pass, selectedLevel).freeReward)
+                        : (pickTargetPremium ? premBundle : freeBundle);
+                appendOrMergeItem(dest, spec);
+                dirty = true;
+            }, dockX, y, dockW, h, mx, my, dt);
+        }
     }
 
     private void renderVisualTrackEditorCard(Canvas c, AddonFrame f, ItemOverlay items, boolean[] used,
@@ -647,51 +688,100 @@ public final class QuestAdminView {
                                              BundleMutator mutator,
                                              float x, float y, float w, float h,
                                              float mx, float my, float dt) {
+        String curName = activeCurrencyName(f);
         Draw.fill(c, x, y, w, h, 6.0F,
                 activeTarget ? Draw.lerp(ShopTheme.card(), ShopTheme.accentTint(), 0.22F) : ShopTheme.card());
         Draw.stroke(c, x, y, w, h, 6.0F, activeTarget ? 1.2F : 0.7F,
                 activeTarget ? ShopTheme.accent() : ShopTheme.borderDim());
 
-        V2.bold(c, (activeTarget ? "● " : "○ ") + title, 7.0F,
+        String titleTxt = (activeTarget ? "● " : "○ ") + title;
+        float titleNeedW = Math.min(w - 20.0F, V2.width(titleTxt, 7.0F, true) + 4.0F);
+        float remTagW = (w - 20.0F) - titleNeedW - 6.0F;
+        String fullTag = activeTarget
+                ? (dockCollapsed ? "点顶栏展开物品库" : "← 右侧点物品加入此轨")
+                : "点此切换目标";
+        String shortTag = activeTarget
+                ? (dockCollapsed ? "点顶栏展开" : "← 当前轨")
+                : "点此切换";
+        String chosenTag = "";
+        if (remTagW >= V2.width(fullTag, 5.2F, false) + 2.0F) {
+            chosenTag = fullTag;
+        } else if (remTagW >= V2.width(shortTag, 5.2F, false) + 2.0F) {
+            chosenTag = shortTag;
+        }
+        float titleMaxW = chosenTag.isEmpty() ? Math.max(20.0F, w - 20.0F) : Math.max(20.0F, titleNeedW);
+        V2.bold(c, titleTxt, 7.0F,
                 activeTarget ? ShopTheme.accent() : ShopTheme.text(),
-                x + 10.0F, y + 13.0F, w * 0.50F, Text.Align.LEFT);
-        String targetTag = activeTarget ? "← 右侧点物品加入此轨" : "点此切换目标";
-        V2.text(c, targetTag, 5.2F, activeTarget ? ShopTheme.accent() : ShopTheme.text3(),
-                x + 10.0F, y + 13.0F, w - 20.0F, Text.Align.RIGHT);
+                x + 10.0F, y + 13.0F, titleMaxW, Text.Align.LEFT);
+        if (!chosenTag.isEmpty()) {
+            V2.text(c, chosenTag, 5.2F, activeTarget ? ShopTheme.accent() : ShopTheme.text3(),
+                    x + 10.0F + titleMaxW + 4.0F, y + 13.0F, Math.max(10.0F, remTagW), Text.Align.RIGHT);
+        }
         hit(x, y, w, 24.0F, () -> {
             onSelect.run();
             QuestClient.playClickSound(1.02F);
         });
 
         float mRowY = y + 26.0F;
-        V2.bold(c, "奖励星币", 6.0F, ShopTheme.text2(), x + 10.0F, mRowY + 8.5F, 48.0F, Text.Align.LEFT);
-        float tfX = x + 54.0F;
+        String moneyLbl = "奖励" + curName;
+        float lblW = Math.min(w * 0.48F, V2.width(moneyLbl, 6.0F, true) + 4.0F);
         float presetsTotalW = 28.0F * 3.0F + 6.0F;
-        float tfW = Math.max(46.0F, w - 54.0F - presetsTotalW - 14.0F);
-        renderFieldClipped(c, used, moneyFieldIdx, tfX, mRowY, tfW, 17.0F, y, y + h, mx, my, dt);
+        boolean twoRowMoney = w < 204.0F || (w - 20.0F - lblW - 4.0F - presetsTotalW - 4.0F) < 42.0F;
 
         String[] presets = {"清零", "+50", "+200"};
         long[] deltas = {0L, 50L, 200L};
-        float px = tfX + tfW + 4.0F;
-        for (int i = 0; i < presets.length; i++) {
-            float pw = 28.0F;
-            drawChip(c, presets[i], px, mRowY + 1.0F, pw, 15.0F, false, inRect(mx, my, px, mRowY + 1.0F, pw, 15.0F));
-            final int k = i;
-            hit(px, mRowY + 1.0F, pw, 15.0F, () -> {
-                RewardBundleSpec wr = mutator.writable();
-                wr.money = k == 0 ? 0L : (wr.money + deltas[k]);
-                updateFieldValueAndModel(moneyFieldIdx, String.valueOf(wr.money));
-                QuestClient.playClickSound(1.04F);
-            });
-            px += pw + 3.0F;
+
+        V2.bold(c, moneyLbl, 6.0F, ShopTheme.text2(), x + 10.0F, mRowY + 8.5F, lblW, Text.Align.LEFT);
+        float tfX = x + 10.0F + lblW + 4.0F;
+        if (twoRowMoney) {
+            float tfW = Math.max(36.0F, (x + w - 10.0F) - tfX);
+            renderFieldClipped(c, used, moneyFieldIdx, tfX, mRowY, tfW, 17.0F, y, y + h, mx, my, dt);
+
+            float pRowY = mRowY + 19.5F;
+            float availW = Math.max(60.0F, w - 20.0F);
+            float pGap = 4.0F;
+            float pw = (availW - pGap * 2.0F) / 3.0F;
+            float px = x + 10.0F;
+            for (int i = 0; i < presets.length; i++) {
+                drawChip(c, presets[i], px, pRowY, pw, 15.0F, false, inRect(mx, my, px, pRowY, pw, 15.0F));
+                final int k = i;
+                hit(px, pRowY, pw, 15.0F, () -> {
+                    RewardBundleSpec wr = mutator.writable();
+                    wr.money = k == 0 ? 0L : (wr.money + deltas[k]);
+                    updateFieldValueAndModel(moneyFieldIdx, String.valueOf(wr.money));
+                    QuestClient.playClickSound(1.04F);
+                });
+                px += pw + pGap;
+            }
+        } else {
+            float tfW = Math.max(42.0F, (x + w - 10.0F) - presetsTotalW - 4.0F - tfX);
+            renderFieldClipped(c, used, moneyFieldIdx, tfX, mRowY, tfW, 17.0F, y, y + h, mx, my, dt);
+
+            float px = tfX + tfW + 4.0F;
+            for (int i = 0; i < presets.length; i++) {
+                float pw = 28.0F;
+                drawChip(c, presets[i], px, mRowY + 1.0F, pw, 15.0F, false, inRect(mx, my, px, mRowY + 1.0F, pw, 15.0F));
+                final int k = i;
+                hit(px, mRowY + 1.0F, pw, 15.0F, () -> {
+                    RewardBundleSpec wr = mutator.writable();
+                    wr.money = k == 0 ? 0L : (wr.money + deltas[k]);
+                    updateFieldValueAndModel(moneyFieldIdx, String.valueOf(wr.money));
+                    QuestClient.playClickSound(1.04F);
+                });
+                px += pw + 3.0F;
+            }
         }
 
-        Draw.hairline(c, x + 10.0F, mRowY + 22.0F, w - 20.0F, ShopTheme.borderDim());
+        float extraH = twoRowMoney ? 18.0F : 0.0F;
+        Draw.hairline(c, x + 10.0F, mRowY + 22.0F + extraH, w - 20.0F, ShopTheme.borderDim());
         int itemCount = bundle.items == null ? 0 : bundle.items.size();
-        V2.bold(c, "奖励物品列表（共 " + itemCount + " 项 · 可滚轮滚动）",
-                5.8F, ShopTheme.text2(), x + 10.0F, mRowY + 31.0F, w - 20.0F, Text.Align.LEFT);
+        String listHeader = w < 180.0F
+                ? ("奖励物品（" + itemCount + " 项）")
+                : ("奖励物品列表（共 " + itemCount + " 项 · 可滚轮滚动）");
+        V2.bold(c, listHeader,
+                5.8F, ShopTheme.text2(), x + 10.0F, mRowY + 31.0F + extraH, w - 20.0F, Text.Align.LEFT);
 
-        float listTop = mRowY + 40.0F;
+        float listTop = mRowY + 40.0F + extraH;
         float listH = Math.max(36.0F, y + h - listTop - 6.0F);
         renderScrollableRichItemCards(c, items, bundle, mutator, itemsScroll,
                 x + 8.0F, listTop, w - 16.0F, listH, mx, my, dt);
@@ -730,6 +820,7 @@ public final class QuestAdminView {
                     prem.deluxeExtraReward.money = parseLongBlankZero(v, prem.deluxeExtraReward.money, 0L, 99999999L));
         }
 
+        String curName = activeCurrencyName(f);
         float colW = (w - 8.0F) / 2.0F;
 
         // 左栏：赛季周期、满级积分节奏与买级设置（可垂直滚动）
@@ -740,30 +831,25 @@ public final class QuestAdminView {
 
         float leftVpY = y + 25.0F;
         float leftVpH = Math.max(40.0F, h - 29.0F);
-        float leftContentH = 224.0F;
-        SETTINGS_LEFT_SCROLL.setContent(leftContentH, leftVpH);
-        scrollRegions.add(new ScrollRegion(SETTINGS_LEFT_SCROLL, x, leftVpY, colW, leftVpH, false));
         float leftOff = SETTINGS_LEFT_SCROLL.offset();
         float leftInnerW = colW - (SETTINGS_LEFT_SCROLL.canScroll() ? 24.0F : 20.0F);
 
         int saveL = c.save();
         Draw.clip(c, x + 2.0F, leftVpY, colW - 4.0F, leftVpH);
-        float ly = leftVpY + 2.0F - leftOff;
+        float leftStartY = leftVpY + 2.0F - leftOff;
+        float ly = leftStartY;
         float leftClipMin = leftVpY;
         float leftClipMax = leftVpY + leftVpH;
 
-        renderDirectInputRow(c, used, "当前赛季名称", 0, "", x + 10.0F, ly, leftInnerW, leftClipMin, leftClipMax, mx, my, dt, null, null);
-        ly += 23.0F;
+        ly += renderDirectInputRow(c, used, "当前赛季名称", 0, "", x + 10.0F, ly, leftInnerW, leftClipMin, leftClipMax, mx, my, dt, null, null) + 1.0F;
 
-        renderDirectInputRow(c, used, "最高等级", 1, "级", x + 10.0F, ly, leftInnerW, leftClipMin, leftClipMax, mx, my, dt,
+        ly += renderDirectInputRow(c, used, "最高等级", 1, "级", x + 10.0F, ly, leftInnerW, leftClipMin, leftClipMax, mx, my, dt,
                 () -> { rule.maxLevel = Math.max(1, rule.maxLevel - 5); updateFieldValueAndModel(1, String.valueOf(rule.maxLevel)); },
-                () -> { rule.maxLevel = Math.min(200, rule.maxLevel + 5); updateFieldValueAndModel(1, String.valueOf(rule.maxLevel)); });
-        ly += 23.0F;
+                () -> { rule.maxLevel = Math.min(200, rule.maxLevel + 5); updateFieldValueAndModel(1, String.valueOf(rule.maxLevel)); }) + 1.0F;
 
-        renderDirectInputRow(c, used, "每级基础积分", 2, "分", x + 10.0F, ly, leftInnerW, leftClipMin, leftClipMax, mx, my, dt,
+        ly += renderDirectInputRow(c, used, "每级基础积分", 2, "分", x + 10.0F, ly, leftInnerW, leftClipMin, leftClipMax, mx, my, dt,
                 () -> { rule.basePointsPerLevel = Math.max(10L, rule.basePointsPerLevel - 20L); updateFieldValueAndModel(2, String.valueOf(rule.basePointsPerLevel)); },
                 () -> { rule.basePointsPerLevel += 20L; updateFieldValueAndModel(2, String.valueOf(rule.basePointsPerLevel)); });
-        ly += 21.0F;
 
         List<PassLevelSpec> previewLv = pass.resolvedLevels();
         long maxTotalPts = previewLv.isEmpty() ? 0L : previewLv.get(previewLv.size() - 1).requiredPoints;
@@ -774,14 +860,13 @@ public final class QuestAdminView {
         Draw.hairline(c, x + 10.0F, ly, leftInnerW, ShopTheme.borderDim());
         ly += 7.0F;
 
-        renderToggleRow(c, "允许玩家用星币购买等级", rule.allowBuyLevels, x + 10.0F, ly, leftInnerW, leftClipMin, leftClipMax, mx, my,
+        renderToggleRow(c, "允许玩家用" + curName + "购买等级", rule.allowBuyLevels, x + 10.0F, ly, leftInnerW, leftClipMin, leftClipMax, mx, my,
                 () -> { rule.allowBuyLevels = !rule.allowBuyLevels; dirty = true; });
         ly += 22.0F;
 
-        renderDirectInputRow(c, used, "买 1 级价格", 3, "星币", x + 10.0F, ly, leftInnerW, leftClipMin, leftClipMax, mx, my, dt,
+        ly += renderDirectInputRow(c, used, "买 1 级价格", 3, curName, x + 10.0F, ly, leftInnerW, leftClipMin, leftClipMax, mx, my, dt,
                 () -> { rule.buyLevelStarCoinCost = Math.max(1L, rule.buyLevelStarCoinCost - 25L); updateFieldValueAndModel(3, String.valueOf(rule.buyLevelStarCoinCost)); },
-                () -> { rule.buyLevelStarCoinCost += 25L; updateFieldValueAndModel(3, String.valueOf(rule.buyLevelStarCoinCost)); });
-        ly += 26.0F;
+                () -> { rule.buyLevelStarCoinCost += 25L; updateFieldValueAndModel(3, String.valueOf(rule.buyLevelStarCoinCost)); }) + 4.0F;
 
         Draw.hairline(c, x + 10.0F, ly, leftInnerW, ShopTheme.borderDim());
         ly += 8.0F;
@@ -790,7 +875,7 @@ public final class QuestAdminView {
                 5.5F, ShopTheme.text2(), x + 10.0F, ly + 6.0F, leftInnerW, Text.Align.LEFT);
         ly += 15.0F;
         boolean overNewSeason = my >= leftClipMin && my < leftClipMax && inRect(mx, my, x + 10.0F, ly, leftInnerW, 18.0F);
-        drawChip(c, "一键开启下一赛季（点右上保存生效）", x + 10.0F, ly, leftInnerW, 18.0F, false, overNewSeason);
+        drawChip(c, leftInnerW < 150.0F ? "一键开启下季" : "一键开启下一赛季（点右上保存生效）", x + 10.0F, ly, leftInnerW, 18.0F, false, overNewSeason);
         hitClipped(x + 10.0F, ly, leftInnerW, 18.0F, leftClipMin, leftClipMax, () -> {
             pass.seasonId = "season_" + (System.currentTimeMillis() / 1000L);
             pass.seasonName = bumpSeasonTitle(pass.seasonName);
@@ -799,6 +884,9 @@ public final class QuestAdminView {
             boundContextKey = "";
             QuestClient.playClickSound(1.12F);
         });
+        ly += 24.0F;
+        SETTINGS_LEFT_SCROLL.setContent(ly - leftStartY, leftVpH);
+        scrollRegions.add(new ScrollRegion(SETTINGS_LEFT_SCROLL, x, leftVpY, colW, leftVpH, false));
         c.restoreToCount(saveL);
         if (SETTINGS_LEFT_SCROLL.canScroll()) {
             SETTINGS_LEFT_SCROLL.drawBar(c, x, leftVpY, colW, leftVpH, mx, my, dt);
@@ -814,10 +902,6 @@ public final class QuestAdminView {
         float rightVpY = y + 25.0F;
         float rightVpH = Math.max(40.0F, h - 29.0F);
         int deluxeItems = prem.deluxeExtraReward.items == null ? 0 : prem.deluxeExtraReward.items.size();
-        float deluxeListH = Math.max(44.0F, deluxeItems * 27.0F + 6.0F);
-        float rightContentH = 186.0F + deluxeListH;
-        SETTINGS_RIGHT_SCROLL.setContent(rightContentH, rightVpH);
-        scrollRegions.add(new ScrollRegion(SETTINGS_RIGHT_SCROLL, rx, rightVpY, colW, rightVpH, false));
         float rightOff = SETTINGS_RIGHT_SCROLL.offset();
         float rightInnerW = colW - (SETTINGS_RIGHT_SCROLL.canScroll() ? 24.0F : 20.0F);
 
@@ -826,54 +910,73 @@ public final class QuestAdminView {
         if (items != null) {
             items.pushClip(rx + 2.0F, rightVpY, colW - 4.0F, rightVpH);
         }
-        float ry = rightVpY + 2.0F - rightOff;
+        float rightStartY = rightVpY + 2.0F - rightOff;
+        float ry = rightStartY;
         float rClipMin = rightVpY;
         float rClipMax = rightVpY + rightVpH;
 
-        renderDirectInputRow(c, used, "进阶版解锁价", 4, "星币", rx + 10.0F, ry, rightInnerW, rClipMin, rClipMax, mx, my, dt, null, null);
-        ry += 22.0F;
-
-        renderDirectInputRow(c, used, "进阶立送积分", 5, "分", rx + 10.0F, ry, rightInnerW, rClipMin, rClipMax, mx, my, dt, null, null);
-        ry += 22.0F;
+        ry += renderDirectInputRow(c, used, "进阶版解锁价", 4, curName, rx + 10.0F, ry, rightInnerW, rClipMin, rClipMax, mx, my, dt, null, null);
+        ry += renderDirectInputRow(c, used, "进阶立送积分", 5, "分", rx + 10.0F, ry, rightInnerW, rClipMin, rClipMax, mx, my, dt, null, null);
 
         renderToggleRow(c, "开启第二档【典藏通行证】", prem.deluxeEnabled, rx + 10.0F, ry, rightInnerW, rClipMin, rClipMax, mx, my,
                 () -> { prem.deluxeEnabled = !prem.deluxeEnabled; dirty = true; });
         ry += 21.0F;
 
-        renderDirectInputRow(c, used, "典藏版实际售价", 6, "星币", rx + 10.0F, ry, rightInnerW, rClipMin, rClipMax, mx, my, dt, null, null);
-        ry += 22.0F;
+        ry += renderDirectInputRow(c, used, "典藏版实际售价", 6, curName, rx + 10.0F, ry, rightInnerW, rClipMin, rClipMax, mx, my, dt, null, null);
+        ry += renderDirectInputRow(c, used, "典藏划线原价", 7, curName, rx + 10.0F, ry, rightInnerW, rClipMin, rClipMax, mx, my, dt, null, null);
 
-        renderDirectInputRow(c, used, "典藏划线原价", 7, "星币", rx + 10.0F, ry, rightInnerW, rClipMin, rClipMax, mx, my, dt, null, null);
-        ry += 22.0F;
-
-        V2.text(c, "典藏立即直升等级", 6.0F, ShopTheme.text2(), rx + 10.0F, ry + 8.5F, rightInnerW * 0.5F, Text.Align.LEFT);
         float stepRight = rx + 10.0F + rightInnerW;
-        drawChip(c, "+", stepRight - 18.0F, ry + 1.0F, 18.0F, 15.0F, false,
-                my >= rClipMin && my < rClipMax && inRect(mx, my, stepRight - 18.0F, ry + 1.0F, 18.0F, 15.0F));
-        hitClipped(stepRight - 18.0F, ry + 1.0F, 18.0F, 15.0F, rClipMin, rClipMax, () -> {
-            prem.deluxeBonusLevels = Math.min(100, prem.deluxeBonusLevels + 1);
-            dirty = true;
-            QuestClient.playClickSound(1.05F);
-        });
-        drawChip(c, "+" + prem.deluxeBonusLevels + " 级", stepRight - 66.0F, ry + 1.0F, 45.0F, 15.0F, true, false);
-        drawChip(c, "-", stepRight - 87.0F, ry + 1.0F, 18.0F, 15.0F, false,
-                my >= rClipMin && my < rClipMax && inRect(mx, my, stepRight - 87.0F, ry + 1.0F, 18.0F, 15.0F));
-        hitClipped(stepRight - 87.0F, ry + 1.0F, 18.0F, 15.0F, rClipMin, rClipMax, () -> {
-            prem.deluxeBonusLevels = Math.max(0, prem.deluxeBonusLevels - 1);
-            dirty = true;
-            QuestClient.playClickSound(0.98F);
-        });
-        ry += 21.0F;
+        if (rightInnerW < 145.0F) {
+            V2.text(c, "典藏立即直升等级", 6.0F, ShopTheme.text2(), rx + 10.0F, ry + 6.5F, rightInnerW, Text.Align.LEFT);
+            float sy = ry + 14.0F;
+            drawChip(c, "+", stepRight - 18.0F, sy, 18.0F, 15.0F, false,
+                    my >= rClipMin && my < rClipMax && inRect(mx, my, stepRight - 18.0F, sy, 18.0F, 15.0F));
+            hitClipped(stepRight - 18.0F, sy, 18.0F, 15.0F, rClipMin, rClipMax, () -> {
+                prem.deluxeBonusLevels = Math.min(100, prem.deluxeBonusLevels + 1);
+                dirty = true;
+                QuestClient.playClickSound(1.05F);
+            });
+            drawChip(c, "+" + prem.deluxeBonusLevels + " 级", stepRight - 66.0F, sy, 45.0F, 15.0F, true, false);
+            drawChip(c, "-", stepRight - 87.0F, sy, 18.0F, 15.0F, false,
+                    my >= rClipMin && my < rClipMax && inRect(mx, my, stepRight - 87.0F, sy, 18.0F, 15.0F));
+            hitClipped(stepRight - 87.0F, sy, 18.0F, 15.0F, rClipMin, rClipMax, () -> {
+                prem.deluxeBonusLevels = Math.max(0, prem.deluxeBonusLevels - 1);
+                dirty = true;
+                QuestClient.playClickSound(0.98F);
+            });
+            ry += 34.0F;
+        } else {
+            V2.text(c, "典藏立即直升等级", 6.0F, ShopTheme.text2(), rx + 10.0F, ry + 8.5F, Math.max(24.0F, rightInnerW - 92.0F), Text.Align.LEFT);
+            drawChip(c, "+", stepRight - 18.0F, ry + 1.0F, 18.0F, 15.0F, false,
+                    my >= rClipMin && my < rClipMax && inRect(mx, my, stepRight - 18.0F, ry + 1.0F, 18.0F, 15.0F));
+            hitClipped(stepRight - 18.0F, ry + 1.0F, 18.0F, 15.0F, rClipMin, rClipMax, () -> {
+                prem.deluxeBonusLevels = Math.min(100, prem.deluxeBonusLevels + 1);
+                dirty = true;
+                QuestClient.playClickSound(1.05F);
+            });
+            drawChip(c, "+" + prem.deluxeBonusLevels + " 级", stepRight - 66.0F, ry + 1.0F, 45.0F, 15.0F, true, false);
+            drawChip(c, "-", stepRight - 87.0F, ry + 1.0F, 18.0F, 15.0F, false,
+                    my >= rClipMin && my < rClipMax && inRect(mx, my, stepRight - 87.0F, ry + 1.0F, 18.0F, 15.0F));
+            hitClipped(stepRight - 87.0F, ry + 1.0F, 18.0F, 15.0F, rClipMin, rClipMax, () -> {
+                prem.deluxeBonusLevels = Math.max(0, prem.deluxeBonusLevels - 1);
+                dirty = true;
+                QuestClient.playClickSound(0.98F);
+            });
+            ry += 21.0F;
+        }
 
-        renderDirectInputRow(c, used, "典藏额外送星币", 8, "星币", rx + 10.0F, ry, rightInnerW, rClipMin, rClipMax, mx, my, dt, null, null);
-        ry += 22.0F;
+        ry += renderDirectInputRow(c, used, "典藏额外送" + curName, 8, curName, rx + 10.0F, ry, rightInnerW, rClipMin, rClipMax, mx, my, dt, null, null);
 
-        V2.bold(c, "典藏额外礼包物品（共 " + deluxeItems + " 项 · 右侧点选添加）：",
+        V2.bold(c, "典藏额外礼包物品（共 " + deluxeItems + " 项）：",
                 5.8F, ShopTheme.text2(), rx + 10.0F, ry + 6.0F, rightInnerW, Text.Align.LEFT);
         ry += 14.0F;
 
-        renderInlineRichItemCards(c, items, prem.deluxeExtraReward, () -> prem.deluxeExtraReward,
+        ry = renderInlineRichItemCards(c, items, prem.deluxeExtraReward, () -> prem.deluxeExtraReward,
                 rx + 10.0F, ry, rightInnerW, rClipMin, rClipMax, mx, my);
+        ry += 6.0F;
+
+        SETTINGS_RIGHT_SCROLL.setContent(ry - rightStartY, rightVpH);
+        scrollRegions.add(new ScrollRegion(SETTINGS_RIGHT_SCROLL, rx, rightVpY, colW, rightVpH, false));
 
         if (items != null) {
             items.popClip();
@@ -883,10 +986,12 @@ public final class QuestAdminView {
             SETTINGS_RIGHT_SCROLL.drawBar(c, rx, rightVpY, colW, rightVpH, mx, my, dt);
         }
 
-        renderRightItemRewardDock(c, f, items, used, "添加至：典藏额外礼包", spec -> {
-            appendOrMergeItem(prem.deluxeExtraReward, spec);
-            dirty = true;
-        }, dockX, y, dockW, h, mx, my, dt);
+        if (dockW > 0.0F) {
+            renderRightItemRewardDock(c, f, items, used, "添加至：典藏额外礼包", spec -> {
+                appendOrMergeItem(prem.deluxeExtraReward, spec);
+                dirty = true;
+            }, dockX, y, dockW, h, mx, my, dt);
+        }
     }
 
     // ================================================================ 3. 【每日与每周任务】多子目标 + 类 JEI 目标选择器工作台
@@ -900,7 +1005,8 @@ public final class QuestAdminView {
             selectedQuestIdx = Math.max(0, list.size() - 1);
         }
 
-        float leftW = clamp(w * 0.285F, 128.0F, 170.0F);
+        String curName = activeCurrencyName(f);
+        float leftW = clamp(w * 0.27F, 104.0F, 166.0F);
         float midX = x + leftW + 8.0F;
         float midW = w - leftW - 8.0F;
 
@@ -978,7 +1084,7 @@ public final class QuestAdminView {
             long rp = qItem.reward != null ? qItem.reward.points : 0L;
             int objCnt = qItem.resolvedTargets().size();
             String sub = (objCnt > 1 ? (objCnt + "目标") : ("×" + qItem.totalTargetCount()))
-                    + " · +" + rm + "★ +" + rp + "分";
+                    + " · +" + rm + curName + " +" + rp + "分";
             V2.text(c, sub, 5.0F, ShopTheme.text3(), leftListX + 6.0F, ry + 19.5F, cardDrawW - 12.0F, Text.Align.LEFT);
 
             final int pick = i;
@@ -1053,12 +1159,13 @@ public final class QuestAdminView {
         // 中栏固定顶栏：标题 + 自动填文案 + 删除
         float headH = 24.0F;
         float padX = midX + 10.0F;
-        V2.bold(c, "任务配置", 7.2F, ShopTheme.text(), padX, y + 12.0F, 64.0F, Text.Align.LEFT);
         float topBtnRight = midX + midW - 10.0F;
+        boolean compactMidHead = midW < 210.0F;
         if (list.size() > 1) {
-            float delW = 46.0F;
+            String delLbl = compactMidHead ? "删除" : "删除任务";
+            float delW = V2.width(delLbl, 5.4F, true) + 10.0F;
             topBtnRight -= delW;
-            drawChip(c, "删除任务", topBtnRight, y + 4.5F, delW, 15.0F, false, inRect(mx, my, topBtnRight, y + 4.5F, delW, 15.0F));
+            drawChip(c, delLbl, topBtnRight, y + 4.5F, delW, 15.0F, false, inRect(mx, my, topBtnRight, y + 4.5F, delW, 15.0F));
             hit(topBtnRight, y + 4.5F, delW, 15.0F, () -> {
                 list.remove(selectedQuestIdx);
                 selectedQuestIdx = Math.max(0, selectedQuestIdx - 1);
@@ -1067,18 +1174,23 @@ public final class QuestAdminView {
                 boundContextKey = "";
                 QuestClient.playClickSound(0.92F);
             });
-            topBtnRight -= 5.0F;
+            topBtnRight -= 4.0F;
         }
-        float autoTextW = 72.0F;
-        topBtnRight -= autoTextW;
-        drawChip(c, "自动填名称/说明", topBtnRight, y + 4.5F, autoTextW, 15.0F, false,
-                inRect(mx, my, topBtnRight, y + 4.5F, autoTextW, 15.0F));
-        hit(topBtnRight, y + 4.5F, autoTextW, 15.0F, () -> {
-            applySuggestedTitleAndDesc(q, editWeeklyPool);
-            updateFieldValueAndModel(0, q.title);
-            updateFieldValueAndModel(1, q.description);
-            QuestClient.playClickSound(1.06F);
-        });
+        String autoLbl = compactMidHead ? "自动文案" : "自动填名称/说明";
+        float autoTextW = V2.width(autoLbl, 5.4F, true) + 10.0F;
+        if (topBtnRight - autoTextW >= padX + 34.0F) {
+            topBtnRight -= autoTextW;
+            drawChip(c, autoLbl, topBtnRight, y + 4.5F, autoTextW, 15.0F, false,
+                    inRect(mx, my, topBtnRight, y + 4.5F, autoTextW, 15.0F));
+            hit(topBtnRight, y + 4.5F, autoTextW, 15.0F, () -> {
+                applySuggestedTitleAndDesc(q, editWeeklyPool);
+                updateFieldValueAndModel(0, q.title);
+                updateFieldValueAndModel(1, q.description);
+                QuestClient.playClickSound(1.06F);
+            });
+            topBtnRight -= 4.0F;
+        }
+        V2.bold(c, "任务配置", 7.2F, ShopTheme.text(), padX, y + 12.0F, Math.max(24.0F, topBtnRight - padX), Text.Align.LEFT);
         Draw.hairline(c, midX + 8.0F, y + headH, midW - 16.0F, ShopTheme.borderDim());
 
         // 中栏滚动主体
@@ -1098,15 +1210,24 @@ public final class QuestAdminView {
         float startY = vpY + 3.0F - offY;
         float cy = startY;
 
-        // 行 1：名称 + 说明
-        float nameBoxW = Math.min(118.0F, innerW * 0.35F);
-        V2.text(c, "名称", 5.8F, ShopTheme.text2(), padX, cy + 8.5F, 24.0F, Text.Align.LEFT);
-        renderFieldClipped(c, used, 0, padX + 24.0F, cy, nameBoxW - 24.0F, 17.0F, clipMin, clipMax, mx, my, dt);
+        // 行 1：名称 + 说明（窄宽下拆为上下两行，防止输入框被挤成几像素）
+        if (innerW < 180.0F) {
+            V2.text(c, "名称", 5.8F, ShopTheme.text2(), padX, cy + 8.5F, 22.0F, Text.Align.LEFT);
+            renderFieldClipped(c, used, 0, padX + 24.0F, cy, Math.max(40.0F, innerW - 24.0F), 17.0F, clipMin, clipMax, mx, my, dt);
+            cy += 20.0F;
+            V2.text(c, "说明", 5.8F, ShopTheme.text2(), padX, cy + 8.5F, 22.0F, Text.Align.LEFT);
+            renderFieldClipped(c, used, 1, padX + 24.0F, cy, Math.max(40.0F, innerW - 24.0F), 17.0F, clipMin, clipMax, mx, my, dt);
+            cy += 21.0F;
+        } else {
+            float nameBoxW = Math.min(118.0F, innerW * 0.35F);
+            V2.text(c, "名称", 5.8F, ShopTheme.text2(), padX, cy + 8.5F, 24.0F, Text.Align.LEFT);
+            renderFieldClipped(c, used, 0, padX + 24.0F, cy, Math.max(36.0F, nameBoxW - 24.0F), 17.0F, clipMin, clipMax, mx, my, dt);
 
-        float descLblX = padX + nameBoxW + 6.0F;
-        V2.text(c, "说明", 5.8F, ShopTheme.text2(), descLblX, cy + 8.5F, 24.0F, Text.Align.LEFT);
-        renderFieldClipped(c, used, 1, descLblX + 24.0F, cy, innerW - (nameBoxW + 6.0F) - 24.0F, 17.0F, clipMin, clipMax, mx, my, dt);
-        cy += 21.0F;
+            float descLblX = padX + nameBoxW + 6.0F;
+            V2.text(c, "说明", 5.8F, ShopTheme.text2(), descLblX, cy + 8.5F, 24.0F, Text.Align.LEFT);
+            renderFieldClipped(c, used, 1, descLblX + 24.0F, cy, Math.max(40.0F, innerW - (nameBoxW + 6.0F) - 24.0F), 17.0F, clipMin, clipMax, mx, my, dt);
+            cy += 21.0F;
+        }
 
         // 行 2：行为类型矩阵（含新增：提交物品 / 到达群系 / 到达结构）
         V2.bold(c, "任务行为类型（点击切换）", 5.8F, ShopTheme.text2(), padX, cy + 5.0F, innerW, Text.Align.LEFT);
@@ -1134,8 +1255,14 @@ public final class QuestAdminView {
                 updateFieldValueAndModel(2, String.valueOf(q.targetCount));
                 QuestClient.playClickSound(1.04F);
             });
-            renderWeightRow(c, q, padX + 124.0F, cy, Math.max(100.0F, innerW - 124.0F), clipMin, clipMax, mx, my);
-            cy += 21.0F;
+            if (innerW < 236.0F) {
+                cy += 20.0F;
+                renderWeightRow(c, q, padX, cy, innerW, clipMin, clipMax, mx, my);
+                cy += 20.0F;
+            } else {
+                renderWeightRow(c, q, padX + 124.0F, cy, Math.max(48.0F, innerW - 124.0F), clipMin, clipMax, mx, my);
+                cy += 21.0F;
+            }
         } else {
             renderWeightRow(c, q, padX, cy, innerW, clipMin, clipMax, mx, my);
             cy += 20.0F;
@@ -1144,13 +1271,15 @@ public final class QuestAdminView {
             Draw.hairline(c, padX, cy, innerW, ShopTheme.borderDim());
             cy += 5.0F;
 
-            String targetSecTitle = "指定目标列表（共 " + q.targets.size() + " 项 · 全部达成完成）";
-            V2.bold(c, targetSecTitle, 6.0F, ShopTheme.accent(), padX, cy + 7.5F, innerW - 110.0F, Text.Align.LEFT);
-
-            float addTargetW = 68.0F;
+            float addTargetW = innerW < 180.0F ? 52.0F : 68.0F;
             float addTargetX = padX + innerW - addTargetW;
+            String targetSecTitle = innerW < 180.0F
+                    ? ("目标列表（" + q.targets.size() + " 项）")
+                    : ("指定目标列表（共 " + q.targets.size() + " 项 · 全部达成完成）");
+            V2.bold(c, targetSecTitle, 6.0F, ShopTheme.accent(), padX, cy + 7.5F, Math.max(24.0F, addTargetX - padX - 6.0F), Text.Align.LEFT);
+
             boolean canAddMore = q.targets.size() < MAX_TARGET_ROWS;
-            drawChip(c, "+ 添加目标", addTargetX, cy, addTargetW, 15.0F, dockTargetMode && editingTargetRowIdx == -1,
+            drawChip(c, innerW < 180.0F ? "+ 目标" : "+ 添加目标", addTargetX, cy, addTargetW, 15.0F, dockTargetMode && editingTargetRowIdx == -1,
                     canAddMore && my >= clipMin && my < clipMax && inRect(mx, my, addTargetX, cy, addTargetW, 15.0F));
             if (canAddMore) {
                 hitClipped(addTargetX, cy, addTargetW, 15.0F, clipMin, clipMax, () -> {
@@ -1158,6 +1287,7 @@ public final class QuestAdminView {
                     q.syncLegacyFieldsFromTargets();
                     editingTargetRowIdx = q.targets.size() - 1;
                     dockTargetMode = true;
+                    dockCollapsed = false;
                     dirty = true;
                     boundContextKey = "";
                     QuestClient.playClickSound(1.08F);
@@ -1197,10 +1327,11 @@ public final class QuestAdminView {
                 cy += 17.0F;
             }
 
-            // 逐行渲染多子目标卡片
+            // 逐行渲染多子目标卡片（窄宽自动切换双行卡片，彻底杜绝互压与左穿框）
+            boolean twoRowTarget = innerW < 196.0F;
             for (int tIdx = 0; tIdx < editableTargets; tIdx++) {
                 TaskTarget tt = q.targets.get(tIdx);
-                float rowH = 26.0F;
+                float rowH = twoRowTarget ? 44.0F : 26.0F;
                 boolean activeRow = dockTargetMode && editingTargetRowIdx == tIdx;
 
                 Draw.fill(c, padX, cy, innerW, rowH, 4.5F,
@@ -1210,9 +1341,10 @@ public final class QuestAdminView {
                         activeRow ? ShopTheme.accent() : ShopTheme.borderDim());
 
                 ItemStack icon = QuestTargetCatalog.resolveIcon(targetKind, tt.target);
+                float iconY = twoRowTarget ? (cy + 4.5F) : (cy + 5.0F);
                 if (items != null && !icon.isEmpty() && cy + rowH > clipMin && cy < clipMax) {
-                    items.add(icon, padX + 4.0F, cy + 5.0F, 16.0F, false);
-                    if (my >= clipMin && my < clipMax && inRect(mx, my, padX + 2.0F, cy + 2.0F, 20.0F, rowH - 4.0F)) {
+                    items.add(icon, padX + 4.0F, iconY, 16.0F, false);
+                    if (my >= clipMin && my < clipMax && inRect(mx, my, padX + 2.0F, cy + 2.0F, 20.0F, 20.0F)) {
                         String disp = QuestTargetCatalog.resolveDisplayName(targetKind, tt.target,
                                 QuestClientState.syncedBiomes(), QuestClientState.syncedStructures(),
                                 QuestClientState.worldRegistryRevision());
@@ -1221,16 +1353,18 @@ public final class QuestAdminView {
                     }
                 }
 
-                // 右侧控件布局：[选] [-] [数量框] [+] [删]
+                // 控件布局：[选目标] [-] [数量框] [+] [×]
+                float ctrlY = twoRowTarget ? (cy + 24.0F) : (cy + 5.0F);
+                float ctrlFieldY = twoRowTarget ? (cy + 23.5F) : (cy + 4.5F);
                 float right = padX + innerW - 4.0F;
                 final int row = tIdx;
 
                 // [×] 删除或清空
                 float delW = 16.0F;
                 right -= delW;
-                drawChip(c, "×", right, cy + 5.0F, delW, 16.0F, false,
-                        my >= clipMin && my < clipMax && inRect(mx, my, right, cy + 5.0F, delW, 16.0F));
-                hitClipped(right, cy + 5.0F, delW, 16.0F, clipMin, clipMax, () -> {
+                drawChip(c, "×", right, ctrlY, delW, 16.0F, false,
+                        my >= clipMin && my < clipMax && inRect(mx, my, right, ctrlY, delW, 16.0F));
+                hitClipped(right, ctrlY, delW, 16.0F, clipMin, clipMax, () -> {
                     if (q.targets.size() > 1) {
                         q.targets.remove(row);
                         if (editingTargetRowIdx >= q.targets.size()) editingTargetRowIdx = q.targets.size() - 1;
@@ -1249,9 +1383,9 @@ public final class QuestAdminView {
                 // [+]
                 float pmW = 14.0F;
                 right -= pmW;
-                drawChip(c, "+", right, cy + 5.0F, pmW, 16.0F, false,
-                        my >= clipMin && my < clipMax && inRect(mx, my, right, cy + 5.0F, pmW, 16.0F));
-                hitClipped(right, cy + 5.0F, pmW, 16.0F, clipMin, clipMax, () -> {
+                drawChip(c, "+", right, ctrlY, pmW, 16.0F, false,
+                        my >= clipMin && my < clipMax && inRect(mx, my, right, ctrlY, pmW, 16.0F));
+                hitClipped(right, ctrlY, pmW, 16.0F, clipMin, clipMax, () -> {
                     if (row < q.targets.size()) {
                         q.targets.get(row).count = Math.min(99999, q.targets.get(row).count + 1);
                         q.syncLegacyFieldsFromTargets();
@@ -1264,14 +1398,14 @@ public final class QuestAdminView {
                 // 数量输入框
                 float cntW = 32.0F;
                 right -= cntW;
-                renderFieldClipped(c, used, TARGET_CNT_BASE + row, right, cy + 4.5F, cntW, 17.0F, clipMin, clipMax, mx, my, dt);
+                renderFieldClipped(c, used, TARGET_CNT_BASE + row, right, ctrlFieldY, cntW, 17.0F, clipMin, clipMax, mx, my, dt);
                 right -= 2.0F;
 
                 // [-]
                 right -= pmW;
-                drawChip(c, "-", right, cy + 5.0F, pmW, 16.0F, false,
-                        my >= clipMin && my < clipMax && inRect(mx, my, right, cy + 5.0F, pmW, 16.0F));
-                hitClipped(right, cy + 5.0F, pmW, 16.0F, clipMin, clipMax, () -> {
+                drawChip(c, "-", right, ctrlY, pmW, 16.0F, false,
+                        my >= clipMin && my < clipMax && inRect(mx, my, right, ctrlY, pmW, 16.0F));
+                hitClipped(right, ctrlY, pmW, 16.0F, clipMin, clipMax, () -> {
                     if (row < q.targets.size()) {
                         q.targets.get(row).count = Math.max(1, q.targets.get(row).count - 1);
                         q.syncLegacyFieldsFromTargets();
@@ -1284,20 +1418,23 @@ public final class QuestAdminView {
                 // [选目标] 切换右侧面板为选择目标并指向本行
                 float pickW = 28.0F;
                 right -= pickW;
-                drawChip(c, "选目标", right, cy + 5.0F, pickW, 16.0F, activeRow,
-                        my >= clipMin && my < clipMax && inRect(mx, my, right, cy + 5.0F, pickW, 16.0F));
-                hitClipped(right, cy + 5.0F, pickW, 16.0F, clipMin, clipMax, () -> {
+                drawChip(c, "选目标", right, ctrlY, pickW, 16.0F, activeRow,
+                        my >= clipMin && my < clipMax && inRect(mx, my, right, ctrlY, pickW, 16.0F));
+                hitClipped(right, ctrlY, pickW, 16.0F, clipMin, clipMax, () -> {
                     dockTargetMode = true;
+                    dockCollapsed = false;
                     editingTargetRowIdx = row;
                     PICKER_SCROLL.reset();
                     QuestClient.playClickSound(1.06F);
                 });
                 right -= 4.0F;
 
-                // 左侧目标 ID 框 + 译名标签
+                // 目标 ID 输入框
                 float idX = padX + 23.0F;
-                float idW = Math.max(46.0F, right - idX);
-                renderFieldClipped(c, used, TARGET_ID_BASE + row, idX, cy + 4.5F, idW, 17.0F, clipMin, clipMax, mx, my, dt);
+                float idW = twoRowTarget
+                        ? Math.max(40.0F, (padX + innerW - 4.0F) - idX)
+                        : Math.max(46.0F, right - idX);
+                renderFieldClipped(c, used, TARGET_ID_BASE + row, idX, cy + 4.0F, idW, 17.0F, clipMin, clipMax, mx, my, dt);
 
                 cy += rowH + 3.0F;
             }
@@ -1306,38 +1443,75 @@ public final class QuestAdminView {
         Draw.hairline(c, padX, cy + 2.0F, innerW, ShopTheme.borderDim());
         cy += 6.0F;
 
-        // 行 5：奖励星币 + 奖励积分
+        // 行 5：奖励货币 + 奖励积分（窄宽或 4 字货币名时自动拆两行）
+        String rewCurLbl = "奖励" + curName;
+        float rewCurLblW = Math.min(innerW * 0.45F, V2.width(rewCurLbl, 5.8F, true) + 4.0F);
         float halfRw = (innerW - 10.0F) / 2.0F;
-        V2.bold(c, "奖励星币", 5.8F, ShopTheme.text2(), padX, cy + 8.5F, 42.0F, Text.Align.LEFT);
-        renderFieldClipped(c, used, 4, padX + 42.0F, cy, Math.max(36.0F, halfRw - 74.0F), 17.0F, clipMin, clipMax, mx, my, dt);
-        drawChip(c, "+20", padX + halfRw - 29.0F, cy + 1.0F, 28.0F, 15.0F, false,
-                my >= clipMin && my < clipMax && inRect(mx, my, padX + halfRw - 29.0F, cy + 1.0F, 28.0F, 15.0F));
-        hitClipped(padX + halfRw - 29.0F, cy + 1.0F, 28.0F, 15.0F, clipMin, clipMax, () -> {
-            q.reward.money += 20L;
-            updateFieldValueAndModel(4, String.valueOf(q.reward.money));
-            QuestClient.playClickSound(1.04F);
-        });
+        boolean twoRowRew = innerW < 228.0F || (halfRw - rewCurLblW - 32.0F) < 36.0F;
+        if (twoRowRew) {
+            float plusW = 28.0F;
+            float plusX = padX + innerW - plusW;
+            float curLblMaxW = Math.min(rewCurLblW, Math.max(24.0F, innerW - plusW - 32.0F));
+            V2.bold(c, rewCurLbl, 5.8F, ShopTheme.text2(), padX, cy + 8.5F, curLblMaxW, Text.Align.LEFT);
+            float mfX = padX + curLblMaxW + 4.0F;
+            float mfW = Math.max(16.0F, plusX - 4.0F - mfX);
+            renderFieldClipped(c, used, 4, mfX, cy, mfW, 17.0F, clipMin, clipMax, mx, my, dt);
+            drawChip(c, "+20", plusX, cy + 1.0F, plusW, 15.0F, false,
+                    my >= clipMin && my < clipMax && inRect(mx, my, plusX, cy + 1.0F, plusW, 15.0F));
+            hitClipped(plusX, cy + 1.0F, plusW, 15.0F, clipMin, clipMax, () -> {
+                q.reward.money += 20L;
+                updateFieldValueAndModel(4, String.valueOf(q.reward.money));
+                QuestClient.playClickSound(1.04F);
+            });
+            cy += 20.0F;
 
-        float ptX = padX + halfRw + 10.0F;
-        V2.bold(c, "奖励积分", 5.8F, ShopTheme.text2(), ptX, cy + 8.5F, 42.0F, Text.Align.LEFT);
-        renderFieldClipped(c, used, 5, ptX + 42.0F, cy, Math.max(36.0F, halfRw - 74.0F), 17.0F, clipMin, clipMax, mx, my, dt);
-        drawChip(c, "+20", ptX + halfRw - 29.0F, cy + 1.0F, 28.0F, 15.0F, false,
-                my >= clipMin && my < clipMax && inRect(mx, my, ptX + halfRw - 29.0F, cy + 1.0F, 28.0F, 15.0F));
-        hitClipped(ptX + halfRw - 29.0F, cy + 1.0F, 28.0F, 15.0F, clipMin, clipMax, () -> {
-            q.reward.points += 20L;
-            updateFieldValueAndModel(5, String.valueOf(q.reward.points));
-            QuestClient.playClickSound(1.04F);
-        });
-        cy += 22.0F;
+            float ptLblW = Math.min(Math.max(24.0F, innerW - plusW - 32.0F), V2.width("奖励积分", 5.8F, true) + 4.0F);
+            V2.bold(c, "奖励积分", 5.8F, ShopTheme.text2(), padX, cy + 8.5F, ptLblW, Text.Align.LEFT);
+            float pfX = padX + ptLblW + 4.0F;
+            float pfW = Math.max(16.0F, plusX - 4.0F - pfX);
+            renderFieldClipped(c, used, 5, pfX, cy, pfW, 17.0F, clipMin, clipMax, mx, my, dt);
+            drawChip(c, "+20", plusX, cy + 1.0F, plusW, 15.0F, false,
+                    my >= clipMin && my < clipMax && inRect(mx, my, plusX, cy + 1.0F, plusW, 15.0F));
+            hitClipped(plusX, cy + 1.0F, plusW, 15.0F, clipMin, clipMax, () -> {
+                q.reward.points += 20L;
+                updateFieldValueAndModel(5, String.valueOf(q.reward.points));
+                QuestClient.playClickSound(1.04F);
+            });
+            cy += 22.0F;
+        } else {
+            V2.bold(c, rewCurLbl, 5.8F, ShopTheme.text2(), padX, cy + 8.5F, rewCurLblW, Text.Align.LEFT);
+            renderFieldClipped(c, used, 4, padX + rewCurLblW + 2.0F, cy, Math.max(36.0F, halfRw - rewCurLblW - 34.0F), 17.0F, clipMin, clipMax, mx, my, dt);
+            drawChip(c, "+20", padX + halfRw - 29.0F, cy + 1.0F, 28.0F, 15.0F, false,
+                    my >= clipMin && my < clipMax && inRect(mx, my, padX + halfRw - 29.0F, cy + 1.0F, 28.0F, 15.0F));
+            hitClipped(padX + halfRw - 29.0F, cy + 1.0F, 28.0F, 15.0F, clipMin, clipMax, () -> {
+                q.reward.money += 20L;
+                updateFieldValueAndModel(4, String.valueOf(q.reward.money));
+                QuestClient.playClickSound(1.04F);
+            });
+
+            float ptX = padX + halfRw + 10.0F;
+            V2.bold(c, "奖励积分", 5.8F, ShopTheme.text2(), ptX, cy + 8.5F, 42.0F, Text.Align.LEFT);
+            renderFieldClipped(c, used, 5, ptX + 42.0F, cy, Math.max(36.0F, halfRw - 74.0F), 17.0F, clipMin, clipMax, mx, my, dt);
+            drawChip(c, "+20", ptX + halfRw - 29.0F, cy + 1.0F, 28.0F, 15.0F, false,
+                    my >= clipMin && my < clipMax && inRect(mx, my, ptX + halfRw - 29.0F, cy + 1.0F, 28.0F, 15.0F));
+            hitClipped(ptX + halfRw - 29.0F, cy + 1.0F, 28.0F, 15.0F, clipMin, clipMax, () -> {
+                q.reward.points += 20L;
+                updateFieldValueAndModel(5, String.valueOf(q.reward.points));
+                QuestClient.playClickSound(1.04F);
+            });
+            cy += 22.0F;
+        }
 
         // 行 6：奖励物品卡片区（点击标头切回右侧「添加奖励模式」）
         int rItemsCnt = q.reward.items == null ? 0 : q.reward.items.size();
-        V2.bold(c, "任务额外物品奖励（共 " + rItemsCnt + " 项）", 5.8F, ShopTheme.text2(),
-                padX, cy + 7.5F, innerW - 76.0F, Text.Align.LEFT);
-        drawChip(c, "+ 添加奖励", padX + innerW - 68.0F, cy, 68.0F, 15.0F, !dockTargetMode,
-                my >= clipMin && my < clipMax && inRect(mx, my, padX + innerW - 68.0F, cy, 68.0F, 15.0F));
-        hitClipped(padX + innerW - 68.0F, cy, 68.0F, 15.0F, clipMin, clipMax, () -> {
+        float addRewW = innerW < 180.0F ? 52.0F : 68.0F;
+        V2.bold(c, innerW < 180.0F ? ("额外物品（" + rItemsCnt + " 项）") : ("任务额外物品奖励（共 " + rItemsCnt + " 项）"),
+                5.8F, ShopTheme.text2(), padX, cy + 7.5F, Math.max(24.0F, innerW - addRewW - 6.0F), Text.Align.LEFT);
+        drawChip(c, innerW < 180.0F ? "+ 奖励" : "+ 添加奖励", padX + innerW - addRewW, cy, addRewW, 15.0F, !dockTargetMode,
+                my >= clipMin && my < clipMax && inRect(mx, my, padX + innerW - addRewW, cy, addRewW, 15.0F));
+        hitClipped(padX + innerW - addRewW, cy, addRewW, 15.0F, clipMin, clipMax, () -> {
             dockTargetMode = false;
+            dockCollapsed = false;
             PICKER_SCROLL.reset();
             QuestClient.playClickSound(1.04F);
         });
@@ -1360,18 +1534,21 @@ public final class QuestAdminView {
         }
 
         // 3. 右栏：双模式切换（[添加奖励] vs [选择任务目标]）
-        renderQuestDualModeRightDock(c, f, items, used, q, curType, supportsTargets, targetKind,
-                dockX, y, dockW, h, mx, my, dt);
+        if (dockW > 0.0F) {
+            renderQuestDualModeRightDock(c, f, items, used, q, curType, supportsTargets, targetKind,
+                    dockX, y, dockW, h, mx, my, dt);
+        }
     }
 
     private void renderWeightRow(Canvas c, QuestDefSpec q, float x, float y, float w,
                                  float clipMin, float clipMax, float mx, float my) {
-        V2.text(c, "抽中概率", 5.8F, ShopTheme.text2(), x, y + 8.5F, 42.0F, Text.Align.LEFT);
+        V2.text(c, "抽中概率", 5.8F, ShopTheme.text2(), x, y + 8.5F, 40.0F, Text.Align.LEFT);
         String[] wLabels = {"少见", "普通", "常见", "高频"};
         int[] wVals = {6, 14, 22, 35};
         float wx = x + 42.0F;
-        float remW = Math.max(80.0F, w - 42.0F);
-        float ww = Math.min(38.0F, (remW - 9.0F) / 4.0F);
+        float remW = Math.max(48.0F, w - 42.0F);
+        float gap = remW < 96.0F ? 2.0F : 3.0F;
+        float ww = Math.min(38.0F, (remW - gap * 3.0F) / 4.0F);
         for (int i = 0; i < wLabels.length; i++) {
             boolean activeW = isWeightBucket(q.weight, i);
             drawChip(c, wLabels[i], wx, y + 1.0F, ww, 15.0F, activeW,
@@ -1382,7 +1559,7 @@ public final class QuestAdminView {
                 dirty = true;
                 QuestClient.playClickSound(1.03F);
             });
-            wx += ww + 3.0F;
+            wx += ww + gap;
         }
     }
 
@@ -1436,7 +1613,8 @@ public final class QuestAdminView {
             selectedOnlineIdx = Math.max(0, list.size() - 1);
         }
 
-        float leftW = clamp(w * 0.30F, 134.0F, 174.0F);
+        String curName = activeCurrencyName(f);
+        float leftW = clamp(w * 0.28F, 106.0F, 170.0F);
         float midX = x + leftW + 8.0F;
         float midW = w - leftW - 8.0F;
 
@@ -1505,7 +1683,7 @@ public final class QuestAdminView {
                     sel ? ShopTheme.accent() : ShopTheme.text(), oLeftX + 6.0F, ry + 9.0F, cardW - 12.0F, Text.Align.LEFT);
             long rm = m.reward != null ? m.reward.money : 0L;
             long rp = m.reward != null ? m.reward.points : 0L;
-            V2.text(c, "+" + rm + " 星币 · +" + rp + " 积分", 5.1F, ShopTheme.text3(),
+            V2.text(c, "+" + rm + " " + curName + " · +" + rp + " 积分", 5.1F, ShopTheme.text3(),
                     oLeftX + 6.0F, ry + 19.5F, cardW - 12.0F, Text.Align.LEFT);
             final int pick = i;
             hitClipped(oLeftX, ry, cardW, 28.0F, oLeftY, oLeftY + oLeftH, () -> {
@@ -1541,19 +1719,23 @@ public final class QuestAdminView {
 
         float padX = midX + 10.0F;
         float headH = 24.0F;
-        V2.bold(c, "在线时长档位（" + formatHumanDuration(m.requiredMinutes) + "）",
-                7.0F, ShopTheme.text(), padX, y + 12.0F, midW - 74.0F, Text.Align.LEFT);
+        float delX = midX + midW - 10.0F;
         if (list.size() > 1) {
-            float delX = midX + midW - 56.0F;
-            drawChip(c, "删除档位", delX, y + 4.5F, 46.0F, 15.0F, false, inRect(mx, my, delX, y + 4.5F, 46.0F, 15.0F));
-            hit(delX, y + 4.5F, 46.0F, 15.0F, () -> {
+            String delLbl = midW < 190.0F ? "删除" : "删除档位";
+            float delW = V2.width(delLbl, 5.4F, true) + 10.0F;
+            delX -= delW;
+            drawChip(c, delLbl, delX, y + 4.5F, delW, 15.0F, false, inRect(mx, my, delX, y + 4.5F, delW, 15.0F));
+            hit(delX, y + 4.5F, delW, 15.0F, () -> {
                 list.remove(selectedOnlineIdx);
                 selectedOnlineIdx = Math.max(0, selectedOnlineIdx - 1);
                 dirty = true;
                 boundContextKey = "";
                 QuestClient.playClickSound(0.92F);
             });
+            delX -= 4.0F;
         }
+        V2.bold(c, "在线时长档位（" + formatHumanDuration(m.requiredMinutes) + "）",
+                7.0F, ShopTheme.text(), padX, y + 12.0F, Math.max(36.0F, delX - padX), Text.Align.LEFT);
         Draw.hairline(c, midX + 8.0F, y + headH, midW - 16.0F, ShopTheme.borderDim());
 
         float vpY = y + headH + 3.0F;
@@ -1571,10 +1753,9 @@ public final class QuestAdminView {
         float startY = vpY + 3.0F - ONLINE_CENTER_SCROLL.offset();
         float cy = startY;
 
-        renderDirectInputRow(c, used, "档位显示名称", 0, "", padX, cy, innerW, clipMin, clipMax, mx, my, dt, null, null);
-        cy += 23.0F;
+        cy += renderDirectInputRow(c, used, "档位显示名称", 0, "", padX, cy, innerW, clipMin, clipMax, mx, my, dt, null, null) + 1.0F;
 
-        renderDirectInputRow(c, used, "需要在线时长", 1, "分钟", padX, cy, innerW, clipMin, clipMax, mx, my, dt,
+        cy += renderDirectInputRow(c, used, "需要在线时长", 1, "分钟", padX, cy, innerW, clipMin, clipMax, mx, my, dt,
                 () -> {
                     m.requiredMinutes = Math.max(1, m.requiredMinutes - (editWeeklyOnline ? 30 : 5));
                     m.title = (editWeeklyOnline ? "本周在线 " : "今日在线 ") + m.requiredMinutes + " 分钟";
@@ -1586,21 +1767,18 @@ public final class QuestAdminView {
                     m.title = (editWeeklyOnline ? "本周在线 " : "今日在线 ") + m.requiredMinutes + " 分钟";
                     updateFieldValueAndModel(1, String.valueOf(m.requiredMinutes));
                     updateFieldValueAndModel(0, m.title);
-                });
-        cy += 23.0F;
+                }) + 1.0F;
 
-        renderDirectInputRow(c, used, "奖励星币数量", 2, "星币", padX, cy, innerW, clipMin, clipMax, mx, my, dt,
+        cy += renderDirectInputRow(c, used, "奖励" + curName + "数量", 2, curName, padX, cy, innerW, clipMin, clipMax, mx, my, dt,
                 () -> { m.reward.money = Math.max(0L, m.reward.money - 20L); updateFieldValueAndModel(2, String.valueOf(m.reward.money)); },
-                () -> { m.reward.money += 20L; updateFieldValueAndModel(2, String.valueOf(m.reward.money)); });
-        cy += 23.0F;
+                () -> { m.reward.money += 20L; updateFieldValueAndModel(2, String.valueOf(m.reward.money)); }) + 1.0F;
 
-        renderDirectInputRow(c, used, "奖励通行证积分", 3, "分", padX, cy, innerW, clipMin, clipMax, mx, my, dt,
+        cy += renderDirectInputRow(c, used, "奖励通行证积分", 3, "分", padX, cy, innerW, clipMin, clipMax, mx, my, dt,
                 () -> { m.reward.points = Math.max(0L, m.reward.points - 15L); updateFieldValueAndModel(3, String.valueOf(m.reward.points)); },
-                () -> { m.reward.points += 15L; updateFieldValueAndModel(3, String.valueOf(m.reward.points)); });
-        cy += 24.0F;
+                () -> { m.reward.points += 15L; updateFieldValueAndModel(3, String.valueOf(m.reward.points)); }) + 2.0F;
 
         int oItems = m.reward.items == null ? 0 : m.reward.items.size();
-        V2.bold(c, "档位奖励物品（共 " + oItems + " 项 · 右侧点击添加）：",
+        V2.bold(c, "档位奖励物品（共 " + oItems + " 项）：",
                 5.8F, ShopTheme.text2(), padX, cy + 5.0F, innerW, Text.Align.LEFT);
         cy += 14.0F;
 
@@ -1618,10 +1796,12 @@ public final class QuestAdminView {
             ONLINE_CENTER_SCROLL.drawBar(c, midX, vpY, midW, vpH, mx, my, dt);
         }
 
-        renderRightItemRewardDock(c, f, items, used, "添加至：" + m.title, spec -> {
-            appendOrMergeItem(m.reward, spec);
-            dirty = true;
-        }, dockX, y, dockW, h, mx, my, dt);
+        if (dockW > 0.0F) {
+            renderRightItemRewardDock(c, f, items, used, "添加至：" + m.title, spec -> {
+                appendOrMergeItem(m.reward, spec);
+                dirty = true;
+            }, dockX, y, dockW, h, mx, my, dt);
+        }
     }
 
     // ================================================================ 右侧双模式选择器（奖励物品库 / 任务目标类 JEI 选择器）
@@ -1645,14 +1825,14 @@ public final class QuestAdminView {
         float modeY = y + 6.0F;
         if (supportsTargets) {
             float halfW = (iw - 4.0F) / 2.0F;
-            drawChip(c, "添加奖励物品", ix, modeY, halfW, 15.0F, !dockTargetMode,
+            drawChip(c, halfW < 70.0F ? "奖励物品" : "添加奖励物品", ix, modeY, halfW, 15.0F, !dockTargetMode,
                     inRect(mx, my, ix, modeY, halfW, 15.0F));
             hit(ix, modeY, halfW, 15.0F, () -> {
                 dockTargetMode = false;
                 PICKER_SCROLL.reset();
                 QuestClient.playClickSound(1.03F);
             });
-            drawChip(c, "选择任务目标", ix + halfW + 4.0F, modeY, halfW, 15.0F, dockTargetMode,
+            drawChip(c, halfW < 70.0F ? "任务目标" : "选择任务目标", ix + halfW + 4.0F, modeY, halfW, 15.0F, dockTargetMode,
                     inRect(mx, my, ix + halfW + 4.0F, modeY, halfW, 15.0F));
             hit(ix + halfW + 4.0F, modeY, halfW, 15.0F, () -> {
                 dockTargetMode = true;
@@ -1701,7 +1881,7 @@ public final class QuestAdminView {
             PICKER_SCROLL.reset();
             QuestClient.playClickSound(1.03F);
         });
-        drawChip(c, "我的背包(含附魔)", ix + halfW + 4.0F, swY, halfW, 15.0F, !pickerCatalogMode,
+        drawChip(c, halfW < 76.0F ? "我的背包" : "我的背包(含附魔)", ix + halfW + 4.0F, swY, halfW, 15.0F, !pickerCatalogMode,
                 inRect(mx, my, ix + halfW + 4.0F, swY, halfW, 15.0F));
         hit(ix + halfW + 4.0F, swY, halfW, 15.0F, () -> {
             pickerCatalogMode = false;
@@ -1840,8 +2020,10 @@ public final class QuestAdminView {
         if (useBackpack) {
             List<ItemStack> invStacks = collectPlayerInventoryStacks();
             renderPlayerInventoryGrid(c, items, invStacks, ix, cy, iw, listH, mx, my, dt, picked -> {
-                String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(picked.getItem()).toString();
-                String name = picked.getHoverName().getString();
+                String id = QuestItemHelper.buildTargetId(picked);
+                boolean hasSubtype = !QuestItemHelper.extractSubtypeProps(picked).isEmpty();
+                Component labelComp = hasSubtype ? picked.getHoverName() : picked.getItem().getDescription();
+                String name = QuestItemHelper.cleanDisplayText(labelComp);
                 applyPickedTarget(q, id, name);
             });
             V2.text(c, "点击背包物品设为任务目标", 4.9F, ShopTheme.text3(), ix, topY + availH - 7.0F, iw, Text.Align.CENTER);
@@ -2073,14 +2255,90 @@ public final class QuestAdminView {
                     out.add(st);
                 }
             }
+            appendCuriosEquippedStacks(mc.player, out);
         }
         return out;
+    }
+
+    /** 零硬依赖反射读取 Curios 已穿戴饰品栏（严格通过公开 API 接口反射，杜绝非 public 实现类 IllegalAccessException）。 */
+    private static void appendCuriosEquippedStacks(LivingEntity entity, List<ItemStack> out) {
+        if (entity == null) {
+            return;
+        }
+        try {
+            Class<?> apiCls = Class.forName("top.theillusivec4.curios.api.CuriosApi");
+            Method getInv = apiCls.getMethod("getCuriosInventory", LivingEntity.class);
+            Object invRes = getInv.invoke(null, entity);
+            Object handler = unwrapOptionalLike(invRes);
+            if (handler == null) {
+                return;
+            }
+            Class<?> invHandlerIface = Class.forName("top.theillusivec4.curios.api.type.capability.ICuriosItemHandler");
+            Class<?> slotHandlerIface = Class.forName("top.theillusivec4.curios.api.type.inventory.ICurioStacksHandler");
+            Class<?> dynStackIface = Class.forName("top.theillusivec4.curios.api.type.inventory.IDynamicStackHandler");
+
+            Method getCurios = invHandlerIface.getMethod("getCurios");
+            Object curiosObj = getCurios.invoke(handler);
+            if (!(curiosObj instanceof Map<?, ?> curiosMap)) {
+                return;
+            }
+            Method getStacks = slotHandlerIface.getMethod("getStacks");
+            Method getSlots = dynStackIface.getMethod("getSlots");
+            Method getStackInSlot = dynStackIface.getMethod("getStackInSlot", int.class);
+            for (Object slotHandler : curiosMap.values()) {
+                if (slotHandler == null) {
+                    continue;
+                }
+                try {
+                    Object stacksHandler = getStacks.invoke(slotHandler);
+                    if (stacksHandler == null) {
+                        continue;
+                    }
+                    int slots = (Integer) getSlots.invoke(stacksHandler);
+                    for (int i = 0; i < slots; i++) {
+                        Object stObj = getStackInSlot.invoke(stacksHandler, i);
+                        if (stObj instanceof ItemStack st && !st.isEmpty()) {
+                            out.add(st);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Object unwrapOptionalLike(Object obj) {
+        if (obj == null) {
+            return null;
+        }
+        if (obj instanceof Optional<?> opt) {
+            return opt.orElse(null);
+        }
+        try {
+            Method resolve = obj.getClass().getMethod("resolve");
+            Object resolved = resolve.invoke(obj);
+            if (resolved instanceof Optional<?> opt) {
+                return opt.orElse(null);
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Method orElse = obj.getClass().getMethod("orElse", Object.class);
+            return orElse.invoke(obj, new Object[]{null});
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     // ================================================================ 通用表单与可滚动物品奖励列表组件
 
     private interface BundleMutator {
         RewardBundleSpec writable();
+    }
+
+    private static float itemCardRowHeight(float w) {
+        return w < 148.0F ? 38.0F : 24.0F;
     }
 
     /** 独立视口滚动版奖励物品列表（用于 Tab 0 免费/进阶双轨卡片，彻底修复 7~15+ 项截断）。 */
@@ -2097,7 +2355,10 @@ public final class QuestAdminView {
             scroll.setContent(0.0F, h);
             return;
         }
-        float rowH = 24.0F;
+        float probeRowH = itemCardRowHeight(w);
+        boolean willScroll = bundle.items.size() * (probeRowH + 3.0F) > h;
+        float drawW = w - (willScroll ? 6.0F : 0.0F);
+        float rowH = itemCardRowHeight(drawW);
         float rowStep = rowH + 3.0F;
         float contentH = bundle.items.size() * rowStep;
         scroll.setContent(contentH, h);
@@ -2107,7 +2368,6 @@ public final class QuestAdminView {
         Draw.clip(c, x, y, w, h);
         if (items != null) items.pushClip(x, y, w, h);
 
-        float drawW = w - (scroll.canScroll() ? 6.0F : 0.0F);
         renderInlineRichItemCards(c, items, bundle, mutator, x, y - scroll.offset(), drawW, y, y + h, mx, my);
 
         if (items != null) items.popClip();
@@ -2130,13 +2390,14 @@ public final class QuestAdminView {
             if (y + emptyH > clipMinY && y < clipMaxY) {
                 Draw.fill(c, x, y, w, emptyH, 5.0F, Draw.alpha(ShopTheme.text3(), 0.05F));
                 Draw.stroke(c, x, y, w, emptyH, 5.0F, 0.6F, ShopTheme.borderDim());
-                V2.text(c, "暂无物品奖励 · 点击右侧【全物品库 / 我的背包】即可添加",
+                V2.text(c, w < 160.0F ? "暂无物品 · 右侧点选添加" : "暂无物品奖励 · 点击右侧【全物品库 / 我的背包】即可添加",
                         5.4F, ShopTheme.text3(), x + 6.0F, y + emptyH / 2.0F, w - 12.0F, Text.Align.CENTER);
             }
             return y + emptyH;
         }
 
-        float rowH = 24.0F;
+        boolean twoRow = w < 148.0F;
+        float rowH = itemCardRowHeight(w);
         float rowStep = rowH + 3.0F;
         for (int i = 0; i < bundle.items.size(); i++) {
             float ry = y + i * rowStep;
@@ -2149,24 +2410,36 @@ public final class QuestAdminView {
             Draw.fill(c, x, ry, w, rowH, 4.5F, Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.12F : 0.06F));
             Draw.stroke(c, x, ry, w, rowH, 4.5F, 0.6F, ShopTheme.borderDim());
 
+            float iconY = twoRow ? (ry + 2.5F) : (ry + 4.0F);
             if (items != null && !st.isEmpty()) {
-                items.add(st, x + 5.0F, ry + 4.0F, 16.0F, false);
-                if (my >= clipMinY && my < clipMaxY && inRect(mx, my, x + 3.0F, ry, 22.0F, rowH)) {
+                items.add(st, x + 5.0F, iconY, 16.0F, false);
+                if (my >= clipMinY && my < clipMaxY && inRect(mx, my, x + 3.0F, ry, 22.0F, twoRow ? 20.0F : rowH)) {
                     items.setHovered(st);
                 }
             }
-            String dispName = !st.isEmpty() ? st.getHoverName().getString() : spec.item;
-            V2.bold(c, dispName, 5.8F, ShopTheme.text(), x + 25.0F, ry + rowH / 2.0F,
-                    Math.max(28.0F, w - 114.0F), Text.Align.LEFT);
+            String dispName = !st.isEmpty() ? QuestItemHelper.cleanDisplayText(st.getHoverName()) : "";
+            if (dispName.isBlank()) {
+                dispName = QuestItemHelper.cleanDisplayString(spec.item);
+            }
+            if (twoRow) {
+                V2.bold(c, dispName, 5.8F, ShopTheme.text(), x + 24.0F, ry + 10.5F,
+                        Math.max(24.0F, w - 28.0F), Text.Align.LEFT);
+            } else {
+                V2.bold(c, dispName, 5.8F, ShopTheme.text(), x + 25.0F, ry + rowH / 2.0F,
+                        Math.max(28.0F, w - 114.0F), Text.Align.LEFT);
+            }
 
             final int idx = i;
             float right = x + w - 4.0F;
+            float ctrlY = twoRow ? (ry + 20.0F) : (ry + 4.0F);
+            float ctrlH = twoRow ? 15.0F : 16.0F;
+            float ctrlCy = ctrlY + ctrlH / 2.0F;
 
             float rmW = 24.0F;
             right -= rmW;
-            drawChip(c, "移除", right, ry + 4.0F, rmW, 16.0F, false,
-                    my >= clipMinY && my < clipMaxY && inRect(mx, my, right, ry + 4.0F, rmW, 16.0F));
-            hitClipped(right, ry + 4.0F, rmW, 16.0F, clipMinY, clipMaxY, () -> {
+            drawChip(c, "移除", right, ctrlY, rmW, ctrlH, false,
+                    my >= clipMinY && my < clipMaxY && inRect(mx, my, right, ctrlY, rmW, ctrlH));
+            hitClipped(right, ctrlY, rmW, ctrlH, clipMinY, clipMaxY, () -> {
                 RewardBundleSpec wr = mutator.writable();
                 if (idx < wr.items.size()) {
                     wr.items.remove(idx);
@@ -2176,9 +2449,9 @@ public final class QuestAdminView {
             });
 
             right -= 18.0F;
-            drawChip(c, "+", right, ry + 4.0F, 15.0F, 16.0F, false,
-                    my >= clipMinY && my < clipMaxY && inRect(mx, my, right, ry + 4.0F, 15.0F, 16.0F));
-            hitClipped(right, ry + 4.0F, 15.0F, 16.0F, clipMinY, clipMaxY, () -> {
+            drawChip(c, "+", right, ctrlY, 15.0F, ctrlH, false,
+                    my >= clipMinY && my < clipMaxY && inRect(mx, my, right, ctrlY, 15.0F, ctrlH));
+            hitClipped(right, ctrlY, 15.0F, ctrlH, clipMinY, clipMaxY, () -> {
                 RewardBundleSpec wr = mutator.writable();
                 if (idx < wr.items.size()) {
                     wr.items.get(idx).count = Math.min(999, wr.items.get(idx).count + 1);
@@ -2188,12 +2461,12 @@ public final class QuestAdminView {
             });
 
             right -= 27.0F;
-            V2.bold(c, "×" + spec.count, 5.8F, ShopTheme.accent(), right, ry + rowH / 2.0F, 25.0F, Text.Align.CENTER);
+            V2.bold(c, "×" + spec.count, 5.8F, ShopTheme.accent(), right, ctrlCy, 25.0F, Text.Align.CENTER);
 
             right -= 16.0F;
-            drawChip(c, "-", right, ry + 4.0F, 15.0F, 16.0F, false,
-                    my >= clipMinY && my < clipMaxY && inRect(mx, my, right, ry + 4.0F, 15.0F, 16.0F));
-            hitClipped(right, ry + 4.0F, 15.0F, 16.0F, clipMinY, clipMaxY, () -> {
+            drawChip(c, "-", right, ctrlY, 15.0F, ctrlH, false,
+                    my >= clipMinY && my < clipMaxY && inRect(mx, my, right, ctrlY, 15.0F, ctrlH));
+            hitClipped(right, ctrlY, 15.0F, ctrlH, clipMinY, clipMaxY, () -> {
                 RewardBundleSpec wr = mutator.writable();
                 if (idx < wr.items.size()) {
                     wr.items.get(idx).count = Math.max(1, wr.items.get(idx).count - 1);
@@ -2205,11 +2478,50 @@ public final class QuestAdminView {
         return y + bundle.items.size() * rowStep;
     }
 
-    private void renderDirectInputRow(Canvas c, boolean[] used, String label, int fieldIdx, String unit,
-                                      float x, float y, float w, float clipMinY, float clipMaxY,
-                                      float mx, float my, float dt,
-                                      Runnable onMinus, Runnable onPlus) {
-        V2.text(c, label, 5.9F, ShopTheme.text2(), x, y + 8.5F, w * 0.45F, Text.Align.LEFT);
+    private float renderDirectInputRow(Canvas c, boolean[] used, String label, int fieldIdx, String unit,
+                                       float x, float y, float w, float clipMinY, float clipMaxY,
+                                       float mx, float my, float dt,
+                                       Runnable onMinus, Runnable onPlus) {
+        float lblW = V2.width(label, 5.9F, false);
+        float btnSpace = (onPlus != null ? 19.0F : 0.0F) + (onMinus != null ? 19.0F : 0.0F);
+        boolean hasUnit = unit != null && !unit.isBlank();
+        float uw = hasUnit ? (V2.width(unit, 5.5F, false) + 4.0F) : 0.0F;
+        float unitSpace = hasUnit ? (uw + 3.0F) : 0.0F;
+        float minBoxW = 42.0F;
+        boolean wrapTwoRows = (lblW + 6.0F + minBoxW + unitSpace + btnSpace) > w;
+
+        if (wrapTwoRows) {
+            V2.text(c, label, 5.9F, ShopTheme.text2(), x, y + 6.5F, w, Text.Align.LEFT);
+            float r2y = y + 15.0F;
+            float right = x + w;
+            if (onPlus != null) {
+                drawChip(c, "+", right - 16.0F, r2y + 1.0F, 16.0F, 15.0F, false,
+                        my >= clipMinY && my < clipMaxY && inRect(mx, my, right - 16.0F, r2y + 1.0F, 16.0F, 15.0F));
+                hitClipped(right - 16.0F, r2y + 1.0F, 16.0F, 15.0F, clipMinY, clipMaxY, () -> {
+                    onPlus.run();
+                    QuestClient.playClickSound(1.05F);
+                });
+                right -= 19.0F;
+            }
+            if (onMinus != null) {
+                drawChip(c, "-", right - 16.0F, r2y + 1.0F, 16.0F, 15.0F, false,
+                        my >= clipMinY && my < clipMaxY && inRect(mx, my, right - 16.0F, r2y + 1.0F, 16.0F, 15.0F));
+                hitClipped(right - 16.0F, r2y + 1.0F, 16.0F, 15.0F, clipMinY, clipMaxY, () -> {
+                    onMinus.run();
+                    QuestClient.playClickSound(0.98F);
+                });
+                right -= 19.0F;
+            }
+            if (hasUnit) {
+                V2.text(c, unit, 5.5F, ShopTheme.text3(), right - uw, r2y + 8.5F, uw, Text.Align.RIGHT);
+                right -= unitSpace;
+            }
+            float boxW = Math.max(36.0F, right - x);
+            renderFieldClipped(c, used, fieldIdx, x, r2y, boxW, 17.0F, clipMinY, clipMaxY, mx, my, dt);
+            return 37.0F;
+        }
+
+        V2.text(c, label, 5.9F, ShopTheme.text2(), x, y + 8.5F, Math.min(lblW + 2.0F, w - minBoxW - unitSpace - btnSpace - 4.0F), Text.Align.LEFT);
         float right = x + w;
         if (onPlus != null) {
             drawChip(c, "+", right - 16.0F, y + 1.0F, 16.0F, 15.0F, false,
@@ -2229,18 +2541,18 @@ public final class QuestAdminView {
             });
             right -= 19.0F;
         }
-        if (unit != null && !unit.isBlank()) {
-            float uw = V2.width(unit, 5.5F, false) + 4.0F;
+        if (hasUnit) {
             V2.text(c, unit, 5.5F, ShopTheme.text3(), right - uw, y + 8.5F, uw, Text.Align.RIGHT);
-            right -= (uw + 3.0F);
+            right -= unitSpace;
         }
-        float boxW = Math.min(112.0F, Math.max(46.0F, right - (x + w * 0.44F)));
+        float boxW = Math.min(112.0F, Math.max(minBoxW, right - (x + lblW + 6.0F)));
         renderFieldClipped(c, used, fieldIdx, right - boxW, y, boxW, 17.0F, clipMinY, clipMaxY, mx, my, dt);
+        return 22.0F;
     }
 
     private void renderToggleRow(Canvas c, String label, boolean on, float x, float y, float w,
                                  float clipMinY, float clipMaxY, float mx, float my, Runnable onToggle) {
-        V2.text(c, label, 5.9F, ShopTheme.text2(), x, y + 8.5F, w - 54.0F, Text.Align.LEFT);
+        V2.text(c, label, 5.9F, ShopTheme.text2(), x, y + 8.5F, Math.max(24.0F, w - 50.0F), Text.Align.LEFT);
         float bw = 46.0F;
         float bx = x + w - bw;
         drawChip(c, on ? "已开启" : "已关闭", bx, y + 1.0F, bw, 15.0F, on,
@@ -2542,25 +2854,24 @@ public final class QuestAdminView {
         List<ItemRewardSpec> items = new ArrayList<>();
         if (src.items != null) {
             for (ItemRewardSpec it : src.items) {
-                ItemRewardSpec c = new ItemRewardSpec(it.item, it.count, it.customName);
-                if (it.enchantments != null) c.enchantments.putAll(it.enchantments);
-                items.add(c);
+                if (it != null) {
+                    items.add(it.copy());
+                }
             }
         }
         return new RewardBundleSpec(src.money, src.points, items);
     }
 
     private static void appendOrMergeItem(RewardBundleSpec bundle, ItemRewardSpec incoming) {
+        if (incoming == null) return;
         if (bundle.items == null) bundle.items = new ArrayList<>();
         for (ItemRewardSpec existing : bundle.items) {
-            if (existing.item.equals(incoming.item)
-                    && existing.customName.equals(incoming.customName)
-                    && existing.enchantments.equals(incoming.enchantments)) {
+            if (existing != null && existing.sameStackTemplate(incoming)) {
                 existing.count = Math.min(999, existing.count + incoming.count);
                 return;
             }
         }
-        bundle.items.add(incoming);
+        bundle.items.add(incoming.copy());
     }
 
     private void hit(float x, float y, float w, float h, Runnable r) {
@@ -2608,6 +2919,16 @@ public final class QuestAdminView {
         } catch (Exception e) {
             return fallback;
         }
+    }
+
+    private static String activeCurrencyName(AddonFrame f) {
+        if (f != null && f.host() != null) {
+            String n = f.host().activeCurrencyName();
+            if (n != null && !n.isBlank()) {
+                return n;
+            }
+        }
+        return QuestClientState.currencyName();
     }
 
     private static float clamp(float v, float min, float max) {
