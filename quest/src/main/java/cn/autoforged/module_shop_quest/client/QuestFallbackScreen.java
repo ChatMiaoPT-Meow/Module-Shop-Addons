@@ -4,6 +4,7 @@ import cn.autoforged.module_shop.api.client.ShopModules;
 import cn.autoforged.module_shop_quest.client.QuestClientState.OnlineRow;
 import cn.autoforged.module_shop_quest.client.QuestClientState.PassRow;
 import cn.autoforged.module_shop_quest.client.QuestClientState.QuestRow;
+import cn.autoforged.module_shop_quest.config.QuestItemHelper;
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -61,7 +62,7 @@ public final class QuestFallbackScreen extends Screen {
 
         if (tab == 0 && QuestClientState.premiumEnabled() && !QuestClientState.premiumUnlocked()) {
             Component unlockTxt = Component.translatable("gui.module_shop_quest.btn_unlock_premium",
-                    String.valueOf(QuestClientState.premiumUnlockCost()), "");
+                    String.valueOf(QuestClientState.premiumUnlockCost()), QuestClientState.currencyName());
             addRenderableWidget(Button.builder(unlockTxt, b -> QuestClient.sendUnlockPremium())
                     .bounds(left + 260, top + 22, 160, 18).build());
         }
@@ -161,24 +162,25 @@ public final class QuestFallbackScreen extends Screen {
         int start = page * PAGE_SIZE;
         int end = Math.min(totalRows, start + PAGE_SIZE);
 
+        String curName = QuestItemHelper.cleanDisplayString(QuestClientState.currencyName());
         for (int idx = start; idx < end; idx++) {
             int rowY = listTop + (idx - start) * 24;
             g.fill(left, rowY - 1, left + 420, rowY + 19, (idx % 2 == 0) ? 0x55242B38 : 0x551C222D);
             if (tab == 0) {
                 PassRow r = QuestClientState.passRows().get(idx);
-                String line = String.format("Lv.%d (%d PT) | 免费:+%d | 进阶:+%d",
-                        r.level(), r.reqPoints(), r.freeReward().money(), r.premReward().money());
+                String line = String.format("Lv.%d (%d PT) | 免费:+%d %s | 进阶:+%d %s",
+                        r.level(), r.reqPoints(), r.freeReward().money(), curName, r.premReward().money(), curName);
                 g.drawString(this.font, line, left + 6, rowY + 5, 0xFFE6ECF5);
             } else if (tab == 1 || tab == 2) {
                 List<QuestRow> rows = tab == 1 ? QuestClientState.dailyRows() : QuestClientState.weeklyRows();
                 QuestRow r = rows.get(idx);
-                String line = String.format("%s [%d/%d] (+%d ★ / +%d PT)",
-                        r.title(), r.progress(), r.target(), r.reward().money(), r.reward().points());
+                String line = String.format("%s [%d/%d] (+%d %s / +%d PT)",
+                        QuestItemHelper.cleanDisplayString(r.title()), r.progress(), r.target(), r.reward().money(), curName, r.reward().points());
                 g.drawString(this.font, line, left + 6, rowY + 5, r.claimed() ? 0xFF7B8494 : 0xFFE6ECF5);
             } else {
                 OnlineRow r = QuestClientState.onlineRows().get(idx);
-                String line = String.format("%s [%d/%dm] (+%d ★ / +%d PT)",
-                        r.title(), r.currentMin(), r.reqMin(), r.reward().money(), r.reward().points());
+                String line = String.format("%s [%d/%dm] (+%d %s / +%d PT)",
+                        QuestItemHelper.cleanDisplayString(r.title()), r.currentMin(), r.reqMin(), r.reward().money(), curName, r.reward().points());
                 g.drawString(this.font, line, left + 6, rowY + 5, r.claimed() ? 0xFF7B8494 : 0xFFE6ECF5);
             }
         }
@@ -186,7 +188,7 @@ public final class QuestFallbackScreen extends Screen {
         int maxPage = Math.max(1, (totalRows + PAGE_SIZE - 1) / PAGE_SIZE);
         g.drawCenteredString(this.font, (page + 1) + " / " + maxPage, left + 56, listTop + PAGE_SIZE * 24 + 11, 0xFFD0D7E2);
 
-        String banner = QuestClientState.activeBanner();
+        String banner = QuestItemHelper.cleanDisplayString(QuestClientState.activeBanner());
         if (!banner.isBlank()) {
             g.drawString(this.font, banner, left + 130, listTop + PAGE_SIZE * 24 + 11,
                     QuestClientState.bannerOk() ? 0xFF55E08A : 0xFFFF6B6B);

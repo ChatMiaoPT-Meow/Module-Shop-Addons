@@ -12,18 +12,36 @@ import cn.autoforged.module_shop_quest.config.ConfigModels.RewardBundleSpec;
 import cn.autoforged.module_shop_quest.config.ConfigModels.SeasonPassConfig;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
-import java.io.Reader;
 import java.io.Writer;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.GZIPInputStream;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.TagParser;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
@@ -45,9 +63,31 @@ public final class QuestDataConfig {
             .disableHtmlEscaping()
             .create();
 
+    private static final int MAX_STACK_NBT_BASE64_LEN = 512 * 1024;
+    private static final int ITEM_STACK_CACHE_LIMIT = 512;
+    private static final Map<String, ItemStack> ITEM_STACK_CACHE = new ConcurrentHashMap<>();
+    private static final Set<String> WARNED_ITEM_KEYS = ConcurrentHashMap.newKeySet();
+
     private static volatile SeasonPassConfig seasonPass = createDefaultSeasonPass();
     private static volatile QuestPoolsConfig questPools = createDefaultQuestPools();
     private static volatile OnlineRewardsConfig onlineRewards = createDefaultOnlineRewards();
+
+    public record DecodedJsonFile(String text, boolean needsRewrite, String detectedEncoding) {
+    }
+
+    public static void clearItemStackCache() {
+        ITEM_STACK_CACHE.clear();
+        WARNED_ITEM_KEYS.clear();
+    }
+
+    private static void warnOnce(String dedupKey, String format, Object... args) {
+        if (WARNED_ITEM_KEYS.size() >= 1024) {
+            WARNED_ITEM_KEYS.clear();
+        }
+        if (WARNED_ITEM_KEYS.add(dedupKey)) {
+            QuestMod.LOGGER.warn(format, args);
+        }
+    }
 
     private QuestDataConfig() {
     }
@@ -75,27 +115,37 @@ public final class QuestDataConfig {
     }
 
     public static SeasonPassConfig parseSeasonPassJson(String json) {
-        if (json == null || json.isBlank()) {
+        String clean = stripBom(json);
+        if (clean.isBlank()) {
             return createDefaultSeasonPass();
         }
-        SeasonPassConfig parsed = COMPACT_GSON.fromJson(json, SeasonPassConfig.class);
+        SeasonPassConfig parsed = COMPACT_GSON.fromJson(clean, SeasonPassConfig.class);
         return parsed != null ? parsed : createDefaultSeasonPass();
     }
 
     public static QuestPoolsConfig parseQuestPoolsJson(String json) {
-        if (json == null || json.isBlank()) {
+        String clean = stripBom(json);
+        if (clean.isBlank()) {
             return createDefaultQuestPools();
         }
-        QuestPoolsConfig parsed = COMPACT_GSON.fromJson(json, QuestPoolsConfig.class);
+        QuestPoolsConfig parsed = COMPACT_GSON.fromJson(clean, QuestPoolsConfig.class);
         return parsed != null ? parsed : createDefaultQuestPools();
     }
 
     public static OnlineRewardsConfig parseOnlineRewardsJson(String json) {
-        if (json == null || json.isBlank()) {
+        String clean = stripBom(json);
+        if (clean.isBlank()) {
             return createDefaultOnlineRewards();
         }
-        OnlineRewardsConfig parsed = COMPACT_GSON.fromJson(json, OnlineRewardsConfig.class);
+        OnlineRewardsConfig parsed = COMPACT_GSON.fromJson(clean, OnlineRewardsConfig.class);
         return parsed != null ? parsed : createDefaultOnlineRewards();
+    }
+
+    private static String stripBom(String s) {
+        if (s == null || s.isEmpty()) {
+            return "";
+        }
+        return s.charAt(0) == '\uFEFF' ? s.substring(1) : s;
     }
 
     public static String serializeSeasonSnapshot(SeasonPassConfig cfg) {
@@ -167,6 +217,7 @@ public final class QuestDataConfig {
                     onlineRewards = parsedOnline;
                 }
             }
+            clearItemStackCache();
             return true;
         } catch (Exception e) {
             QuestMod.LOGGER.error("[{}] 保存可视化配置失败", QuestMod.MODID, e);
@@ -196,6 +247,7 @@ public final class QuestDataConfig {
                     dir.resolve("online_rewards.json"), OnlineRewardsConfig.class, createDefaultOnlineRewards(), warnings);
             validateOnlineRewards(loadedOnline, warnings);
             onlineRewards = loadedOnline;
+            clearItemStackCache();
 
             int passBytes = toCompactJson(seasonPass).getBytes(StandardCharsets.UTF_8).length;
             int poolsBytes = toCompactJson(questPools).getBytes(StandardCharsets.UTF_8).length;
@@ -272,13 +324,76 @@ public final class QuestDataConfig {
         if (item == Items.AIR) {
             return ItemStack.EMPTY;
         }
-        ItemStack stack = new ItemStack(item, 1);
-        int maxStack = Math.max(1, stack.getMaxStackSize());
-        stack.setCount(Math.max(1, Math.min(maxStack, spec.count)));
-        if (spec.customName != null && !spec.customName.isBlank()) {
+
+        String cacheKey = buildItemCacheKey(rl, spec);
+        ItemStack cachedProto = ITEM_STACK_CACHE.get(cacheKey);
+        if (cachedProto != null && !cachedProto.isEmpty()) {
+            ItemStack copy = cachedProto.copy();
+            int maxStack = Math.max(1, copy.getMaxStackSize());
+            copy.setCount(Math.max(1, Math.min(maxStack, spec.count)));
+            return copy;
+        }
+
+        ItemStack stack = ItemStack.EMPTY;
+
+        // 1. 优先：100% 比特级无损 Base64 NBT（指纹未变或未手写 componentsSnbt）
+        if (spec.shouldUseBase64()) {
+            String b64 = spec.stackNbtBase64.trim();
+            if (b64.length() > MAX_STACK_NBT_BASE64_LEN) {
+                warnOnce("b64_len:" + rl + ":" + b64.length(),
+                        "[{}] 物品 {} 的 stackNbtBase64 长度超过 512KB 上限（{}），跳过 Base64 回退 SNBT",
+                        QuestMod.MODID, spec.item, b64.length());
+            } else {
+                try {
+                    byte[] rawBytes = Base64.getDecoder().decode(b64);
+                    CompoundTag savedTag;
+                    try (DataInputStream dis = new DataInputStream(
+                            new BufferedInputStream(new GZIPInputStream(new ByteArrayInputStream(rawBytes))))) {
+                        savedTag = NbtIo.read(dis, new NbtAccounter(2L * 1024L * 1024L));
+                    }
+                    ResourceLocation savedId = ResourceLocation.tryParse(savedTag.getString("id"));
+                    if (savedId == null || !savedId.equals(rl)) {
+                        warnOnce("b64_id_mismatch:" + rl + ":" + savedId,
+                                "[{}] 物品 {} 的 stackNbtBase64 内 id({}) 与配置不一致，跳过 Base64 按新物品构建",
+                                QuestMod.MODID, rl, savedId);
+                        stack = ItemStack.EMPTY;
+                    } else {
+                        savedTag.putByte("Count", (byte) 1);
+                        stack = ItemStack.of(savedTag);
+                    }
+                } catch (Exception e) {
+                    warnOnce("b64_err:" + rl + ":" + safeStr(spec.snbtHash),
+                            "[{}] 解析物品 {} 的 stackNbtBase64 失败，尝试回退 SNBT：{}",
+                            QuestMod.MODID, spec.item, e.getMessage());
+                    stack = ItemStack.EMPTY;
+                }
+            }
+        }
+
+        // 2. 其次：服主手改或手写的 componentsSnbt / nbt 别名
+        if (stack.isEmpty() && spec.componentsSnbt != null && !spec.componentsSnbt.isBlank()) {
+            try {
+                CompoundTag comp = TagParser.parseTag(spec.componentsSnbt.trim());
+                stack = new ItemStack(item, 1);
+                stack.setTag(comp);
+            } catch (Exception e) {
+                warnOnce("snbt_err:" + rl + ":" + spec.componentsSnbt.hashCode(),
+                        "[{}] 解析物品 {} 的 componentsSnbt 失败：{}",
+                        QuestMod.MODID, spec.item, e.getMessage());
+                stack = ItemStack.EMPTY;
+            }
+        }
+
+        if (stack.isEmpty()) {
+            stack = new ItemStack(item, 1);
+        }
+
+        // 3. 仅当栈本身未携带自定义名称/附魔时，叠加旧版字段（保持 100% 向后兼容且不破坏富文本字体）
+        if (spec.customName != null && !spec.customName.isBlank() && !stack.hasCustomHoverName()) {
             stack.setHoverName(Component.literal(spec.customName));
         }
-        if (spec.enchantments != null && !spec.enchantments.isEmpty()) {
+        if (spec.enchantments != null && !spec.enchantments.isEmpty()
+                && EnchantmentHelper.getEnchantments(stack).isEmpty()) {
             try {
                 Map<Enchantment, Integer> enchMap = new LinkedHashMap<>();
                 for (Map.Entry<String, Integer> entry : spec.enchantments.entrySet()) {
@@ -295,7 +410,37 @@ public final class QuestDataConfig {
                 QuestMod.LOGGER.debug("[{}] 解析附魔组件跳过：{}", QuestMod.MODID, e.getMessage());
             }
         }
-        return stack;
+
+        stack.setCount(1);
+        if (ITEM_STACK_CACHE.size() >= ITEM_STACK_CACHE_LIMIT) {
+            ITEM_STACK_CACHE.clear();
+        }
+        ITEM_STACK_CACHE.put(cacheKey, stack.copy());
+
+        ItemStack out = stack.copy();
+        int maxStack = Math.max(1, out.getMaxStackSize());
+        out.setCount(Math.max(1, Math.min(maxStack, spec.count)));
+        return out;
+    }
+
+    private static String buildItemCacheKey(ResourceLocation rl, ItemRewardSpec spec) {
+        String b64 = safeStr(spec.stackNbtBase64);
+        String b64Sig = b64.isEmpty() ? "" : (b64.length() + ":" + b64.hashCode());
+        return rl + "|" + safeStr(spec.snbtHash) + "|" + safeStr(spec.componentsSnbt)
+                + "|" + b64Sig + "|" + safeStr(spec.customName)
+                + "|" + (spec.enchantments == null || spec.enchantments.isEmpty() ? "" : spec.enchantments);
+    }
+
+    private static String safeStr(String s) {
+        return s == null ? "" : s.trim();
+    }
+
+    /** 提取物品 NBT 的稳定 SNBT 字符串（供目录去重等场景使用）。 */
+    public static String extractComponentsSnbt(ItemStack stack) {
+        if (stack == null || stack.isEmpty() || !stack.hasTag() || stack.getTag() == null || stack.getTag().isEmpty()) {
+            return "";
+        }
+        return stack.getTag().getAsString();
     }
 
     public static List<ItemStack> materializeItems(RewardBundleSpec bundle) {
@@ -325,24 +470,18 @@ public final class QuestDataConfig {
             if (spec == null || spec.count <= 0) {
                 continue;
             }
-            ResourceLocation rl = spec.item == null ? null : ResourceLocation.tryParse(spec.item.trim());
-            Item item = rl == null ? Items.AIR : BuiltInRegistries.ITEM.getOptional(rl).orElse(Items.AIR);
-            if (item == Items.AIR) {
+            ItemStack proto = buildItemStack(spec.copyWithCount(1));
+            if (proto.isEmpty()) {
                 QuestMod.LOGGER.warn("[{}] 配置了不存在的奖励物品 ID：{}，已跳过", QuestMod.MODID, spec.item);
                 continue;
             }
             int remaining = spec.count;
-            int maxStack = Math.max(1, new ItemStack(item).getMaxStackSize());
+            int maxStack = Math.max(1, proto.getMaxStackSize());
             while (remaining > 0) {
                 int batch = Math.min(maxStack, remaining);
-                ItemRewardSpec slice = new ItemRewardSpec(spec.item, batch, spec.customName);
-                if (spec.enchantments != null) {
-                    slice.enchantments.putAll(spec.enchantments);
-                }
-                ItemStack stack = buildItemStack(slice);
-                if (!stack.isEmpty()) {
-                    result.add(stack);
-                }
+                ItemStack batchStack = proto.copy();
+                batchStack.setCount(batch);
+                result.add(batchStack);
                 remaining -= batch;
             }
         }
@@ -350,14 +489,42 @@ public final class QuestDataConfig {
     }
 
     public static ItemRewardSpec fromItemStack(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return new ItemRewardSpec("minecraft:air", 0);
+        }
         String itemId = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
-        String name = stack.hasCustomHoverName() ? stack.getHoverName().getString() : "";
-        ItemRewardSpec spec = new ItemRewardSpec(itemId, stack.getCount(), name);
-        Map<Enchantment, Integer> enchs = EnchantmentHelper.getEnchantments(stack);
-        for (Map.Entry<Enchantment, Integer> entry : enchs.entrySet()) {
-            ResourceLocation key = BuiltInRegistries.ENCHANTMENT.getKey(entry.getKey());
-            if (key != null && entry.getValue() != null && entry.getValue() > 0) {
-                spec.enchantments.put(key.toString(), entry.getValue());
+        ItemRewardSpec spec = new ItemRewardSpec(itemId, Math.max(1, stack.getCount()), "");
+
+        ItemStack single = stack.copy();
+        single.setCount(1);
+        CompoundTag saved = single.save(new CompoundTag());
+        boolean hasCustomNbt = saved.contains("tag") || saved.contains("ForgeCaps");
+
+        if (hasCustomNbt) {
+            try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                NbtIo.writeCompressed(saved, baos);
+                spec.stackNbtBase64 = Base64.getEncoder().encodeToString(baos.toByteArray());
+            } catch (Exception e) {
+                QuestMod.LOGGER.warn("[{}] 压缩物品 {} NBT 为 Base64 失败：{}", QuestMod.MODID, itemId, e.getMessage());
+            }
+            spec.componentsSnbt = (single.hasTag() && single.getTag() != null && !single.getTag().isEmpty())
+                    ? single.getTag().getAsString()
+                    : "";
+            spec.snbtHash = ItemRewardSpec.computeSnbtHash(spec.item, spec.componentsSnbt);
+        }
+
+        // 仅在未能完整捕获 NBT 时回退填充旧字段，绝不二次覆盖富文本 Display.Name 导致自定义字体变 □□□
+        boolean capturedNbt = !spec.stackNbtBase64.isBlank() || !spec.componentsSnbt.isBlank();
+        if (!capturedNbt && hasCustomNbt) {
+            if (stack.hasCustomHoverName()) {
+                spec.customName = QuestItemHelper.cleanDisplayText(stack.getHoverName());
+            }
+            Map<Enchantment, Integer> enchs = EnchantmentHelper.getEnchantments(stack);
+            for (Map.Entry<Enchantment, Integer> entry : enchs.entrySet()) {
+                ResourceLocation key = BuiltInRegistries.ENCHANTMENT.getKey(entry.getKey());
+                if (key != null && entry.getValue() != null && entry.getValue() > 0) {
+                    spec.enchantments.put(key.toString(), entry.getValue());
+                }
             }
         }
         return spec;
@@ -370,14 +537,116 @@ public final class QuestDataConfig {
         List<ItemRewardSpec> items = new ArrayList<>();
         if (src.items != null) {
             for (ItemRewardSpec i : src.items) {
-                ItemRewardSpec copy = new ItemRewardSpec(i.item, i.count, i.customName);
-                if (i.enchantments != null) {
-                    copy.enchantments.putAll(i.enchantments);
+                if (i != null) {
+                    items.add(i.copy());
                 }
-                items.add(copy);
             }
         }
         return new RewardBundleSpec(src.money, src.points, items);
+    }
+
+    /**
+     * 安全解码 JSON 配置文件文本（绝不在读取阶段直接覆写磁盘）：
+     * <ul>
+     *     <li>识别 UTF-8 BOM（EF BB BF）、UTF-16LE BOM（FF FE）、UTF-16BE BOM（FE FF）并严格 {@code REPORT} 解码；</li>
+     *     <li>无 BOM 时优先 UTF-8 {@code REPORT} 解码，失败时回退 GB18030 {@code REPORT} 解码，严禁把半截坏文件静默转乱码。</li>
+     * </ul>
+     */
+    public static DecodedJsonFile decodeJsonFile(Path file) throws IOException {
+        byte[] bytes = Files.readAllBytes(file);
+        if (bytes.length >= 3
+                && (bytes[0] & 0xFF) == 0xEF
+                && (bytes[1] & 0xFF) == 0xBB
+                && (bytes[2] & 0xFF) == 0xBF) {
+            String text = decodeStrict(bytes, 3, bytes.length - 3, StandardCharsets.UTF_8);
+            return new DecodedJsonFile(text, true, "UTF-8 BOM");
+        }
+        if (bytes.length >= 2
+                && (bytes[0] & 0xFF) == 0xFF
+                && (bytes[1] & 0xFF) == 0xFE) {
+            String text = decodeStrict(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16LE);
+            return new DecodedJsonFile(text, true, "UTF-16LE");
+        }
+        if (bytes.length >= 2
+                && (bytes[0] & 0xFF) == 0xFE
+                && (bytes[1] & 0xFF) == 0xFF) {
+            String text = decodeStrict(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16BE);
+            return new DecodedJsonFile(text, true, "UTF-16BE");
+        }
+        try {
+            String text = decodeStrict(bytes, 0, bytes.length, StandardCharsets.UTF_8);
+            return new DecodedJsonFile(text, false, "UTF-8");
+        } catch (CharacterCodingException utf8Ex) {
+            try {
+                String text = decodeStrict(bytes, 0, bytes.length, Charset.forName("GB18030"));
+                return new DecodedJsonFile(text, true, "GB18030");
+            } catch (CharacterCodingException gbkEx) {
+                throw new IOException("文件 " + file.getFileName() + " 既不是合法 UTF-8 也不是合法 GB18030，拒绝覆盖原文件", gbkEx);
+            }
+        }
+    }
+
+    private static String decodeStrict(byte[] bytes, int offset, int len, Charset charset)
+            throws CharacterCodingException {
+        CharsetDecoder decoder = charset.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        return decoder.decode(ByteBuffer.wrap(bytes, offset, len)).toString();
+    }
+
+    /**
+     * 只读解码 JSON 文本（不触碰磁盘），供仅需解码的调用方使用。
+     */
+    public static String readJsonTextWithEncodingRepair(Path file, List<String> warnings) throws IOException {
+        DecodedJsonFile decoded = decodeJsonFile(file);
+        if (decoded.needsRewrite() && warnings != null) {
+            warnings.add(file.getFileName() + " 检测到 " + decoded.detectedEncoding() + " 编码");
+        }
+        return decoded.text();
+    }
+
+    /**
+     * 先严格解码并完成 {@code GSON.fromJson} 解析校验；仅在解析出非空配置对象且原文件为非标准编码时，
+     * 先保留 {@code .bak} 备份，再通过临时文件原子替换为标准无 BOM UTF-8。
+     */
+    public static <T> T readJsonFileWithSafeEncodingRepair(Path file, Class<T> type, List<String> warnings)
+            throws IOException {
+        DecodedJsonFile decoded = decodeJsonFile(file);
+        T parsed = GSON.fromJson(decoded.text(), type);
+        if (parsed != null && decoded.needsRewrite()) {
+            if ("UTF-8 BOM".equals(decoded.detectedEncoding())) {
+                QuestMod.LOGGER.info("[{}] 检测到 {} 含 UTF-8 BOM，已备份并原子写回无 BOM UTF-8",
+                        QuestMod.MODID, file.getFileName());
+            } else {
+                String warn = file.getFileName() + " 检测到 " + decoded.detectedEncoding()
+                        + " 编码，已校验 JSON 合法并自动转换为 UTF-8 保存（原文件已备份 .bak）";
+                if (warnings != null) {
+                    warnings.add(warn);
+                }
+                QuestMod.LOGGER.warn("[{}] {}", QuestMod.MODID, warn);
+            }
+            rewriteUtf8AtomicallyWithBackup(file, decoded.text());
+        }
+        return parsed;
+    }
+
+    private static void rewriteUtf8AtomicallyWithBackup(Path file, String utf8Text) {
+        try {
+            Path bak = file.resolveSibling(file.getFileName().toString() + ".bak");
+            if (!Files.exists(bak)) {
+                Files.copy(file, bak);
+            }
+            Path tmp = file.resolveSibling(file.getFileName().toString() + ".tmp");
+            Files.writeString(tmp, utf8Text, StandardCharsets.UTF_8);
+            try {
+                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (Exception writeEx) {
+            QuestMod.LOGGER.warn("[{}] 自动回写修复 {} 为 UTF-8 失败：{}",
+                    QuestMod.MODID, file.getFileName(), writeEx.getMessage());
+        }
     }
 
     private static <T> T readOrWriteDefault(Path file, Class<T> type, T defaultObj, List<String> warnings)
@@ -388,8 +657,8 @@ public final class QuestDataConfig {
             }
             return defaultObj;
         }
-        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-            T parsed = GSON.fromJson(reader, type);
+        try {
+            T parsed = readJsonFileWithSafeEncodingRepair(file, type, warnings);
             if (parsed == null) {
                 warnings.add(file.getFileName() + " 内容为空，已恢复默认配置");
                 return defaultObj;

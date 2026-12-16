@@ -50,6 +50,22 @@ public final class BlindCatalog {
         return Math.max(120_000L, zone.entryFee * 12L);
     }
 
+    /** 高面值实体货币尺度折算（四舍五入，正数至少为 1；unitScale == 1 时原样返回）。 */
+    public static long scaleAmount(long raw, long unitScale) {
+        if (raw <= 0L) return 0L;
+        long scale = Math.max(1L, unitScale);
+        if (scale <= 1L) return raw;
+        return Math.max(1L, (raw + scale / 2L) / scale);
+    }
+
+    /** 高面值货币门票/门槛折算（向上取整，正数至少为 1；unitScale == 1 时原样返回）。 */
+    public static long scaleFee(long raw, long unitScale) {
+        if (raw <= 0L) return 0L;
+        long scale = Math.max(1L, unitScale);
+        if (scale <= 1L) return raw;
+        return Math.max(1L, (raw + scale - 1L) / scale);
+    }
+
     /** 图鉴里某品质的最低基准价。 */
     public static long tierMin(int tier) {
         long m = Long.MAX_VALUE;

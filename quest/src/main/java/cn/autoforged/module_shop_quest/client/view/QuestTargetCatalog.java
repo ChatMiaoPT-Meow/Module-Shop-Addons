@@ -1,9 +1,13 @@
 package cn.autoforged.module_shop_quest.client.view;
 
 import cn.autoforged.module_shop_quest.client.QuestClientState;
+import cn.autoforged.module_shop_quest.config.ConfigModels;
+import cn.autoforged.module_shop_quest.config.QuestItemHelper;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -17,6 +21,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -103,10 +109,13 @@ public final class QuestTargetCatalog {
 
     private static String cachedLang = "";
     private static int cachedItemCount = -1;
+    private static int cachedRegistryIdentity = 0;
+    private static boolean cachedWithCreativeTabs = false;
     private static int cachedBlockCount = -1;
     private static int cachedEntityCount = -1;
     private static int cachedEntityTagRev = -1;
     private static int cachedWorldRev = -1;
+    private static int cachedWorldRegistryIdentity = 0;
 
     private static List<Entry> allItems = List.of();
     private static List<Entry> allBlocks = List.of();
@@ -115,6 +124,7 @@ public final class QuestTargetCatalog {
     private static List<Entry> allStructures = List.of();
 
     private static final Map<String, String> ITEM_NAME_MAP = new HashMap<>();
+    private static final Map<String, ItemStack> ITEM_ICON_MAP = new HashMap<>();
     private static final Map<String, String> BLOCK_NAME_MAP = new HashMap<>();
     private static final Map<String, String> ENTITY_NAME_MAP = new HashMap<>();
     private static final Map<String, String> BIOME_NAME_MAP = new HashMap<>();
@@ -140,15 +150,29 @@ public final class QuestTargetCatalog {
         return "default";
     }
 
+    private static int currentRegistryIdentity() {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.level != null) {
+                return System.identityHashCode(mc.level.registryAccess());
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
     private static void checkLangReset() {
         String lang = currentLangCode();
         if (!lang.equals(cachedLang)) {
             cachedLang = lang;
             cachedItemCount = -1;
+            cachedRegistryIdentity = 0;
+            cachedWithCreativeTabs = false;
             cachedBlockCount = -1;
             cachedEntityCount = -1;
             cachedEntityTagRev = -1;
             cachedWorldRev = -1;
+            cachedWorldRegistryIdentity = 0;
             lastQueryKey = "";
             lastQueryResult = List.of();
         }
@@ -156,53 +180,142 @@ public final class QuestTargetCatalog {
 
     private static void ensureItemsBuilt() {
         checkLangReset();
+        Minecraft mc = null;
+        try {
+            mc = Minecraft.getInstance();
+        } catch (Throwable ignored) {
+        }
+        boolean hasLevel = mc != null && mc.level != null;
+        boolean hasPlayer = hasLevel && mc.player != null;
+        int regIdentity = hasLevel ? System.identityHashCode(mc.level.registryAccess()) : 0;
         int count = BuiltInRegistries.ITEM.size();
-        if (count == cachedItemCount && !allItems.isEmpty()) {
+        if (count == cachedItemCount && regIdentity == cachedRegistryIdentity
+                && !allItems.isEmpty() && (cachedWithCreativeTabs || !hasPlayer)) {
             return;
         }
         cachedItemCount = count;
+        cachedRegistryIdentity = regIdentity;
+        cachedWithCreativeTabs = false;
         ITEM_NAME_MAP.clear();
+        ITEM_ICON_MAP.clear();
 
-        List<Entry> out = new ArrayList<>(count);
-        Set<Item> added = new LinkedHashSet<>(count);
+        List<Entry> out = new ArrayList<>(count + 512);
+        Set<String> seenKeys = new LinkedHashSet<>(count + 512);
+        Set<Item> seenBaseItems = new HashSet<>(count);
 
         for (String idStr : POPULAR_ITEM_IDS) {
             ResourceLocation rl = ResourceLocation.tryParse(idStr);
             if (rl == null) continue;
             Item it = BuiltInRegistries.ITEM.getOptional(rl).orElse(Items.AIR);
-            if (it != Items.AIR && added.add(it)) {
-                out.add(makeItemEntry(it, rl));
+            if (it != Items.AIR) {
+                ItemStack st = new ItemStack(it, 1);
+                String key = QuestItemHelper.catalogDedupKey(st);
+                if (seenKeys.add(key)) {
+                    seenBaseItems.add(it);
+                    out.add(makeItemEntry(st, rl));
+                }
             }
         }
+
+        if (hasPlayer) {
+            boolean creativeScanned = false;
+            try {
+                if (mc.player.connection != null) {
+                    CreativeModeTabs.tryRebuildTabContents(
+                            mc.player.connection.enabledFeatures(), true, mc.level.registryAccess());
+                }
+                int creativeItemsAdded = 0;
+                for (CreativeModeTab tab : CreativeModeTabs.allTabs()) {
+                    if (tab == null) continue;
+                    try {
+                        Collection<ItemStack> displayItems = tab.getDisplayItems();
+                        if (displayItems == null) continue;
+                        for (ItemStack raw : displayItems) {
+                            if (raw == null || raw.isEmpty()) continue;
+                            ItemStack copy = raw.copy();
+                            copy.setCount(1);
+                            ResourceLocation rl = BuiltInRegistries.ITEM.getKey(copy.getItem());
+                            if (rl == null) continue;
+                            String dedupKey = QuestItemHelper.catalogDedupKey(copy);
+                            if (seenKeys.add(dedupKey)) {
+                                seenBaseItems.add(copy.getItem());
+                                out.add(makeItemEntry(copy, rl));
+                                creativeItemsAdded++;
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                creativeScanned = creativeItemsAdded > 0;
+            } catch (Throwable ignored) {
+            }
+            cachedWithCreativeTabs = creativeScanned;
+        }
+
         for (Item it : BuiltInRegistries.ITEM) {
-            if (it == Items.AIR || !added.add(it)) {
+            if (it == Items.AIR || seenBaseItems.contains(it)) {
                 continue;
             }
             ResourceLocation rl = BuiltInRegistries.ITEM.getKey(it);
-            out.add(makeItemEntry(it, rl));
+            ItemStack st = new ItemStack(it, 1);
+            String dedupKey = QuestItemHelper.catalogDedupKey(st);
+            if (seenKeys.add(dedupKey)) {
+                seenBaseItems.add(it);
+                out.add(makeItemEntry(st, rl));
+            }
         }
 
         allItems = Collections.unmodifiableList(out);
         lastQueryKey = "";
     }
 
-    private static Entry makeItemEntry(Item it, ResourceLocation rl) {
-        ItemStack stack = new ItemStack(it, 1);
-        String id = rl.toString();
-        String name = stripFormatting(stack.getHoverName().getString());
+    private static Entry makeItemEntry(ItemStack stack, ResourceLocation rl) {
+        String targetId = QuestItemHelper.buildTargetId(stack);
+        String name = QuestItemHelper.cleanDisplayText(stack.getHoverName());
         if (name.isBlank()) {
             name = prettifyPath(rl.getPath());
         }
-        ITEM_NAME_MAP.put(id.toLowerCase(Locale.ROOT), name);
+        String targetIdLower = targetId.toLowerCase(Locale.ROOT);
+        ITEM_NAME_MAP.putIfAbsent(targetIdLower, name);
+        ITEM_ICON_MAP.putIfAbsent(targetIdLower, stack);
+        String baseLower = rl.toString().toLowerCase(Locale.ROOT);
+        if (!ITEM_NAME_MAP.containsKey(baseLower) || !ITEM_ICON_MAP.containsKey(baseLower)) {
+            ItemStack baseStack = targetIdLower.equals(baseLower) ? stack : new ItemStack(stack.getItem(), 1);
+            String baseName = targetIdLower.equals(baseLower)
+                    ? name
+                    : QuestItemHelper.cleanDisplayText(baseStack.getHoverName());
+            if (baseName.isBlank()) {
+                baseName = prettifyPath(rl.getPath());
+            }
+            ITEM_NAME_MAP.putIfAbsent(baseLower, baseName);
+            ITEM_ICON_MAP.putIfAbsent(baseLower, baseStack);
+        }
+
+        String modSearch = rl.getNamespace().toLowerCase(Locale.ROOT);
+        Map<String, String> subProps = QuestItemHelper.extractSubtypeProps(stack);
+        if (!subProps.isEmpty()) {
+            StringBuilder modSb = new StringBuilder(modSearch);
+            for (String v : subProps.values()) {
+                int colon = v.indexOf(':');
+                if (colon > 0) {
+                    String subNs = v.substring(0, colon).toLowerCase(Locale.ROOT);
+                    if (!modSearch.contains(subNs)) {
+                        modSb.append(' ').append(subNs);
+                    }
+                }
+            }
+            modSearch = modSb.toString();
+        }
+
         return new Entry(
                 Kind.ITEM,
-                id,
-                rl.getNamespace().toLowerCase(Locale.ROOT),
+                targetId,
+                modSearch,
                 name,
                 name.toLowerCase(Locale.ROOT),
-                id.toLowerCase(Locale.ROOT),
+                targetIdLower,
                 stack,
-                it instanceof BlockItem
+                stack.getItem() instanceof BlockItem
         );
     }
 
@@ -242,7 +355,7 @@ public final class QuestTargetCatalog {
         Item asItem = block.asItem();
         ItemStack icon = (asItem != Items.AIR) ? new ItemStack(asItem, 1) : new ItemStack(Items.STONE, 1);
         String id = rl.toString();
-        String name = stripFormatting(block.getName().getString());
+        String name = QuestItemHelper.cleanDisplayText(block.getName());
         if (name.isBlank()) {
             name = prettifyPath(rl.getPath());
         }
@@ -314,7 +427,7 @@ public final class QuestTargetCatalog {
 
     private static Entry makeEntityEntry(EntityType<?> et, ResourceLocation rl) {
         String id = rl.toString();
-        String name = stripFormatting(et.getDescription().getString());
+        String name = QuestItemHelper.cleanDisplayText(et.getDescription());
         if (name.isBlank()) {
             name = prettifyPath(rl.getPath());
         }
@@ -347,10 +460,13 @@ public final class QuestTargetCatalog {
 
     private static void ensureWorldRegistriesBuilt(List<String> syncedBiomes, List<String> syncedStructures, int revision) {
         checkLangReset();
-        if (cachedWorldRev == revision && (!allBiomes.isEmpty() || !allStructures.isEmpty())) {
+        int regId = currentRegistryIdentity();
+        if (cachedWorldRev == revision && cachedWorldRegistryIdentity == regId
+                && (!allBiomes.isEmpty() || !allStructures.isEmpty())) {
             return;
         }
         cachedWorldRev = revision;
+        cachedWorldRegistryIdentity = regId;
         BIOME_NAME_MAP.clear();
         STRUCTURE_NAME_MAP.clear();
 
@@ -433,7 +549,8 @@ public final class QuestTargetCatalog {
     public static List<Entry> search(Kind kind, String rawQuery, boolean primaryOnly,
                                      List<String> syncedBiomes, List<String> syncedStructures, int worldRev) {
         String q = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
-        String cacheKey = kind.name() + "|" + primaryOnly + "|" + worldRev + "|" + cachedLang + "|" + q;
+        int regId = currentRegistryIdentity();
+        String cacheKey = kind.name() + "|" + primaryOnly + "|" + worldRev + "|" + regId + "|" + cachedLang + "|" + q;
         if (cacheKey.equals(lastQueryKey)) {
             return lastQueryResult;
         }
@@ -481,6 +598,15 @@ public final class QuestTargetCatalog {
                 ensureItemsBuilt();
                 String hit = ITEM_NAME_MAP.get(norm);
                 if (hit != null) return hit;
+                if (rawId.contains("{")) {
+                    ItemStack synth = QuestItemHelper.buildPreviewStackFromTarget(rawId);
+                    if (!synth.isEmpty()) {
+                        String disp = QuestItemHelper.cleanDisplayText(synth.getHoverName());
+                        if (!disp.isBlank()) {
+                            return disp;
+                        }
+                    }
+                }
             }
             case BLOCK -> {
                 ensureBlocksBuilt();
@@ -516,7 +642,22 @@ public final class QuestTargetCatalog {
                 default -> new ItemStack(Items.CHEST);
             };
         }
-        ResourceLocation rl = ResourceLocation.tryParse(rawId.trim().toLowerCase(Locale.ROOT));
+        String trimmed = rawId.trim();
+        if (kind == Kind.ITEM) {
+            ensureItemsBuilt();
+            ItemStack cached = ITEM_ICON_MAP.get(trimmed.toLowerCase(Locale.ROOT));
+            if (cached != null && !cached.isEmpty()) {
+                return cached;
+            }
+            if (trimmed.contains("{")) {
+                ItemStack synth = QuestItemHelper.buildPreviewStackFromTarget(trimmed);
+                if (!synth.isEmpty()) {
+                    return synth;
+                }
+            }
+        }
+        String baseId = ConfigModels.extractBaseTargetId(trimmed).toLowerCase(Locale.ROOT);
+        ResourceLocation rl = ResourceLocation.tryParse(baseId);
         if (rl == null) {
             return new ItemStack(Items.PAPER);
         }
@@ -591,6 +732,6 @@ public final class QuestTargetCatalog {
     }
 
     private static String stripFormatting(String s) {
-        return s == null ? "" : s.replaceAll("§[0-9a-fk-orA-FK-OR]", "");
+        return QuestItemHelper.cleanDisplayString(s);
     }
 }

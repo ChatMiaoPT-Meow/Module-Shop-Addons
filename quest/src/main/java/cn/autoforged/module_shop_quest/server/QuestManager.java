@@ -2,6 +2,7 @@ package cn.autoforged.module_shop_quest.server;
 
 import cn.autoforged.module_shop.api.ModuleShopApi;
 import cn.autoforged.module_shop_quest.QuestMod;
+import cn.autoforged.module_shop_quest.config.ConfigModels.ItemRewardSpec;
 import cn.autoforged.module_shop_quest.config.ConfigModels.OnlineMilestoneSpec;
 import cn.autoforged.module_shop_quest.config.ConfigModels.PassLevelSpec;
 import cn.autoforged.module_shop_quest.config.ConfigModels.PeriodClock;
@@ -11,6 +12,7 @@ import cn.autoforged.module_shop_quest.config.ConfigModels.QuestTaskType;
 import cn.autoforged.module_shop_quest.config.ConfigModels.RewardBundleSpec;
 import cn.autoforged.module_shop_quest.config.ConfigModels.SeasonPassConfig;
 import cn.autoforged.module_shop_quest.config.QuestDataConfig;
+import cn.autoforged.module_shop_quest.config.QuestItemHelper;
 import cn.autoforged.module_shop_quest.config.QuestTomlConfig;
 import cn.autoforged.module_shop_quest.data.QuestSavedData;
 import cn.autoforged.module_shop_quest.data.QuestSavedData.PlayerQuestProfile;
@@ -394,7 +396,7 @@ public final class QuestManager {
             if (stack == null || stack.isEmpty() || target.isCompleted()) {
                 continue;
             }
-            String itemId = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            String itemId = QuestItemHelper.buildTargetId(stack);
             Set<String> itemTags = QuestEventBridge.extractItemTags(stack);
             int take = target.consumeSubmittedItem(itemId, itemTags, stack.getCount(), targetIndex);
             if (take > 0) {
@@ -748,7 +750,9 @@ public final class QuestManager {
         root.putLong("nextDailyResetSec", PeriodClock.nextDailyResetEpochSec(nowSec, zone, resetHour));
         root.putLong("nextWeeklyResetSec", PeriodClock.nextWeeklyResetEpochSec(nowSec, zone, resetHour, resetDow));
         root.putBoolean("isOp", player.hasPermissions(2));
-        root.putLong("walletBalance", ModuleShopApi.economy().balance(player.getUUID()));
+        root.putLong("walletBalance", ModuleShopApi.economy().balanceActive(player.getUUID()));
+        String curName = ModuleShopApi.economy().activeCurrency().displayName();
+        root.putString("currencyName", (curName == null || curName.isBlank()) ? "星币" : curName);
 
         // 1. 赛季与双轨通行证数据
         root.putString("seasonId", passCfg.seasonId);
@@ -945,10 +949,23 @@ public final class QuestManager {
         t.putLong("money", Math.max(0L, b.money));
         t.putLong("points", Math.max(0L, b.points));
         ListTag items = new ListTag();
-        for (ItemStack preview : QuestDataConfig.previewItems(b)) {
-            if (!preview.isEmpty()) {
-                CompoundTag st = preview.save(new CompoundTag());
-                items.add(st);
+        if (b.items != null) {
+            for (ItemRewardSpec spec : b.items) {
+                if (spec == null || spec.count <= 0) {
+                    continue;
+                }
+                ItemStack preview = QuestDataConfig.buildItemStack(spec.copyWithCount(1));
+                if (!preview.isEmpty()) {
+                    preview.setCount(1);
+                    try {
+                        CompoundTag entry = new CompoundTag();
+                        entry.put("stack", preview.save(new CompoundTag()));
+                        entry.putInt("realCount", Math.max(1, spec.count));
+                        items.add(entry);
+                    } catch (Exception e) {
+                        QuestMod.LOGGER.warn("[{}] 编码奖励预览物品 {} 失败：{}", QuestMod.MODID, spec.item, e.getMessage());
+                    }
+                }
             }
         }
         t.put("items", items);

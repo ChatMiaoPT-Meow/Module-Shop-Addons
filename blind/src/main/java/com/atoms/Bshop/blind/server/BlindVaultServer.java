@@ -23,6 +23,7 @@ public class BlindVaultServer {
     @SubscribeEvent
     public void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
+        BlindVaultEngine.onServerTick(event.getServer());
         if (++tickCounter >= 20) {
             tickCounter = 0;
             BlindVaultEngine.tickServerSecond(event.getServer());

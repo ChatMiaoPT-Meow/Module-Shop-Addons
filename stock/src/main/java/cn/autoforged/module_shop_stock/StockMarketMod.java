@@ -27,7 +27,7 @@ public class StockMarketMod {
 
     public StockMarketMod() {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
-        checkApiVersion(cn.autoforged.module_shop.api.ApiVersion.describe());
+        checkApiVersion();
         ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, StockMarketConfig.SPEC);
         StockMarketNetwork.register();
         MinecraftForge.EVENT_BUS.addListener(StockMarketMod::onServerTick);
@@ -56,21 +56,15 @@ public class StockMarketMod {
         MarketEngine.tick(event.getServer());
     }
 
-    static void checkApiVersion(String described) {
-        String version = described == null ? "" : described.substring(described.lastIndexOf(' ') + 1);
-        String[] parts = version.split("\\.");
-        int major = parts.length > 0 ? parseInt(parts[0]) : -1;
-        int minor = parts.length > 1 ? parseInt(parts[1]) : -1;
-        if (major != 1 || minor < 1) {
-            throw new IllegalStateException("module_shop_stock 需要模组商店公共 API 1.1+，当前：" + described);
-        }
-    }
-
-    private static int parseInt(String text) {
+    static void checkApiVersion() {
         try {
-            return Integer.parseInt(text.trim());
-        } catch (NumberFormatException e) {
-            return -1;
+            if (!cn.autoforged.module_shop.api.ApiVersion.atLeast(1, 5)) {
+                throw new IllegalStateException("股市附属需要 Module-Shop >= 1.8.1 或 Module-Shop-Eco >= 2.7.1（API >= 1.5.0），当前版本："
+                        + cn.autoforged.module_shop.api.ApiVersion.describe());
+            }
+        } catch (LinkageError e) {
+            throw new IllegalStateException(
+                    "当前附属需要 Module-Shop >= 1.8.1 或 Module-Shop-Eco >= 2.7.1（API >= 1.5.0），请升级模块商店本体！", e);
         }
     }
 }

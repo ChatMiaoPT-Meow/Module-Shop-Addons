@@ -189,12 +189,13 @@ public final class BlindShopView {
                     });
             rx -= 4;
         }
-        String bal = "★ " + fmt(BlindAuctionState.balance());
-        float bw = V2.width(bal, V2.FS_S, true) + 12;
+        String cur = activeCurrency();
+        String bal = fmt(BlindAuctionState.balance()) + " " + cur;
+        float bw = Math.min(Math.max(60.0F, w * 0.30F), V2.width(bal, V2.FS_S, true) + 12);
         rx -= bw;
         Draw.fill(c, rx, by + 1, bw, V2.CTRL - 2, V2.R, BlindTheme.alpha(ShopTheme.gold(), 0.14F));
         V2.bold(c, bal, V2.FS_S, ShopTheme.gold(), rx, cy, bw, C);
-        if (received && hit(rx, by, bw, V2.CTRL)) tip = tr("tip.balance");
+        if (received && hit(rx, by, bw, V2.CTRL)) tip = tr("tip.balance", cur);
 
         // 阶段进度（只读分段）
         String[] steps = {tr("step.0"), tr("step.1"), tr("step.2"), tr("step.3")};
@@ -217,6 +218,7 @@ public final class BlindShopView {
     private void drawLoadout(float top, float bottom) {
         inputOpen = !locked;
         long balance = BlindAuctionState.balance();
+        long unitScale = activeUnitScale();
         VaultZone sel = VaultZone.byId(BlindAuctionState.zone());
         boolean single = BlindAuctionState.single();
         int queueZone = locked ? BlindAuctionState.zone() : -1;
@@ -224,7 +226,7 @@ public final class BlindShopView {
         // ---- 三区对比表
         float zoneRow = 17;
         float zoneH = V2.HEAD + 3 * zoneRow;
-        float[][] zc = cols(x, w, 8, 5, 80, 14, 0, 24, 54, 60, 36, 34, 34, 44, 34);
+        float[][] zc = cols(x, w, 8, 4, 72, 12, 0, 24, 50, 56, 40, 34, 34, 48, 28);
         String[] zh = {"", tr("col.zone"), tr("col.risk"), tr("col.ticket"), tr("col.minhold"), tr("col.mult"), tr("col.dud"),
                 tr("col.gem"), tr("col.seats"), tr("col.queue")};
         Text.Align[] za = {L, L, C, R, R, R, R, R, R, R};
@@ -249,8 +251,10 @@ public final class BlindShopView {
             int risk = z.id == 0 ? ShopTheme.red() : z.id == 1 ? ShopTheme.gold() : ShopTheme.green();
             V2.tag(cv, tr("zone." + z.id + ".risk"), risk, zc[2][0] + (zc[2][1] - V2.tagWidth(tr("zone." + z.id + ".risk")) + 3) / 2,
                     cy);
-            V2.bold(cv, fmt(z.entryFee), V2.FS_S, ShopTheme.gold(), zc[3][0], cy, zc[3][1], R);
-            long need = Math.max(z.minStarCoinReq, z.entryFee);
+            long fee = BlindCatalog.scaleFee(z.entryFee, unitScale);
+            long minHold = BlindCatalog.scaleAmount(z.minStarCoinReq, unitScale);
+            V2.bold(cv, fmt(fee), V2.FS_S, ShopTheme.gold(), zc[3][0], cy, zc[3][1], R);
+            long need = Math.max(minHold, fee);
             V2.text(cv, fmt(need), V2.FS_S, balance >= need ? ShopTheme.green() : ShopTheme.red(), zc[4][0], cy, zc[4][1], R);
             V2.text(cv, "×" + z.valueScale, V2.FS_S, ShopTheme.text(), zc[5][0], cy, zc[5][1], R);
             V2.text(cv, pct(z.dudChance), V2.FS_S, z.dudChance > 0 ? ShopTheme.red() : ShopTheme.text3(), zc[6][0], cy, zc[6][1], R);
@@ -268,7 +272,9 @@ public final class BlindShopView {
         });
         if (inputOpen && ZONES.hoverRow() >= 0) {
             VaultZone z = VaultZone.values()[ZONES.hoverRow()];
-            tip = tr("zone." + z.id + ".name") + " · " + tr("zone." + z.id + ".sub");
+            long fee = BlindCatalog.scaleFee(z.entryFee, unitScale);
+            tip = tr("zone." + z.id + ".name") + " · " + tr("zone." + z.id + ".sub")
+                    + "（" + tr("col.ticket") + " " + fmt(fee) + " " + activeCurrency() + "）";
         }
 
         // ---- 下半区：鉴定师表 + 道具表 + 规则表
@@ -362,7 +368,9 @@ public final class BlindShopView {
                         BlindAuctionNetwork.sendAction(BlindAuctionNetwork.SET_SINGLE, mode, 0, 0);
                     });
         }
-        long need = Math.max(sel.minStarCoinReq, sel.entryFee);
+        long selFee = BlindCatalog.scaleFee(sel.entryFee, unitScale);
+        long selMinHold = BlindCatalog.scaleAmount(sel.minStarCoinReq, unitScale);
+        long need = Math.max(selMinHold, selFee);
         boolean can = (single || balance >= need) && !locked;
         String startLabel = locked ? tr("start.queued") : single ? tr("start.single") : tr("start.match");
         float sw = V2.buttonWidth(startLabel) + 24;
@@ -373,17 +381,18 @@ public final class BlindShopView {
                     BlindAuctionNetwork.sendAction(BlindAuctionNetwork.START, 0, 0, 0);
                 });
         float ix = seg[1][0] + seg[1][1] + 16;
+        String cur = activeCurrency();
         String[][] cells = single
                 ? new String[][]{
                         {tr("act.zone"), tr("zone." + sel.id + ".name"), null},
                         {tr("act.ticket"), tr("act.free"), "ok"},
-                        {tr("act.chips"), fmt(BlindCatalog.practiceChipCap(sel)) + " ★", "g"},
+                        {tr("act.chips"), fmt(BlindCatalog.practiceChipCap(sel)) + " " + tr("unit.chips"), "g"},
                         {tr("act.settle"), tr("act.practice_mode"), null}}
                 : new String[][]{
                         {tr("act.zone"), tr("zone." + sel.id + ".name"), null},
-                        {tr("act.ticket"), fmt(sel.entryFee) + " ★", "g"},
-                        {tr("act.minhold"), fmt(need) + " ★", balance >= need ? "ok" : "bad"},
-                        {tr("act.after"), fmt(Math.max(0, balance - sel.entryFee)) + " ★", null}};
+                        {tr("act.ticket"), fmt(selFee) + " " + cur, "g"},
+                        {tr("act.minhold"), fmt(need) + " " + cur, balance >= need ? "ok" : "bad"},
+                        {tr("act.after"), fmt(Math.max(0, balance - selFee)) + " " + cur, null}};
         for (String[] cell : cells) {
             float cw = Math.max(V2.width(cell[0], V2.FS_XS, false), V2.width(cell[1], V2.FS_S, true)) + 6;
             if (ix + cw > sx - 8) break;
@@ -479,14 +488,15 @@ public final class BlindShopView {
         int secs = BlindAuctionState.seconds();
 
         // ---- 指标条
+        String unit = matchUnit(BlindAuctionState.matchPractice());
         Draw.fill(c, x, top, w, METRIC_H, 0, BlindTheme.alpha(ShopTheme.card(), 0.6F));
         Draw.hairline(c, x, top + METRIC_H - 0.5F, w, ShopTheme.borderDim());
         String[][] cells = {
                 {tr("zone." + zone.id + ".name"), tr("m.round", round, BlindCatalog.ROUNDS), "t"},
                 {tr("m.timer"), secs + " s", secs <= 8 ? "r" : "a"},
                 {tr("m.mult"), mult > 0 ? String.format("×%.1f", mult) : tr("m.highest"), "a"},
-                {tr("m.public"), "≥ " + fmt(BlindAuctionState.floor()) + " ★", "g"},
-                {tr("m.mine"), "≥ " + fmt(BlindAuctionState.myFloor()) + " ★", "g"},
+                {tr("m.public"), "≥ " + fmt(BlindAuctionState.floor()) + " " + unit, "g"},
+                {tr("m.mine"), "≥ " + fmt(BlindAuctionState.myFloor()) + " " + unit, "g"},
                 {tr("m.items"), tr("m.items.val", BlindAuctionState.itemCount(), BlindAuctionState.cellCount(), BlindCatalog.CELLS), "t"}};
         float[] wt = {1.15F, 0.8F, 0.85F, 1.2F, 1.2F, 1.15F};
         float wsum = 0;
@@ -505,7 +515,7 @@ public final class BlindShopView {
             V2.bold(c, cells[i][1], V2.FS + 1, col, cxp + 8, top + 21, cw - 12, L);
             if (i == 2 && hit(cxp, top, cw, METRIC_H)) tip = mult > 0 ? tr("tip.buyout", String.format("%.1f", mult)) : tr("tip.final");
             if ((i == 3 || i == 4) && hit(cxp, top, cw, METRIC_H)) {
-                tip = tr("tip.floor", fmt(BlindAuctionState.floor()), fmt(BlindAuctionState.myFloor()));
+                tip = tr("tip.floor", fmt(BlindAuctionState.floor()), fmt(BlindAuctionState.myFloor()), unit);
             }
             cxp += cw;
         }
@@ -536,7 +546,10 @@ public final class BlindShopView {
         List<SeatView> seats = BlindAuctionState.seats();
         float seatRow = 18;
         float seatH = V2.HEAD + Math.max(1, seats.size()) * seatRow;
-        float[][] sc = cols(lx, lw, 5, 2, 30, 0, 20, 20, 20, 20, 20);
+        boolean compactSeat = lw <= 160.0F;
+        float[][] sc = compactSeat
+                ? cols(lx, lw, 5, 2, 42, 0, 18, 18, 18, 18, 18)
+                : cols(lx, lw, 5, 2, 44, 0, 20, 20, 20, 20, 20);
         String[] sh = {tr("col.seat"), "R1", "R2", "R3", "R4", "R5"};
         SEATS.layout(lx, top, lw, seatH, sc, sh, new Text.Align[]{L, R, R, R, R, R}, null).rowHeight(seatRow);
         renderTable(SEATS, seats.size(), (cv, row, ry, hv) -> {
@@ -544,10 +557,13 @@ public final class BlindShopView {
             if (s.me()) SEATS.selected(cv, ry);
             float nw = sc[0][1];
             V2.bold(cv, s.name(), V2.FS_S, s.me() ? ShopTheme.accent() : ShopTheme.text(), sc[0][0], ry + 6, nw, L);
-            String st = s.submitted() ? tr("seat.locked") : tr("seat.thinking");
+            boolean shortTag = compactSeat || nw < 56.0F;
+            String st = s.submitted()
+                    ? tr(shortTag ? "seat.locked.short" : "seat.locked")
+                    : tr(shortTag ? "seat.thinking.short" : "seat.thinking");
             float tw = V2.tag(cv, st, s.submitted() ? ShopTheme.green() : ShopTheme.text3(), sc[0][0], ry + 13.2F);
             V2.text(cv, s.me() ? tr("seat.you") : s.human() ? tr("seat.player") : tr("seat.ai"), V2.FS_XS, ShopTheme.text3(),
-                    sc[0][0] + tw, ry + 13.2F, Math.max(0, nw - tw), L);
+                    sc[0][0] + tw + 1, ry + 13.2F, Math.max(0, nw - tw - 1), L);
             long[] bids = s.bids();
             for (int r = 0; r < 5; r++) {
                 boolean has = r < bids.length;
@@ -558,7 +574,8 @@ public final class BlindShopView {
         }, null);
         if (inputOpen && SEATS.hoverRow() >= 0 && SEATS.hoverRow() < seats.size()) {
             SeatView s = seats.get(SEATS.hoverRow());
-            tip = s.name() + (s.bids().length == 0 ? "" : " · " + joinBids(s.bids()));
+            String st = s.submitted() ? tr("seat.locked") : tr("seat.thinking");
+            tip = s.name() + "（" + st + "）" + (s.bids().length == 0 ? "" : " · " + joinBids(s.bids()));
         }
 
         // 道具栏（5 种探查道具）
@@ -682,8 +699,11 @@ public final class BlindShopView {
         boolean open = BlindAuctionState.isKeypadOpen();
         boolean submitted = BlindAuctionState.submitted();
         long balance = BlindAuctionState.effectiveBidCap();
-        V2.bold(c, tr("bid.title"), V2.FS_S, ShopTheme.text(), px, py + 5, pw * 0.5F, L);
-        String balLabel = BlindAuctionState.matchPractice() ? tr("bid.chips", fmt(balance)) : tr("bid.balance", fmt(balance));
+        String unit = matchUnit(BlindAuctionState.matchPractice());
+        V2.bold(c, tr("bid.title"), V2.FS_S, ShopTheme.text(), px, py + 5, pw * 0.42F, L);
+        String balLabel = BlindAuctionState.matchPractice()
+                ? tr("bid.chips", fmt(balance))
+                : tr("bid.balance", fmt(balance) + " " + unit);
         V2.text(c, balLabel, V2.FS_XS, ShopTheme.text3(), px + pw * 0.35F, py + 5, pw * 0.65F, R);
 
         float fy = py + 10;
@@ -691,20 +711,22 @@ public final class BlindShopView {
         if (submitted) {
             long bid = BlindAuctionState.myBid();
             Draw.fill(c, px, fy, pw, fh, V2.R, BlindTheme.alpha(ShopTheme.green(), 0.14F));
-            V2.bold(c, bid > 0 ? tr("bid.locked", fmt(bid)) : tr("bid.passed"), V2.FS_S + 1, ShopTheme.green(), px, fy + fh / 2, pw, C);
+            V2.bold(c, bid > 0 ? tr("bid.locked", fmt(bid), unit) : tr("bid.passed"), V2.FS_S + 1, ShopTheme.green(), px, fy + fh / 2, pw, C);
             V2.text(c, tr("bid.wait"), V2.FS_XS, ShopTheme.text3(), px, fy + fh + 8, pw, C);
             return;
         }
         long v = BlindAuctionState.keypadValue();
         V2.fieldBox(c, px, fy, pw, fh, open);
+        float unitW = Math.min(pw * 0.34F, V2.width(unit, V2.FS_XS, false) + 4.0F);
+        float fieldTextW = Math.max(24.0F, pw - unitW - 14.0F);
         if (open) {
             String s = fmt(v);
-            float tw = V2.bold(c, s, V2.FS + 2, ShopTheme.gold(), px + 8, fy + fh / 2, pw - 24, L);
+            float tw = V2.bold(c, s, V2.FS + 2, ShopTheme.gold(), px + 8, fy + fh / 2, fieldTextW, L);
             if ((System.currentTimeMillis() / 500L) % 2 == 0) Draw.fill(c, px + 9 + tw, fy + 3.5F, 0.8F, fh - 7, 0, ShopTheme.gold());
         } else {
-            V2.text(c, tr("bid.click"), V2.FS_S, ShopTheme.text3(), px + 8, fy + fh / 2, pw - 24, L);
+            V2.text(c, tr("bid.click"), V2.FS_S, ShopTheme.text3(), px + 8, fy + fh / 2, fieldTextW, L);
         }
-        V2.text(c, "★", V2.FS_S, ShopTheme.text3(), px, fy + fh / 2, pw - 7, R);
+        V2.text(c, unit, V2.FS_XS, ShopTheme.text3(), px + pw - unitW - 6.0F, fy + fh / 2, unitW, R);
         region(px, fy, pw, fh, () -> {
             if (!BlindAuctionState.isKeypadOpen()) {
                 BlindSound.selectOption();
@@ -784,21 +806,40 @@ public final class BlindShopView {
         List<Log> all = BlindAuctionState.logs();
         int shown = 0;
         for (Log l : all) if (logMatches(l)) shown++;
-        float barH = 17;
-        V2.bold(c, tr("log.title", all.size()), V2.FS_S, ShopTheme.text(), lx + 6, top + barH / 2, lw * 0.5F, L);
+        String title = tr("log.title", all.size());
         String[] fl = {tr("log.all"), tr("log.public"), tr("log.mine")};
         float segW = 4;
         for (int i = 0; i < 3; i++) segW += V2.width(fl[i], V2.FS_S, i == logFilter) + 14;
-        if (segW < lw - 40) {
-            float[][] seg = V2.segmented(c, fl, logFilter, lx + lw - segW - 4, top + (barH - V2.CTRL) / 2, null);
-            for (int i = 0; i < 3; i++) {
-                int idx = i;
-                region(seg[i][0], top + (barH - V2.CTRL) / 2, seg[i][1], V2.CTRL, () -> {
-                    if (logFilter != idx) BlindSound.selectOption();
-                    logFilter = idx;
-                    LOGS.scrollToTop();
-                });
+        float titleW = V2.width(title, V2.FS_S, true);
+        boolean singleRow = lw >= 165.0F && titleW + segW + 14.0F <= lw;
+        float barH;
+        float segX;
+        float segY;
+        String[] useFl = fl;
+        if (singleRow) {
+            barH = 17.0F;
+            V2.bold(c, title, V2.FS_S, ShopTheme.text(), lx + 6, top + barH / 2, Math.max(24.0F, lw - segW - 14.0F), L);
+            segX = lx + lw - segW - 4.0F;
+            segY = top + (barH - V2.CTRL) / 2;
+        } else {
+            barH = 13.0F + V2.CTRL + 3.0F;
+            V2.bold(c, title, V2.FS_S, ShopTheme.text(), lx + 6, top + 6.5F, Math.max(24.0F, lw - 12.0F), L);
+            if (segW > lw - 8.0F) {
+                useFl = new String[]{tr("log.all.short"), tr("log.public.short"), tr("log.mine.short")};
+                segW = 4;
+                for (int i = 0; i < 3; i++) segW += V2.width(useFl[i], V2.FS_S, i == logFilter) + 14;
             }
+            segX = lx + Math.max(4.0F, lw - segW - 4.0F);
+            segY = top + 13.0F;
+        }
+        float[][] seg = V2.segmented(c, useFl, logFilter, segX, segY, null);
+        for (int i = 0; i < 3; i++) {
+            int idx = i;
+            region(seg[i][0], segY, seg[i][1], V2.CTRL, () -> {
+                if (logFilter != idx) BlindSound.selectOption();
+                logFilter = idx;
+                LOGS.scrollToTop();
+            });
         }
         float[][] lc = cols(lx, lw, 5, 3, 30, 18, 30, 0);
         // 换行（缓存）：条数 / 过滤 / 宽度 / 末条内容变化时重算
@@ -868,13 +909,14 @@ public final class BlindShopView {
         }
         int zid = zoneIdOf(res.zone());
         String zn = zid >= 0 ? tr("zone." + zid + ".name") : res.zone();
+        String unit = resultUnit(res);
         V2.text(c, zn + " · " + tr("res.summary", BlindAuctionState.itemCount(), BlindAuctionState.cellCount(), BlindCatalog.CELLS),
-                V2.FS_S, ShopTheme.text2(), hx, cy, w - hx - 140, L);
+                V2.FS_S, ShopTheme.text2(), hx, cy, Math.max(40.0F, x + w - hx - 140.0F), L);
         String myName = null;
         for (SeatView s : BlindAuctionState.seats()) if (s.me()) myName = s.name();
         for (SeatResult s : res.seats()) {
             if (s.name().equals(myName) && s.dividend() > 0) {
-                V2.bold(c, tr("res.mydiv", fmt(s.dividend())), V2.FS_S, ShopTheme.red(), x + w - 148, cy, 140, R);
+                V2.bold(c, tr("res.mydiv", fmt(s.dividend()), unit), V2.FS_S, ShopTheme.red(), x + w - 148, cy, 140, R);
             }
         }
 
@@ -896,7 +938,7 @@ public final class BlindShopView {
         long total = 0;
         for (Item i : list) total += i.value();
         boolean wide = lw >= 300;
-        float[][] ic = wide ? cols(x, lw, 6, 4, 50, 14, 0, 26, 28, 52, 34) : cols(x, lw, 6, 4, 50, 14, 0, 26, 28, 52);
+        float[][] ic = wide ? cols(x, lw, 6, 4, 50, 14, 0, 26, 36, 52, 34) : cols(x, lw, 6, 4, 50, 14, 0, 26, 36, 52);
         String[] ih = wide ? new String[]{"", tr("col.item"), tr("col.tier"), tr("col.grade"), tr("col.value"), tr("col.share")}
                 : new String[]{"", tr("col.item"), tr("col.tier"), tr("col.grade"), tr("col.value")};
         Text.Align[] ia = wide ? new Text.Align[]{L, L, L, L, R, R} : new Text.Align[]{L, L, L, L, R};
@@ -930,14 +972,14 @@ public final class BlindShopView {
         if (!res.flop()) {
             yy = settle(rx, yy, rw, tr("res.winner"), res.winner() + " " + (res.human() ? tr("res.human") : tr("res.ai")),
                     ShopTheme.text(), true);
-            yy = settle(rx, yy, rw, tr("res.bid"), fmt(res.bid()) + " ★", ShopTheme.gold(), true);
+            yy = settle(rx, yy, rw, tr("res.bid"), fmt(res.bid()) + " " + unit, ShopTheme.gold(), true);
         }
-        yy = settle(rx, yy, rw, tr("res.truth"), fmt(res.truth()) + " ★", ShopTheme.text(), false);
+        yy = settle(rx, yy, rw, tr("res.truth"), fmt(res.truth()) + " " + unit, ShopTheme.text(), false);
         if (res.comboBonus() > 0 && res.comboSet() > 0) {
-            yy = settle(rx, yy, rw, tr("res.combo", tr("set." + res.comboSet())), "+" + fmt(res.comboBonus()) + " ★", PURPLE, false);
+            yy = settle(rx, yy, rw, tr("res.combo", tr("set." + res.comboSet())), "+" + fmt(res.comboBonus()) + " " + unit, PURPLE, false);
         }
         if (!res.flop()) {
-            yy = settle(rx, yy, rw, tr("res.tax", pctD(BlindAuctionState.tax())), "−" + fmt(res.tax()) + " ★", ShopTheme.text3(), false);
+            yy = settle(rx, yy, rw, tr("res.tax", pctD(BlindAuctionState.tax())), "−" + fmt(res.tax()) + " " + unit, ShopTheme.text3(), false);
             boolean up = res.profit() >= 0;
             float bh = 22;
             Draw.fill(c, rx + 8, yy + 2, rw - 16, bh, V2.R, BlindTheme.alpha(res.defaulted() ? ShopTheme.text3() : up ? ShopTheme.red() : ShopTheme.green(), 0.14F));
@@ -945,20 +987,20 @@ public final class BlindShopView {
                     : res.practice() ? (up ? tr("res.up.practice") : tr("res.down.practice"))
                     : (up ? tr("res.up") : tr("res.down"));
             V2.text(c, pnlTag, V2.FS_S, ShopTheme.text2(), rx + 14,
-                    yy + 2 + bh / 2, rw * 0.46F, L);
-            V2.bold(c, V2.signed(res.profit()) + " ★", V2.FS_T, res.defaulted() ? ShopTheme.text3() : up ? ShopTheme.red() : ShopTheme.green(),
-                    rx + rw * 0.3F, yy + 2 + bh / 2, rw * 0.7F - 14, R);
+                    yy + 2 + bh / 2, Math.max(24.0F, rw * 0.44F - 14.0F), L);
+            V2.bold(c, V2.signed(res.profit()) + " " + unit, V2.FS_T, res.defaulted() ? ShopTheme.text3() : up ? ShopTheme.red() : ShopTheme.green(),
+                    rx + rw * 0.46F, yy + 2 + bh / 2, Math.max(24.0F, rw * 0.54F - 14.0F), R);
             yy += bh + 6;
             if (res.profit() < 0 && res.human() && !res.defaulted()) {
                 long sum = 0;
                 for (SeatResult s : res.seats()) sum += s.dividend();
-                V2.text(c, tr("res.divnote", pctD(BlindAuctionState.dividend()), fmt(sum)), V2.FS_XS, ShopTheme.text2(), rx + 8, yy + 4,
+                V2.text(c, tr("res.divnote", pctD(BlindAuctionState.dividend()), fmt(sum), unit), V2.FS_XS, ShopTheme.text2(), rx + 8, yy + 4,
                         rw - 16, L);
                 yy += 11;
             }
         }
         if (!res.topItem().isEmpty()) {
-            yy = settle(rx, yy, rw, tr("res.top"), baseName(res.topItem()) + " " + fmt(res.topValue()) + " ★", ShopTheme.text2(), false);
+            yy = settle(rx, yy, rw, tr("res.top"), baseName(res.topItem()) + " " + fmt(res.topValue()) + " " + unit, ShopTheme.text2(), false);
         }
 
         float sTop = yy + 3;
@@ -989,15 +1031,18 @@ public final class BlindShopView {
         }
 
         if (footLeft == null) {
-            footLeft = tr("res.foot", list.size(), fmt(total));
+            footLeft = tr("res.foot", list.size(), fmt(total), unit);
         }
         V2.foot(c, x, bottom, w, footLeft, tr("res.hint"));
     }
 
     private float settle(float rx, float yy, float rw, String label, String value, int color, boolean bold) {
-        V2.text(c, label, V2.FS_S, ShopTheme.text3(), rx + 8, yy + 6, rw * 0.4F, L);
-        if (bold) V2.bold(c, value, V2.FS_S, color, rx + rw * 0.3F, yy + 6, rw * 0.7F - 8, R);
-        else V2.text(c, value, V2.FS_S, color, rx + rw * 0.3F, yy + 6, rw * 0.7F - 8, R);
+        float labelW = Math.max(24.0F, rw * 0.42F - 8.0F);
+        float valX = rx + rw * 0.44F;
+        float valW = Math.max(24.0F, rw - rw * 0.44F - 8.0F);
+        V2.text(c, label, V2.FS_S, ShopTheme.text3(), rx + 8, yy + 6, labelW, L);
+        if (bold) V2.bold(c, value, V2.FS_S, color, valX, yy + 6, valW, R);
+        else V2.text(c, value, V2.FS_S, color, valX, yy + 6, valW, R);
         return yy + 13;
     }
 
@@ -1168,14 +1213,46 @@ public final class BlindShopView {
         }
     }
 
-    private static String describe(Item it) {
+    private String describe(Item it) {
         int size = it.w() * it.h();
         if (it.lvl() <= 1) return tr("cell.unknown", size);
         int tier = Math.max(0, Math.min(5, it.tier()));
         if (it.lvl() == 2) return tr("cell.tier", tr("tier." + tier), size);
         int g = gradeOf(it.name());
+        String unit = BlindAuctionState.phase() == BlindAuctionState.Phase.RESULT
+                ? resultUnit(BlindAuctionState.result())
+                : matchUnit(BlindAuctionState.matchPractice());
         return tr("cell.full", itemName(it), tr("tier." + tier), fmt(it.value()),
-                g == 1 ? tr("grade.dud") : g == 2 ? tr("grade.gem") : tr("grade.std"), size);
+                g == 1 ? tr("grade.dud") : g == 2 ? tr("grade.gem") : tr("grade.std"), size, unit);
+    }
+
+    private long activeUnitScale() {
+        if (f != null && f.host() != null && f.host().activeCurrency() != null) {
+            return Math.max(1L, f.host().activeCurrency().unitValue());
+        }
+        return BlindAuctionState.unitScale();
+    }
+
+    private String activeCurrency() {
+        if (BlindAuctionState.received()) {
+            String s = BlindAuctionState.currency();
+            if (s != null && !s.isBlank()) return s;
+        }
+        if (f != null && f.host() != null) {
+            String h = f.host().activeCurrencyName();
+            if (h != null && !h.isBlank()) return h;
+        }
+        return "星币";
+    }
+
+    private String matchUnit(boolean practice) {
+        return practice ? tr("unit.chips") : activeCurrency();
+    }
+
+    private String resultUnit(Result res) {
+        if (res != null && res.practice()) return tr("unit.chips");
+        if (res != null && res.currency() != null && !res.currency().isBlank()) return res.currency();
+        return activeCurrency();
     }
 
     // ================================================================== 输入

@@ -3,6 +3,7 @@ package cn.autoforged.module_shop_quest.server;
 import cn.autoforged.module_shop.api.ApiErrorCode;
 import cn.autoforged.module_shop.api.ApiResult;
 import cn.autoforged.module_shop.api.ModuleShopApi;
+import cn.autoforged.module_shop.api.view.CurrencyUnit;
 import cn.autoforged.module_shop_quest.QuestMod;
 import cn.autoforged.module_shop_quest.config.ConfigModels.PassLevelSpec;
 import cn.autoforged.module_shop_quest.config.ConfigModels.PeriodClock;
@@ -55,13 +56,14 @@ public final class BattlePassService {
             return;
         }
 
+        CurrencyUnit cur = ModuleShopApi.economy().activeCurrency();
         if (!deluxe) {
             if (profile.premiumUnlocked) {
                 QuestNetwork.sendActionResult(player, false, "msg.module_shop_quest.premium_already_unlocked", "error", true);
                 return;
             }
             long cost = Math.max(0L, prem.unlockStarCoinCost);
-            if (!deductStarCoins(player, cost, "解锁星途纪行进阶线 [" + passCfg.seasonName + "]")) {
+            if (!deductActiveCurrency(player, cur, cost, "解锁星途纪行进阶线 [" + passCfg.seasonName + "]")) {
                 return;
             }
             profile.premiumUnlocked = true;
@@ -71,8 +73,8 @@ public final class BattlePassService {
             }
             data.setDirty();
 
-            QuestMod.LOGGER.info("[{}] 玩家 {} 消耗 {} 星币解锁赛季 {} 标准进阶线（附赠积分：{}）",
-                    QuestMod.MODID, player.getGameProfile().getName(), cost, passCfg.seasonId, prem.unlockBonusPoints);
+            QuestMod.LOGGER.info("[{}] 玩家 {} 消耗 {} {} 解锁赛季 {} 标准进阶线（附赠积分：{}）",
+                    QuestMod.MODID, player.getGameProfile().getName(), cost, cur.displayName(), passCfg.seasonId, prem.unlockBonusPoints);
             QuestNetwork.sendActionResult(player, true, "msg.module_shop_quest.premium_unlocked_ok", "unlock", true);
             return;
         }
@@ -95,7 +97,7 @@ public final class BattlePassService {
                 ? ("升级星途纪行典藏奖章 [" + passCfg.seasonName + "]")
                 : ("解锁星途纪行典藏奖章 [" + passCfg.seasonName + "]");
 
-        if (!deductStarCoins(player, cost, reason)) {
+        if (!deductActiveCurrency(player, cur, cost, reason)) {
             return;
         }
 
@@ -125,12 +127,12 @@ public final class BattlePassService {
                     "星途纪行典藏奖章专属礼 [" + prem.deluxeTrackName + "]");
         }
 
-        QuestMod.LOGGER.info("[{}] 玩家 {} 消耗 {} 星币激活 {}（补差模式={}，直升 +{} 级）",
-                QuestMod.MODID, player.getGameProfile().getName(), cost, prem.deluxeTrackName, upgrading, prem.deluxeBonusLevels);
+        QuestMod.LOGGER.info("[{}] 玩家 {} 消耗 {} {} 激活 {}（补差模式={}，直升 +{} 级）",
+                QuestMod.MODID, player.getGameProfile().getName(), cost, cur.displayName(), prem.deluxeTrackName, upgrading, prem.deluxeBonusLevels);
         QuestNetwork.sendActionResult(player, true, "msg.module_shop_quest.deluxe_unlocked_ok", "unlock", true);
     }
 
-    /** 处理客户端发起的「使用星币购买纪行等级」请求。 */
+    /** 处理客户端发起的「购买纪行等级」请求。 */
     public static void handleBuyLevels(ServerPlayer player, int count) {
         QuestSavedData data = QuestSavedData.get(player.server);
         QuestManager.ensurePlayerUpToDate(player, data);
@@ -156,8 +158,9 @@ public final class BattlePassService {
         long unitCost = Math.max(1L, rule.buyLevelStarCoinCost);
         long totalCost = unitCost * actualBuy;
 
+        CurrencyUnit cur = ModuleShopApi.economy().activeCurrency();
         String reason = "购买星途纪行等级 Lv." + curLv + " -> Lv." + targetLv;
-        if (!deductStarCoins(player, totalCost, reason)) {
+        if (!deductActiveCurrency(player, cur, totalCost, reason)) {
             return;
         }
 
@@ -167,26 +170,27 @@ public final class BattlePassService {
         }
         data.setDirty();
 
-        QuestMod.LOGGER.info("[{}] 玩家 {} 消耗 {} 星币购买 {} 级纪行等级（Lv.{} -> Lv.{}）",
-                QuestMod.MODID, player.getGameProfile().getName(), totalCost, actualBuy, curLv, targetLv);
+        QuestMod.LOGGER.info("[{}] 玩家 {} 消耗 {} {} 购买 {} 级纪行等级（Lv.{} -> Lv.{}）",
+                QuestMod.MODID, player.getGameProfile().getName(), totalCost, cur.displayName(), actualBuy, curLv, targetLv);
         QuestNetwork.sendActionResult(player, true, "msg.module_shop_quest.buy_level_ok", "unlock", true);
     }
 
-    private static boolean deductStarCoins(ServerPlayer player, long cost, String reason) {
+    private static boolean deductActiveCurrency(ServerPlayer player, CurrencyUnit cur, long cost, String reason) {
         if (cost <= 0L) {
             return true;
         }
-        long currentBalance = ModuleShopApi.economy().balance(player.getUUID());
+        String curName = cur.displayName();
+        long currentBalance = ModuleShopApi.economy().balance(player.getUUID(), cur);
         if (currentBalance < cost) {
-            QuestNetwork.sendActionResult(player, false, "msg.module_shop_quest.insufficient_starcoins", "error", false);
+            QuestNetwork.sendActionResult(player, false, "msg.module_shop_quest.insufficient_starcoins", curName, "error", false);
             return false;
         }
-        ApiResult<Long> takeRes = ModuleShopApi.economy().take(player.getUUID(), cost, reason);
+        ApiResult<Long> takeRes = ModuleShopApi.economy().take(player.getUUID(), cur, cost, reason);
         if (!takeRes.isOk()) {
             String errKey = takeRes.code() == ApiErrorCode.INSUFFICIENT_FUNDS
                     ? "msg.module_shop_quest.insufficient_starcoins"
                     : "msg.module_shop_quest.unlock_failed";
-            QuestNetwork.sendActionResult(player, false, errKey, "error", false);
+            QuestNetwork.sendActionResult(player, false, errKey, curName, "error", false);
             return false;
         }
         return true;

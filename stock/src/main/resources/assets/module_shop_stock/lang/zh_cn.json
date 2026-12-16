@@ -27,7 +27,7 @@
   "gui.stock.title": "虚拟股市",
   "gui.stock.currency_default": "星币",
   "gui.stock.index": "指数 %s %s",
-  "gui.stock.cash": "现金 %s",
+  "gui.stock.cash": "现金 %s %s",
   "gui.stock.assets": "资产 %s",
   "gui.stock.search": "代码/名称",
   "gui.stock.quantity": "数量",

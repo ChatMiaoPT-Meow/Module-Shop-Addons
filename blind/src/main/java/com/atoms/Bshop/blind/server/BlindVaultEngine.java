@@ -3,6 +3,7 @@ package com.atoms.Bshop.blind.server;
 import cn.autoforged.module_shop.api.ApiErrorCode;
 import cn.autoforged.module_shop.api.ApiResult;
 import cn.autoforged.module_shop.api.ModuleShopApi;
+import cn.autoforged.module_shop.api.view.CurrencyUnit;
 import com.atoms.Bshop.blind.BlindAuctionConfig;
 import com.atoms.Bshop.blind.BlindAuctionMod;
 import com.atoms.Bshop.blind.auction.BlindCatalog;
@@ -53,6 +54,7 @@ public final class BlindVaultEngine {
     private static final Map<Integer, BlindRoom> ROOMS = new LinkedHashMap<>();
     private static final Map<UUID, BlindRoom> PLAYER_ROOM = new HashMap<>();
     private static int nextRoomId = 1;
+    private static boolean firstTickLedgerChecked = false;
 
     private BlindVaultEngine() {}
 
@@ -60,12 +62,21 @@ public final class BlindVaultEngine {
 
     public static void onServerStarted(MinecraftServer server) {
         resetMemory();
-        refundLedger(server, "遗迹盲仓：上次对局未结束，退回门票");
+        refundLedger(server);
     }
 
     public static void onServerStopping(MinecraftServer server) {
-        refundLedger(server, "遗迹盲仓：服务器关闭，对局作废，退回门票");
+        refundLedger(server);
         resetMemory();
+    }
+
+    public static void onServerTick(MinecraftServer server) {
+        if (!firstTickLedgerChecked) {
+            firstTickLedgerChecked = true;
+            if (ROOMS.isEmpty() && !BlindAuctionSavedData.get(server).feeLedger().isEmpty()) {
+                refundLedger(server);
+            }
+        }
     }
 
     private static void resetMemory() {
@@ -73,15 +84,21 @@ public final class BlindVaultEngine {
         QUEUE_WAIT.clear();
         ROOMS.clear();
         PLAYER_ROOM.clear();
+        firstTickLedgerChecked = false;
     }
 
-    private static void refundLedger(MinecraftServer server, String reason) {
+    private static void refundLedger(MinecraftServer server) {
         BlindAuctionSavedData data = BlindAuctionSavedData.get(server);
-        for (Map.Entry<UUID, Long> e : new ArrayList<>(data.feeLedger().entrySet())) {
-            if (deposit(e.getKey(), e.getValue(), reason)) {
-                data.ledgerRemove(e.getKey(), e.getValue());
+        for (Map.Entry<BlindAuctionSavedData.LedgerKey, Long> e : new ArrayList<>(data.feeLedger().entrySet())) {
+            BlindAuctionSavedData.LedgerKey key = e.getKey();
+            long amount = e.getValue();
+            CurrencyUnit unit = resolveCurrency(key.currencyTierKey());
+            String reason = key.escrow() ? "遗迹盲仓异常中断归还竞拍托管" : "遗迹盲仓异常中断退回门票";
+            if (deposit(key.player(), unit, amount, reason)) {
+                data.ledgerRemove(key.player(), key.currencyTierKey(), key.escrow(), amount);
             } else {
-                BlindAuctionMod.LOGGER.warn("盲仓门票退回失败 {} {}", e.getKey(), e.getValue());
+                BlindAuctionMod.LOGGER.warn("盲仓{}退回失败 {} ({}) {}",
+                        key.escrow() ? "竞拍托管" : "门票", key.player(), key.currencyTierKey(), amount);
             }
         }
     }
@@ -127,15 +144,19 @@ public final class BlindVaultEngine {
         BlindAuctionSavedData.Loadout l = loadout(p);
         VaultZone zone = VaultZone.byId(l.zone);
 
-        // 单人 AI 模式：纯演练博弈，免门票、不限持有门槛、不结算真实星币
+        // 单人 AI 模式：纯演练博弈，免门票、不限持有门槛、不结算真实货币
         if (l.single) {
             launch(p.server, zone, List.of(id), true, true);
             return;
         }
 
-        long need = Math.max(zone.minStarCoinReq, zone.entryFee);
-        if (balance(id) < need) {
-            BlindAuctionNetwork.sendToast(p, "联机进入【" + zone.title + "】需持有 ≥ " + fmt(need) + " ★");
+        CurrencyUnit cur = activeCurrency();
+        String curName = nonBlank(cur.displayName(), "星币");
+        long unitScale = cur.physical() ? Math.max(1L, cur.unitValue()) : 1L;
+        long entryFee = BlindCatalog.scaleFee(zone.entryFee, unitScale);
+        long need = Math.max(BlindCatalog.scaleAmount(zone.minStarCoinReq, unitScale), entryFee);
+        if (balance(id, cur) < need) {
+            BlindAuctionNetwork.sendToast(p, "联机进入【" + zone.title + "】需持有 ≥ " + fmt(need) + " " + curName);
             return;
         }
 
@@ -198,21 +219,27 @@ public final class BlindVaultEngine {
             boolean fillAi) {
         BlindAuctionSavedData data = BlindAuctionSavedData.get(server);
         boolean effectivePractice = practiceMode || fillAi;
+        CurrencyUnit roomUnit = effectivePractice ? null : activeCurrency();
+        String tierKey = (roomUnit != null && roomUnit.physical()) ? roomUnit.tierKey() : "";
+        String currencyName = roomUnit != null ? nonBlank(roomUnit.displayName(), "星币") : "筹码";
+        long unitScale = (roomUnit != null && roomUnit.physical()) ? Math.max(1L, roomUnit.unitValue()) : 1L;
+        long entryFee = effectivePractice ? 0L : BlindCatalog.scaleFee(zone.entryFee, unitScale);
         VaultTheme theme = VaultTheme.values()[RANDOM.nextInt(VaultTheme.values().length)];
-        BlindRoom room = new BlindRoom(nextRoomId++, zone, effectivePractice, theme, generate(zone, theme));
+        BlindRoom room = new BlindRoom(nextRoomId++, zone, effectivePractice, theme, generate(zone, theme),
+                tierKey, currencyName, unitScale);
 
         for (UUID id : players) {
             ServerPlayer sp = server.getPlayerList().getPlayer(id);
             if (sp == null) continue;
             long feePaid = 0L;
             if (!effectivePractice) {
-                if (!withdraw(id, zone.entryFee, "遗迹盲仓门票 " + zone.title)) {
+                if (!withdraw(id, roomUnit, entryFee, "遗迹盲仓门票 " + zone.title)) {
                     BlindAuctionNetwork.sendToast(sp, "扣除门票失败，未能入座");
                     syncPlayer(sp);
                     continue;
                 }
-                feePaid = zone.entryFee;
-                data.ledgerAdd(id, feePaid);
+                feePaid = entryFee;
+                data.ledgerAdd(id, room.currencyTierKey, false, feePaid);
             }
             room.seats.add(new Seat(id, sp.getGameProfile().getName(), data.loadout(id).role, feePaid));
         }
@@ -220,8 +247,8 @@ public final class BlindVaultEngine {
         // 真人联机若因个别玩家掉线/余额不足导致不足 2 人，立即原路退回门票并取消开局，绝不塞 AI 凑数
         if (!effectivePractice && room.seats.size() < 2) {
             for (Seat s : room.seats) {
-                if (s.human() && s.feePaid > 0L && deposit(s.uuid, s.feePaid, "遗迹盲仓：人数不足退回门票")) {
-                    data.ledgerRemove(s.uuid, s.feePaid);
+                if (s.human() && s.feePaid > 0L && deposit(s.uuid, roomUnit, s.feePaid, "遗迹盲仓：人数不足退回门票")) {
+                    data.ledgerRemove(s.uuid, room.currencyTierKey, false, s.feePaid);
                 }
                 ServerPlayer sp = s.human() ? server.getPlayerList().getPlayer(s.uuid) : null;
                 if (sp != null) {
@@ -259,7 +286,7 @@ public final class BlindVaultEngine {
         for (Seat s : room.seats) {
             ServerPlayer sp = s.human() ? server.getPlayerList().getPlayer(s.uuid) : null;
             if (sp != null) {
-                String tag = room.practice ? "（AI演练·免门票不结算星币）" : "";
+                String tag = room.practice ? "（AI演练·免门票不结算真实货币）" : "（本局币种：" + room.currencyName + "）";
                 BlindAuctionNetwork.sendToast(sp, "已进入【" + zone.title + " · " + theme.title + "】" + tag);
             }
         }
@@ -354,7 +381,7 @@ public final class BlindVaultEngine {
         room.seconds = BlindAuctionConfig.ROUND_DURATION_SECONDS.get();
         room.elapsed = 0;
         String reveal = revealPublic(room);
-        room.floor = room.floorFor(room.pub);
+        room.floor = room.scale(room.floorFor(room.pub));
         double expected = room.expectedFor(room.pub);
 
         long prevTop = 0L;
@@ -367,6 +394,7 @@ public final class BlindVaultEngine {
             if (prevs.size() > 1) prevSecond = prevs.get(1);
         }
 
+        String u = unitOf(room);
         for (Seat s : room.seats) {
             s.bid = 0L;
             s.submitted = false;
@@ -375,13 +403,13 @@ public final class BlindVaultEngine {
                 if (r == 1) {
                     s.log(r, 0, "封条", "【" + room.theme.title + "】" + room.theme.clue);
                     s.log(r, 0, "系统", "仓内共 " + room.items.size() + " 件藏品，占 " + room.occupiedCells() + " 格"
-                            + (room.practice ? "（AI演练局：使用演练筹码，不扣门票不结算星币）" : ""));
+                            + (room.practice ? "（AI演练局：使用演练筹码，不扣门票不结算真实货币）" : "（本局结算币种：" + room.currencyName + "）"));
                 } else if (r == 2 && room.comboSetId > 0) {
                     s.log(r, 0, "封条", "清单残页：仓内检出「" + BlindCatalog.SET_NAMES[room.comboSetId]
                             + "」共鸣迹象（凑齐≥3件结算享 +12% 套组溢价）");
                 }
                 s.log(r, 0, "系统", reveal);
-                s.log(r, 0, "系统", "第 " + r + " 轮公开底价 ≥ " + fmt(room.floor) + " ★");
+                s.log(r, 0, "系统", "第 " + r + " 轮公开底价 ≥ " + fmt(room.floor) + " " + u);
                 roleSkill(room, s);
             } else {
                 s.bid = computeAiBid(room, s, r, expected, prevTop, prevSecond);
@@ -500,6 +528,7 @@ public final class BlindVaultEngine {
         int r = room.round;
         Role role = Role.byId(s.role);
         String badge = "角色 · " + role.title;
+        String u = unitOf(room);
         List<Placed> items = room.items;
         switch (role) {
             case HUNTER -> {
@@ -511,7 +540,7 @@ public final class BlindVaultEngine {
                             + best.cells() + " 格，已标出位置");
                 } else if (r == 3) {
                     s.learn(best.id(), 3);
-                    s.log(r, 1, badge, "全仓最贵：" + best.displayName() + " " + fmt(best.value()) + " ★");
+                    s.log(r, 1, badge, "全仓最贵：" + best.displayName() + " " + fmt(room.scale(best.value())) + " " + u);
                 }
             }
             case ARCHAEOLOGIST -> {
@@ -534,12 +563,13 @@ public final class BlindVaultEngine {
             case GOLD_EYE -> {
                 if (r == 1) {
                     long low = items.stream().filter(p -> p.relic().tier() <= 2).mapToLong(Placed::value).sum();
-                    s.log(r, 1, badge, "普通~稀有藏品合计价值 " + fmt(low) + " ★");
+                    s.log(r, 1, badge, "普通~稀有藏品合计价值 " + fmt(room.scale(low)) + " " + u);
                 } else if (r == 2) {
                     long duds = items.stream().filter(p -> p.grade() == 1).count();
                     long gems = items.stream().filter(p -> p.grade() == 2).count();
                     String comboMsg = room.comboBonus > 0
-                            ? "；触发「" + BlindCatalog.SET_NAMES[room.comboSetId] + "」溢价 +" + fmt(room.comboBonus) + " ★"
+                            ? "；触发「" + BlindCatalog.SET_NAMES[room.comboSetId] + "」溢价 +"
+                                    + fmt(room.scale(room.comboBonus)) + " " + u
                             : "；无套组溢价";
                     s.log(r, 1, badge, "残损 " + duds + " 件，完美 " + gems + " 件" + comboMsg);
                 } else if (r == 3) {
@@ -635,6 +665,7 @@ public final class BlindVaultEngine {
         if (tool.targeted && (cell < 0 || cell >= BlindCatalog.CELLS)) return;
         int r = room.round;
         String badge = "道具 · " + tool.title;
+        String u = unitOf(room);
         List<Placed> items = room.items;
         switch (tool) {
             case HAMMER, LENS -> {
@@ -650,7 +681,7 @@ public final class BlindVaultEngine {
                     } else {
                         s.learn(owner, 3);
                         s.log(r, 2, badge, it.displayName() + "（" + BlindCatalog.TIER_NAMES[it.relic().tier()] + "）价值 "
-                                + fmt(it.value()) + " ★");
+                                + fmt(room.scale(it.value())) + " " + u);
                     }
                 }
             }
@@ -682,10 +713,12 @@ public final class BlindVaultEngine {
                     long sumVal = 0L;
                     for (int own : hitOwners) sumVal += items.get(own).value();
                     double jitter = 0.94D + RANDOM.nextDouble() * 0.12D;
-                    long loEst = Math.max(10L, Math.round(sumVal * jitter * 0.85D / 10.0D) * 10L);
-                    long hiEst = Math.max(loEst + 10L, Math.round(sumVal * jitter * 1.16D / 10.0D) * 10L);
+                    long rawLo = Math.max(10L, Math.round(sumVal * jitter * 0.85D / 10.0D) * 10L);
+                    long rawHi = Math.max(rawLo + 10L, Math.round(sumVal * jitter * 1.16D / 10.0D) * 10L);
+                    long loEst = room.scale(rawLo);
+                    long hiEst = Math.max(loEst, room.scale(rawHi));
                     s.log(r, 2, badge, "十字命中 " + hitOwners.size() + " 件藏品轮廓（标空 " + emptyMarked
-                            + " 格），区域估值约 " + fmt(loEst) + "~" + fmt(hiEst) + " ★");
+                            + " 格），区域估值约 " + fmt(loEst) + "~" + fmt(hiEst) + " " + u);
                 }
             }
         }
@@ -709,10 +742,31 @@ public final class BlindVaultEngine {
             BlindAuctionNetwork.sendToast(p, "报价无效");
             return;
         }
-        long cap = room.practice ? BlindCatalog.practiceChipCap(room.zone) : balance(p.getUUID());
-        if (amount > cap) {
-            BlindAuctionNetwork.sendToast(p, room.practice ? "报价超过演练筹码上限" : "报价超过你的星币余额");
-            return;
+        boolean realEconomy = !room.practice && !room.hasAi();
+        if (!realEconomy) {
+            long cap = BlindCatalog.practiceChipCap(room.zone);
+            if (amount > cap) {
+                BlindAuctionNetwork.sendToast(p, "报价超过演练筹码上限");
+                return;
+            }
+        } else {
+            // 纯真人联机局：高水位竞拍托管（High-Water Escrow），彻底杜绝拔线/清包逃单
+            CurrencyUnit roomUnit = resolveCurrency(room.currencyTierKey);
+            long cap = seat.escrowed + balance(p.getUUID(), roomUnit);
+            if (amount > cap) {
+                BlindAuctionNetwork.sendToast(p, "报价超过你的" + room.currencyName + "余额");
+                return;
+            }
+            if (amount > seat.escrowed) {
+                long delta = amount - seat.escrowed;
+                if (!withdraw(p.getUUID(), roomUnit, delta, "遗迹盲仓竞拍托管 " + room.zone.title)) {
+                    BlindAuctionNetwork.sendToast(p, "托管扣款失败，请确认" + room.currencyName + "余额充足");
+                    syncPlayer(p);
+                    return;
+                }
+                seat.escrowed = amount;
+                BlindAuctionSavedData.get(p.server).ledgerAdd(p.getUUID(), room.currencyTierKey, true, delta);
+            }
         }
         seat.bid = amount;
         seat.submitted = true;
@@ -763,14 +817,15 @@ public final class BlindVaultEngine {
 
     /** 记录上一轮各席位出价节奏与心理态势，辅助玩家进行《俱乐大玩家》式读牌反推。 */
     private static void logRoundTempo(BlindRoom room, int r, Seat top, long second, double mult) {
+        String u = unitOf(room);
         StringBuilder sb = new StringBuilder();
         if (top.bid <= 0L) {
-            sb.append("全员观望（0 ★）");
+            sb.append("全员观望（0 ").append(u).append("）");
         } else {
-            sb.append("头名 ").append(top.name).append(" ").append(fmt(top.bid)).append("★");
+            sb.append("头名 ").append(top.name).append(" ").append(fmt(top.bid)).append(" ").append(u);
             if (second > 0L) {
                 long need = (long) Math.ceil(second * mult);
-                sb.append("（距秒仓差 ").append(fmt(Math.max(1L, need - top.bid))).append("★）");
+                sb.append("（距秒仓差 ").append(fmt(Math.max(1L, need - top.bid))).append(" ").append(u).append("）");
             }
             sb.append(" · ");
             int count = 0;
@@ -804,40 +859,84 @@ public final class BlindVaultEngine {
     private static void finish(MinecraftServer server, BlindRoom room, Seat winner, boolean instant) {
         BlindAuctionSavedData data = BlindAuctionSavedData.get(server);
         boolean realEconomy = !room.practice && !room.hasAi();
-        long truth = room.trueValue();
+        long truth = room.scale(room.trueValue());
+        long comboBonus = room.scale(room.comboBonus);
         long tax = winner == null ? 0L : Math.round(truth * BlindAuctionConfig.CHAMBER_SINK_TAX_RATE.get());
         long bid = winner == null ? 0L : winner.bid;
-        long profit = truth - tax - bid;
+        long netVault = winner == null ? 0L : Math.max(0L, truth - tax);
+        long profit = winner == null ? 0L : netVault - bid;
         boolean defaulted = false;
         Map<Seat, Long> dividends = new HashMap<>();
 
-        // 严密经济锁：只有 100% 纯真人联机对局（realEconomy == true）才动真实星币账户；
-        // AI 演练对局或任何含 AI 的房间绝不发放或扣除任何星币！
-        if (realEconomy && winner != null && winner.human()) {
-            boolean ok = profit >= 0L
-                    ? deposit(winner.uuid, profit, "遗迹盲仓开仓 " + room.zone.title)
-                    : withdraw(winner.uuid, -profit, "遗迹盲仓中标结算 " + room.zone.title);
-            if (!ok) {
-                defaulted = true;
-            } else if (profit < 0L) {
-                List<Seat> others = room.seats.stream().filter(s -> s.human() && s != winner).toList();
-                if (!others.isEmpty()) {
-                    long pool = Math.round(-profit * BlindAuctionConfig.LOSS_DIVIDEND_RATE.get());
-                    long each = Math.min(BlindAuctionConfig.LOSS_DIVIDEND_CAP.get(), pool / others.size());
-                    for (Seat o : others) {
-                        if (each > 0 && deposit(o.uuid, each, "遗迹盲仓亏损分红")) dividends.put(o, each);
+        // 严密经济锁：只有 100% 纯真人联机对局（realEconomy == true）才动真实货币账户；
+        // AI 演练对局或任何含 AI 的房间绝不发放或扣除任何货币！
+        if (realEconomy) {
+            CurrencyUnit roomUnit = resolveCurrency(room.currencyTierKey);
+            // 1. 正常走完对局即移除所有真人席位的门票台账
+            for (Seat s : room.seats) {
+                if (s.human() && s.feePaid > 0L) {
+                    data.ledgerRemove(s.uuid, room.currencyTierKey, false, s.feePaid);
+                }
+            }
+            // 2. 所有非中标真人席位全额退回高水位报价托管；仅在入账成功后才清除托管台账
+            for (Seat s : room.seats) {
+                if (s.human() && s != winner && s.escrowed > 0L) {
+                    if (deposit(s.uuid, roomUnit, s.escrowed, "遗迹盲仓未中标退回托管")) {
+                        data.ledgerRemove(s.uuid, room.currencyTierKey, true, s.escrowed);
+                    } else {
+                        BlindAuctionMod.LOGGER.warn("盲仓未中标托管退回失败 {} {}", s.uuid, s.escrowed);
                     }
                 }
             }
+            // 3. 中标真人席位统一多退少补：totalReturn = (escrowed - bid) + netVault >= 0，0% 逃单可能
+            if (winner != null && winner.human()) {
+                long totalReturn = Math.max(0L, winner.escrowed - bid) + netVault;
+                boolean settleOk = totalReturn <= 0L
+                        || deposit(winner.uuid, roomUnit, totalReturn, "遗迹盲仓开仓结算 " + room.zone.title);
+                if (settleOk) {
+                    if (winner.escrowed > 0L) {
+                        data.ledgerRemove(winner.uuid, room.currencyTierKey, true, winner.escrowed);
+                    }
+                } else {
+                    BlindAuctionMod.LOGGER.warn("盲仓开仓结算入账失败 {} {}", winner.uuid, totalReturn);
+                    if (winner.escrowed > 0L) {
+                        long keep = Math.min(winner.escrowed, totalReturn);
+                        long drop = winner.escrowed - keep;
+                        if (drop > 0L) {
+                            data.ledgerRemove(winner.uuid, room.currencyTierKey, true, drop);
+                        }
+                    }
+                }
+                if (profit < 0L) {
+                    List<Seat> others = room.seats.stream().filter(s -> s.human() && s != winner).toList();
+                    if (!others.isEmpty()) {
+                        long pool = Math.round(-profit * BlindAuctionConfig.LOSS_DIVIDEND_RATE.get());
+                        long divCap = room.scale(BlindAuctionConfig.LOSS_DIVIDEND_CAP.get());
+                        long each = Math.min(divCap, pool / others.size());
+                        for (Seat o : others) {
+                            if (each > 0L && deposit(o.uuid, roomUnit, each, "遗迹盲仓亏损分红")) {
+                                dividends.put(o, each);
+                            }
+                        }
+                    }
+                }
+            }
+            for (Seat s : room.seats) {
+                if (s.human()) {
+                    s.escrowed = 0L;
+                }
+            }
+            data.setDirty();
         }
 
         Placed top = room.items.isEmpty() ? null : Collections.max(room.items, Comparator.comparingLong(Placed::value));
         CompoundTag res = new CompoundTag();
         res.putString("zone", room.zone.title);
+        res.putString("currency", realEconomy ? room.currencyName : "筹码");
         res.putBoolean("practice", !realEconomy);
         res.putInt("theme", room.theme.ordinal());
         res.putInt("comboSet", room.comboSetId);
-        res.putLong("comboBonus", room.comboBonus);
+        res.putLong("comboBonus", comboBonus);
         res.putBoolean("flop", winner == null);
         res.putString("winner", winner == null ? "" : winner.name);
         res.putBoolean("human", winner != null && winner.human());
@@ -849,7 +948,7 @@ public final class BlindVaultEngine {
         res.putBoolean("defaulted", defaulted);
         res.putInt("rounds", room.round);
         res.putString("topItem", top == null ? "" : top.displayName());
-        res.putLong("topValue", top == null ? 0L : top.value());
+        res.putLong("topValue", top == null ? 0L : room.scale(top.value()));
         res.putLong("at", System.currentTimeMillis());
         ListTag seats = new ListTag();
         for (Seat s : room.seats) {
@@ -866,23 +965,22 @@ public final class BlindVaultEngine {
         room.phase = Phase.RESULT;
         room.result = res;
         room.resultTtl = 180;
-        for (Seat s : room.seats) {
-            if (s.human() && s.feePaid > 0L) data.ledgerRemove(s.uuid, s.feePaid);
-        }
         if (realEconomy) {
             data.pushHistory(res);
         }
 
+        String u = unitOf(room);
         String prefix = realEconomy ? "【遗迹盲仓】" : "【遗迹盲仓·AI演练】";
-        String suffix = realEconomy ? "" : "（演练局不结算星币）";
-        String comboTxt = room.comboBonus > 0
-                ? "（含「" + BlindCatalog.SET_NAMES[room.comboSetId] + "」共鸣 +" + fmt(room.comboBonus) + " ★）"
+        String suffix = realEconomy ? "" : "（演练局不结算真实货币）";
+        String comboTxt = comboBonus > 0
+                ? "（含「" + BlindCatalog.SET_NAMES[room.comboSetId] + "」共鸣 +" + fmt(comboBonus) + " " + u + "）"
                 : "";
         String line = winner == null
-                ? prefix + room.zone.title + " 无人出价，流拍。开仓真实价值 " + fmt(truth) + " ★" + comboTxt + suffix
+                ? prefix + room.zone.title + " 无人出价，流拍。开仓真实价值 " + fmt(truth) + " " + u + comboTxt + suffix
                 : prefix + room.zone.title + "：" + winner.name + (instant ? " 秒仓" : " 第5轮") + "以 " + fmt(bid)
-                        + " ★ 中标，开仓真实价值 " + fmt(truth) + " ★" + comboTxt
-                        + (defaulted ? "（余额不足，违约流拍）" : profit >= 0 ? "，模拟净赚 " + fmt(profit) + " ★" : "，模拟净亏 " + fmt(-profit) + " ★")
+                        + " " + u + " 中标，开仓真实价值 " + fmt(truth) + " " + u + comboTxt
+                        + (defaulted ? "（余额不足，违约流拍）"
+                                : profit >= 0 ? "，模拟净赚 " + fmt(profit) + " " + u : "，模拟净亏 " + fmt(-profit) + " " + u)
                         .replace("模拟净", realEconomy ? "" : "演练") + suffix;
         for (Seat s : room.seats) {
             ServerPlayer sp = s.human() ? server.getPlayerList().getPlayer(s.uuid) : null;
@@ -985,8 +1083,15 @@ public final class BlindVaultEngine {
     public static CompoundTag snapshot(ServerPlayer p) {
         UUID id = p.getUUID();
         BlindAuctionSavedData data = BlindAuctionSavedData.get(p.server);
+        BlindRoom room = PLAYER_ROOM.get(id);
+        boolean inRealRoom = room != null && !room.practice && !room.hasAi();
+        CurrencyUnit snapUnit = inRealRoom ? resolveCurrency(room.currencyTierKey) : activeCurrency();
+        String snapCurrency = inRealRoom ? room.currencyName : nonBlank(snapUnit.displayName(), "星币");
+
         CompoundTag out = new CompoundTag();
-        out.putLong("balance", balance(id));
+        out.putLong("balance", inRealRoom ? balance(id, snapUnit) : balanceActive(id));
+        out.putString("currency", snapCurrency);
+        out.putLong("unitScale", snapUnit.physical() ? Math.max(1L, snapUnit.unitValue()) : 1L);
         out.putDouble("tax", BlindAuctionConfig.CHAMBER_SINK_TAX_RATE.get());
         out.putDouble("dividend", BlindAuctionConfig.LOSS_DIVIDEND_RATE.get());
 
@@ -1001,7 +1106,6 @@ public final class BlindVaultEngine {
         for (CompoundTag h : data.history()) hist.add(h.copy());
         out.put("history", hist);
 
-        BlindRoom room = PLAYER_ROOM.get(id);
         int queueZone = queueOf(id);
         if (room != null) {
             out.putString("phase", room.phase == Phase.RESULT ? "RESULT" : "MATCH");
@@ -1026,13 +1130,14 @@ public final class BlindVaultEngine {
         m.putInt("zone", room.zone.id);
         m.putBoolean("practice", room.practice || room.hasAi());
         m.putLong("practiceCap", BlindCatalog.practiceChipCap(room.zone));
+        if (me != null) m.putLong("escrowed", over ? 0L : me.escrowed);
         m.putInt("theme", room.theme.ordinal());
         m.putInt("comboSet", over || room.round >= 2 ? room.comboSetId : 0);
-        m.putLong("comboBonus", over ? room.comboBonus : 0L);
+        m.putLong("comboBonus", over ? room.scale(room.comboBonus) : 0L);
         m.putInt("round", room.round);
         m.putInt("seconds", Math.max(0, room.seconds));
         m.putLong("floor", room.floor);
-        if (me != null) m.putLong("myFloor", Math.max(room.floor, room.floorFor(me.know)));
+        if (me != null) m.putLong("myFloor", Math.max(room.floor, room.scale(room.floorFor(me.know))));
         m.putInt("itemCount", room.items.size());
         m.putInt("cellCount", room.occupiedCells());
         if (me != null) {
@@ -1074,7 +1179,7 @@ public final class BlindVaultEngine {
             if (lvl >= 3) {
                 t.putString("name", it.displayName());
                 t.putString("item", it.relic().itemId());
-                t.putLong("value", it.value());
+                t.putLong("value", room.scale(it.value()));
             }
             items.add(t);
         }
@@ -1090,23 +1195,43 @@ public final class BlindVaultEngine {
 
     // ================================================================== 经济（仅用于纯真人联机）
 
-    private static long balance(UUID id) {
-        return Math.max(0L, ModuleShopApi.economy().balance(id));
+    private static CurrencyUnit activeCurrency() {
+        return ModuleShopApi.economy().activeCurrency();
     }
 
-    private static boolean withdraw(UUID id, long amount, String reason) {
-        if (amount <= 0L) return true;
-        return ModuleShopApi.economy().take(id, amount, reason).isOk();
+    private static CurrencyUnit resolveCurrency(String tierKey) {
+        return ModuleShopApi.economy().resolveCurrency(tierKey == null ? "" : tierKey);
     }
 
-    private static boolean deposit(UUID id, long amount, String reason) {
+    private static long balanceActive(UUID id) {
+        return Math.max(0L, ModuleShopApi.economy().balanceActive(id));
+    }
+
+    private static long balance(UUID id, CurrencyUnit unit) {
+        return Math.max(0L, ModuleShopApi.economy().balance(id, unit));
+    }
+
+    private static boolean withdraw(UUID id, CurrencyUnit unit, long amount, String reason) {
         if (amount <= 0L) return true;
-        ApiResult<Long> r = ModuleShopApi.economy().add(id, amount, reason);
+        return ModuleShopApi.economy().take(id, unit, amount, reason).isOk();
+    }
+
+    private static boolean deposit(UUID id, CurrencyUnit unit, long amount, String reason) {
+        if (amount <= 0L) return true;
+        ApiResult<Long> r = ModuleShopApi.economy().add(id, unit, amount, reason);
         if (r.isOk()) return true;
-        if (r.code() == ApiErrorCode.LIMIT_EXCEEDED) {
+        if (!unit.physical() && r.code() == ApiErrorCode.LIMIT_EXCEEDED) {
             return ModuleShopApi.mail().sendMoneyMail(id, amount, "遗迹盲仓", reason).isOk();
         }
         return false;
+    }
+
+    private static String unitOf(BlindRoom room) {
+        return (room.practice || room.hasAi()) ? "筹码" : room.currencyName;
+    }
+
+    private static String nonBlank(String s, String fallback) {
+        return (s == null || s.isBlank()) ? fallback : s;
     }
 
     private static BlindAuctionSavedData.Loadout loadout(ServerPlayer p) {
