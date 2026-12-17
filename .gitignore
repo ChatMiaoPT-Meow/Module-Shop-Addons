@@ -9,3 +9,4 @@ out/
 libs/*.jar
 **/libs/*.jar
 *.gdoc
+logs/

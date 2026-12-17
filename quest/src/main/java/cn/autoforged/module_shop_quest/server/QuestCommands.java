@@ -1,5 +1,6 @@
 package cn.autoforged.module_shop_quest.server;
 
+import cn.autoforged.module_shop.api.ModuleShopApi;
 import cn.autoforged.module_shop_quest.config.ConfigModels.SeasonPassConfig;
 import cn.autoforged.module_shop_quest.config.QuestDataConfig;
 import cn.autoforged.module_shop_quest.data.QuestSavedData;
@@ -161,15 +162,22 @@ public final class QuestCommands {
         return 1;
     }
 
+    private static String activeCurrencyName() {
+        String name = ModuleShopApi.economy().activeCurrency().displayName();
+        return (name == null || name.isBlank()) ? "星币" : name;
+    }
+
     private static int executeReload(CommandSourceStack source) {
         List<String> warnings = new ArrayList<>();
         QuestManager.reloadAllConfigs(source.getServer(), warnings);
         SeasonPassConfig pass = QuestDataConfig.seasonPass();
+        String curName = activeCurrencyName();
         source.sendSuccess(() -> Component.literal(String.format(
-                "[星途纪行] 配置热重载成功！赛季=%s（共 %d 级，进阶解锁=%d 星币），每日池=%d 条，每周池=%d 条。",
+                "[星途纪行] 配置热重载成功！赛季=%s（共 %d 级，进阶解锁=%d %s），每日池=%d 条，每周池=%d 条。",
                 pass.seasonId,
                 pass.resolvedLevels().size(),
                 pass.premiumTrack != null ? pass.premiumTrack.unlockStarCoinCost : 0L,
+                curName,
                 QuestDataConfig.questPools().dailyPool.size(),
                 QuestDataConfig.questPools().weeklyPool.size()
         )).withStyle(ChatFormatting.GREEN), true);
@@ -225,9 +233,10 @@ public final class QuestCommands {
             QuestDataConfig.updatePassLevelRewardAndSave(
                     level, premium, starcoins, held, source.getServer().registryAccess());
             QuestManager.reloadAllConfigs(source.getServer(), new ArrayList<>());
+            String curName = activeCurrencyName();
             source.sendSuccess(() -> Component.literal(String.format(
-                    "[星途纪行] 已写入并热生效通行证 Lv.%d [%s] 奖励：%d 星币%s。",
-                    level, premium ? "星币进阶线" : "免费基础线", starcoins,
+                    "[星途纪行] 已写入并热生效通行证 Lv.%d [%s] 奖励：%d %s%s。",
+                    level, premium ? "付费进阶线" : "免费基础线", starcoins, curName,
                     useHeldItem ? " + 主手物品模板" : ""
             )).withStyle(ChatFormatting.GREEN), true);
             return 1;
@@ -267,9 +276,10 @@ public final class QuestCommands {
             cfg.premiumTrack.unlockBonusPoints = bonusPoints;
             saveSeasonPassJson(cfg);
             QuestManager.reloadAllConfigs(source.getServer(), new ArrayList<>());
+            String curName = activeCurrencyName();
             source.sendSuccess(() -> Component.literal(String.format(
-                    "[星途纪行] 付费积分线解锁规则已热更新：消耗 %d 星币，解锁立得 +%d 积分。",
-                    starcoins, bonusPoints
+                    "[星途纪行] 付费积分线解锁规则已热更新：消耗 %d %s，解锁立得 +%d 积分。",
+                    starcoins, curName, bonusPoints
             )).withStyle(ChatFormatting.GREEN), true);
             return 1;
         } catch (Exception e) {

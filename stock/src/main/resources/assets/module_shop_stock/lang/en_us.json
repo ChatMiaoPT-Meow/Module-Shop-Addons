@@ -27,7 +27,7 @@
   "gui.stock.title": "Virtual Stock Market",
   "gui.stock.currency_default": "Star Coins",
   "gui.stock.index": "Index %s %s",
-  "gui.stock.cash": "Cash %s",
+  "gui.stock.cash": "Cash %s %s",
   "gui.stock.assets": "Assets %s",
   "gui.stock.search": "Search",
   "gui.stock.quantity": "Qty",

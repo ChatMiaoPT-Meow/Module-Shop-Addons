@@ -181,7 +181,7 @@ public final class QuoteView implements StockView {
         out.add(new Col("code", tr("gui.stock.v2.col.code"), 42, Text.Align.LEFT, false));
         out.add(new Col("name", tr("gui.stock.v2.col.name"), 0, Text.Align.LEFT, false));
         out.add(new Col("price", tr("gui.stock.v2.col.price"), 40, Text.Align.RIGHT, true));
-        if (tw >= 290) {
+        if (tw >= 340) {
             out.add(new Col("chg", tr("gui.stock.v2.col.chg"), 34, Text.Align.RIGHT, true));
         }
         out.add(new Col("pct", tr("gui.stock.v2.col.pct"), 44, Text.Align.RIGHT, true));
@@ -200,7 +200,7 @@ public final class QuoteView implements StockView {
         if (!StockMarketState.hasSnapshot || this.search == null) {
             return;
         }
-        float searchW = Math.max(50.0F, Math.min(100.0F, w * 0.30F));
+        float searchW = Math.max(42.0F, Math.min(96.0F, w * 0.25F));
         this.search.bounds(x, cy - V2.CTRL / 2.0F, searchW, V2.CTRL).visible(true);
         this.search.render(c, f.mouseX(), f.mouseY(), f.dtMs());
         float sx = x + searchW + 6.0F;
@@ -546,7 +546,7 @@ public final class QuoteView implements StockView {
         }
         float ty = y + 19.0F;
         float cursor = x;
-        float limit = x + w - 46.0F;
+        float limit = Math.max(x + 48.0F, x + w - 76.0F);
         if (!def.sector.isEmpty() && cursor + V2.tagWidth(def.sector) < limit) {
             cursor += V2.tag(c, def.sector, ShopTheme.text2(), cursor, ty);
         }

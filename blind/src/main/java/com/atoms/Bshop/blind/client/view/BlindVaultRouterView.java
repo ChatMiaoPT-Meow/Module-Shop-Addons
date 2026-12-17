@@ -112,8 +112,9 @@ public class BlindVaultRouterView {
                     BlindSound.pageTurn();
                     BlindAuctionState.setHistoryOpen(!BlindAuctionState.historyOpen());
                 });
-        String bal = "★ " + fmt(BlindAuctionState.balance());
-        float balW = Math.min(64, g.width(bal, SMALL, false) + 10);
+        String bal = fmt(BlindAuctionState.balance()) + " " + cur();
+        float maxBalW = Math.max(40.0F, Math.min(90.0F, w - 169.0F - hbW - 6.0F));
+        float balW = Math.min(maxBalW, g.width(bal, SMALL, false) + 10);
         g.fill(x + w - hbW - 3 - balW, y + 1, balW, 12, 6, BlindTheme.alpha(BlindTheme.gold(), 0.14F));
         g.text(bal, x + w - hbW - 3 - balW, y + 7, balW, Align.CENTER, SMALL, false, BlindTheme.gold());
         g.fill(x, y + 16, w, 1, 0, BlindTheme.borderDim());
@@ -123,6 +124,8 @@ public class BlindVaultRouterView {
 
     private void renderLoadout(float x, float y, float w, float h) {
         long balance = BlindAuctionState.balance();
+        long unitScale = BlindAuctionState.unitScale();
+        String curName = cur();
 
         section(x, y + 3, "① 选择盲仓");
         float zw = (w - 6) / 3;
@@ -130,13 +133,19 @@ public class BlindVaultRouterView {
             float zx = x + zone.id * (zw + 3);
             float zy = y + 8;
             boolean sel = BlindAuctionState.zone() == zone.id;
-            boolean locked = balance < Math.max(zone.minStarCoinReq, zone.entryFee);
+            long fee = BlindCatalog.scaleFee(zone.entryFee, unitScale);
+            long minHold = BlindCatalog.scaleAmount(zone.minStarCoinReq, unitScale);
+            long need = Math.max(minHold, fee);
+            boolean locked = balance < need;
             card(zx, zy, zw, 26, sel, hit(zx, zy, zw, 26));
             g.icon(zone.iconItem, zone.title.substring(0, 1), BlindTheme.accent(), zx + 4, zy + 6, 14);
             g.text(zone.title, zx + 21, zy + 8, zw - 24, Align.LEFT, SMALL, true, sel ? BlindTheme.accent() : BlindTheme.text());
-            g.text(locked ? "需持有 ≥ " + fmt(Math.max(zone.minStarCoinReq, zone.entryFee)) + " ★" : "门票 " + fmt(zone.entryFee) + " ★",
+            g.text(locked ? "需持有 ≥ " + fmt(need) + " " + curName
+                            : "门票 " + fmt(fee) + " " + curName,
                     zx + 21, zy + 18, zw - 24, Align.LEFT, SMALL, false, locked ? BlindTheme.red() : BlindTheme.text3());
-            if (hit(zx, zy, zw, 26)) hoverTip = zone.subTitle + " · 风险" + zone.rating + " · 需持有 ≥ " + fmt(zone.minStarCoinReq) + " ★";
+            if (hit(zx, zy, zw, 26)) {
+                hoverTip = zone.subTitle + " · 风险" + zone.rating + " · 需持有 ≥ " + fmt(minHold) + " " + curName;
+            }
             int id = zone.id;
             click(zx, zy, zw, 26, () -> {
                 if (id != BlindAuctionState.zone()) BlindSound.selectOption();
@@ -194,8 +203,11 @@ public class BlindVaultRouterView {
             BlindAuctionNetwork.sendAction(BlindAuctionNetwork.SET_SINGLE, 1, 0, 0);
         });
         VaultZone zone = VaultZone.byId(BlindAuctionState.zone());
-        boolean can = single || balance >= Math.max(zone.minStarCoinReq, zone.entryFee);
-        g.text(single ? "AI演练·免门票不结算星币" : "门票 " + fmt(zone.entryFee) + " ★", x + 110, by + 8.5F, 95, Align.LEFT, SMALL, true,
+        long selFee = BlindCatalog.scaleFee(zone.entryFee, unitScale);
+        long selNeed = Math.max(BlindCatalog.scaleAmount(zone.minStarCoinReq, unitScale), selFee);
+        boolean can = single || balance >= selNeed;
+        float hintW = Math.max(40.0F, Math.min(72.0F, w - 92.0F - 110.0F - 6.0F));
+        g.text(single ? "AI演练·免门票" : "门票 " + fmt(selFee) + " " + curName, x + 110, by + 8.5F, hintW, Align.LEFT, SMALL, true,
                 can ? BlindTheme.gold() : BlindTheme.red());
         button(x + w - 92, by, 92, 17, single ? "开始AI演练" : "开始匹配", can ? Kind.ACCENT : Kind.DISABLED, () -> {
             BlindSound.startAction();
@@ -275,11 +287,12 @@ public class BlindVaultRouterView {
         if (hit(cx0 + 4, y + 13, mw, 10)) {
             hoverTip = mult > 0 ? String.format("本轮第一名报价 ≥ 第二名 × %.1f 时直接成交", mult) : "最后一轮：报价最高者中标，全员 0 则流拍";
         }
+        String unit = matchUnit();
         g.text("公开估值 ≥ " + fmtShort(BlindAuctionState.floor()), cx0 + mw + 6, y + 18, centerW - mw - 10, Align.RIGHT, SMALL, true,
                 BlindTheme.gold());
         if (hit(cx0 + mw + 6, y + 13, centerW - mw - 10, 10)) {
-            hoverTip = "公开 ≥ " + fmt(BlindAuctionState.floor()) + " ★ · 你的情报 ≥ " + fmt(BlindAuctionState.myFloor())
-                    + " ★（未知按普通最低价算，真实价值不低于此）";
+            hoverTip = "公开 ≥ " + fmt(BlindAuctionState.floor()) + " " + unit + " · 你的情报 ≥ " + fmt(BlindAuctionState.myFloor())
+                    + " " + unit + "（未知按普通最低价算，真实价值不低于此）";
         }
 
         float gx = cx0 + (centerW - CELL * BlindCatalog.COLS) / 2;
@@ -327,7 +340,7 @@ public class BlindVaultRouterView {
         float by = y + h - 21;
         if (BlindAuctionState.submitted()) {
             g.fill(cx0 + 4, by, centerW - 8, 15, R, BlindTheme.alpha(BlindTheme.green(), 0.14F));
-            g.text(BlindAuctionState.myBid() > 0 ? "已锁定 " + fmt(BlindAuctionState.myBid()) + " ★" : "本轮已放弃",
+            g.text(BlindAuctionState.myBid() > 0 ? "已锁定 " + fmt(BlindAuctionState.myBid()) + " " + unit : "本轮已放弃",
                     cx0 + 4, by + 7.5F, centerW - 8, Align.CENTER, SMALL, true, BlindTheme.green());
         } else {
             float half = (centerW - 12) / 2;
@@ -378,12 +391,13 @@ public class BlindVaultRouterView {
         boolean hoverX = hit(kx + kw - 14, ky + 2, 12, 12);
         g.text("×", kx + kw - 14, ky + 8, 12, Align.CENTER, BODY, false, hoverX ? BlindTheme.red() : BlindTheme.text3());
         click(kx + kw - 14, ky + 2, 12, 12, () -> { BlindSound.clickBack(); BlindAuctionState.setKeypadOpen(false); });
-        g.text("你的情报估值 ≥ " + fmt(BlindAuctionState.myFloor()) + " ★ · 提交后锁定", kx + 7, ky + 17, kw - 14, Align.LEFT, SMALL, false, BlindTheme.text3());
+        String unit = matchUnit();
+        g.text("你的情报估值 ≥ " + fmt(BlindAuctionState.myFloor()) + " " + unit + " · 提交后锁定", kx + 7, ky + 17, kw - 14, Align.LEFT, SMALL, false, BlindTheme.text3());
 
         long v = BlindAuctionState.keypadValue();
         g.fill(kx + 6, ky + 23, kw - 12, 15, 4, BlindTheme.alpha(BlindTheme.gold(), 0.12F));
         g.stroke(kx + 6, ky + 23, kw - 12, 15, 4, BlindTheme.alpha(BlindTheme.gold(), 0.6F));
-        g.text(fmt(v) + " ★", kx + 6, ky + 30.5F, kw - 12, Align.CENTER, BODY, true, BlindTheme.gold());
+        g.text(fmt(v) + " " + unit, kx + 6, ky + 30.5F, kw - 12, Align.CENTER, BODY, true, BlindTheme.gold());
 
         String[][] keys = {{"1", "2", "3", "退格"}, {"4", "5", "6", "估值"}, {"7", "8", "9", "+10%"}, {"0", "00", "000", "清零"}};
         float bw = (kw - 12 - 3 * 2) / 4;
@@ -423,12 +437,13 @@ public class BlindVaultRouterView {
 
     private void renderResult(float x, float y, float w, float h) {
         Result res = BlindAuctionState.result();
+        String unit = resultUnit(res);
         float leftW = 104;
         card(x, y, leftW, h - 3, false, false);
         g.text("开仓明细", x + 5, y + 7, leftW - 10, Align.LEFT, BODY, true, BlindTheme.text());
         drawGrid(x + (leftW - CELL * BlindCatalog.COLS) / 2, y + 15, false);
         if (res != null && !res.topItem().isEmpty()) {
-            g.text("最贵：" + res.topItem() + " " + fmt(res.topValue()) + " ★", x + 4, y + 96, leftW - 8, Align.CENTER, SMALL,
+            g.text("最贵：" + res.topItem() + " " + fmt(res.topValue()) + " " + unit, x + 4, y + 96, leftW - 8, Align.CENTER, SMALL,
                     false, BlindTheme.text2());
         }
         g.text("悬停格子查看藏品", x, y + 106, leftW, Align.CENTER, SMALL, false, BlindTheme.text3());
@@ -449,10 +464,10 @@ public class BlindVaultRouterView {
         float ly = y + 19;
         if (!res.flop()) {
             row(rx, ly, rw, "中标者", res.winner() + (res.human() ? "（玩家）" : "（AI）"), BlindTheme.text(), true);
-            row(rx, ly + 9, rw, "中标花费", fmt(res.bid()) + " ★", BlindTheme.gold(), true);
+            row(rx, ly + 9, rw, "中标花费", fmt(res.bid()) + " " + unit, BlindTheme.gold(), true);
         }
-        row(rx, ly + 18, rw, "开仓真实价值", fmt(res.truth()) + " ★", BlindTheme.text(), false);
-        if (!res.flop()) row(rx, ly + 27, rw, "回收税", "−" + fmt(res.tax()) + " ★", BlindTheme.text3(), false);
+        row(rx, ly + 18, rw, "开仓真实价值", fmt(res.truth()) + " " + unit, BlindTheme.text(), false);
+        if (!res.flop()) row(rx, ly + 27, rw, "回收税", "−" + fmt(res.tax()) + " " + unit, BlindTheme.text3(), false);
 
         float py = ly + 38;
         if (!res.flop()) {
@@ -460,7 +475,7 @@ public class BlindVaultRouterView {
             g.fill(rx + 4, py, rw - 8, 15, R, BlindTheme.alpha(up ? BlindTheme.red() : BlindTheme.green(), 0.12F));
             g.text(res.defaulted() ? "未成交" : up ? "中标者赚了" : "中标者亏了", rx + 9, py + 7.5F, 60, Align.LEFT, SMALL, false,
                     BlindTheme.text2());
-            g.text((up ? "+" : "−") + fmt(Math.abs(res.profit())) + " ★", rx + 60, py + 7.5F, rw - 69, Align.RIGHT, TITLE, true,
+            g.text((up ? "+" : "−") + fmt(Math.abs(res.profit())) + " " + unit, rx + 60, py + 7.5F, rw - 69, Align.RIGHT, TITLE, true,
                     up ? BlindTheme.red() : BlindTheme.green());
         }
 
@@ -574,7 +589,10 @@ public class BlindVaultRouterView {
                 hoverTip = switch (hovered.lvl()) {
                     case 1 -> "未知品质的藏品 · " + size;
                     case 2 -> BlindCatalog.TIER_NAMES[hovered.tier()] + "藏品 · " + size;
-                    default -> hovered.name() + "（" + BlindCatalog.TIER_NAMES[hovered.tier()] + "）" + fmt(hovered.value()) + " ★";
+                    default -> hovered.name() + "（" + BlindCatalog.TIER_NAMES[hovered.tier()] + "）" + fmt(hovered.value()) + " "
+                            + (BlindAuctionState.phase() == BlindAuctionState.Phase.RESULT
+                                    ? resultUnit(BlindAuctionState.result())
+                                    : matchUnit());
                 };
             } else if (BlindAuctionState.knownEmpty(cell)) {
                 hoverTip = "空格";
@@ -688,6 +706,21 @@ public class BlindVaultRouterView {
 
     private static String fmt(long v) {
         return String.format("%,d", v);
+    }
+
+    private static String cur() {
+        String s = BlindAuctionState.currency();
+        return (s == null || s.isBlank()) ? "星币" : s;
+    }
+
+    private static String matchUnit() {
+        return BlindAuctionState.matchPractice() ? "筹码" : cur();
+    }
+
+    private static String resultUnit(Result res) {
+        if (res != null && res.practice()) return "筹码";
+        if (res != null && res.currency() != null && !res.currency().isBlank()) return res.currency();
+        return cur();
     }
 
     public boolean mouseClicked(double mouseX, double mouseY, int button) {

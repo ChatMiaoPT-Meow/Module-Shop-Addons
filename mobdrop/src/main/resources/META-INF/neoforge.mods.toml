@@ -1,0 +1,45 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="module_shop_mobdrop"
+version="${mod_version}"
+displayName="${mod_name} ${mod_version} for NeoForge ${minecraft_version}"
+authors="ChatMiaoPT-Meow"
+description='''
+模块商店（Module Shop）附属：打怪掉钱。
+支持按实体 ID、实体标签、模组命名空间与生物分类配置区间随机掉落金额、触发概率与抢夺加成；
+内置短期聚合入账与轻量 ActionBar 提示避免刷屏与发包风暴；
+自带多层防刷怪塔保护（刷怪笼/试炼刷怪笼拦截、假人/非玩家致死拦截、同区块时间窗频次递减上限）及一键总开关，
+并在商店侧栏提供掉落总览与管理员可视化配置台。
+'''
+
+[[dependencies.module_shop_mobdrop]]
+    modId="neoforge"
+    type="required"
+    versionRange="[21.1,21.2)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.module_shop_mobdrop]]
+    modId="minecraft"
+    type="required"
+    versionRange="[1.21.1]"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.module_shop_mobdrop]]
+    modId="module_shop"
+    type="required"
+    versionRange="${module_shop_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.module_shop_mobdrop]]
+    modId="atomlib"
+    type="required"
+    versionRange="[0.1.0-beta,)"
+    ordering="AFTER"
+    side="CLIENT"
+    reason="打怪掉钱侧栏页面使用 AtomLib 绘制（无 AtomLib 时自动切换为原版回退界面）。"
