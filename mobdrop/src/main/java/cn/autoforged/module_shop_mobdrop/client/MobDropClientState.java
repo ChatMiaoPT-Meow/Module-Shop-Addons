@@ -79,20 +79,20 @@ public final class MobDropClientState {
             return;
         }
         received = true;
-        isAdmin = tag.getBoolean("isAdmin");
+        isAdmin = tag.getBooleanOr("isAdmin", false);
         if (!isAdmin && activeTab > 0) {
             activeTab = 0;
         }
-        String cur = tag.getString("currencyName");
-        if (cur != null && !cur.isBlank()) {
+        String cur = tag.getStringOr("currencyName", "");
+        if (!cur.isBlank()) {
             currencyName = cur;
         }
-        String star = tag.getString("starCurrencyName");
-        if (star != null && !star.isBlank()) {
+        String star = tag.getStringOr("starCurrencyName", "");
+        if (!star.isBlank()) {
             starCurrencyName = star;
         }
         if (tag.contains("config")) {
-            config = MobDropConfigData.fromTag(tag.getCompound("config"));
+            config = MobDropConfigData.fromTag(tag.getCompoundOrEmpty("config"));
             if (!draftDirty) {
                 loadDraftFromConfig();
             }
@@ -101,7 +101,7 @@ public final class MobDropClientState {
             }
         }
         if (tag.contains("stats")) {
-            stats = PlayerDropStats.fromTag(tag.getCompound("stats"));
+            stats = PlayerDropStats.fromTag(tag.getCompoundOrEmpty("stats"));
         }
     }
 
@@ -109,8 +109,8 @@ public final class MobDropClientState {
         if (tag == null) {
             return;
         }
-        noticeOk = tag.getBoolean("ok");
-        noticeText = tag.getString("text");
+        noticeOk = tag.getBooleanOr("ok", false);
+        noticeText = tag.getStringOr("text", "");
         noticeTimeMs = System.currentTimeMillis();
         if (noticeOk) {
             draftDirty = false;

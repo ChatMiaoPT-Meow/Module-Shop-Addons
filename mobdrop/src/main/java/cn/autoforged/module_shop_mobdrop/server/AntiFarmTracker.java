@@ -71,7 +71,13 @@ public final class AntiFarmTracker {
             String upper = ctx.spawnType().trim().toUpperCase(Locale.ROOT);
             if (cfg.blockedSpawnTypes != null) {
                 for (String blocked : cfg.blockedSpawnTypes) {
-                    if (blocked != null && blocked.trim().equalsIgnoreCase(upper)) {
+                    if (blocked == null) {
+                        continue;
+                    }
+                    String b = blocked.trim().toUpperCase(Locale.ROOT);
+                    if (b.equals(upper)
+                            || ("SPAWN_ITEM_USE".equals(upper) && "SPAWN_EGG".equals(b))
+                            || ("SPAWN_EGG".equals(upper) && "SPAWN_ITEM_USE".equals(b))) {
                         return Verdict.block(BlockReason.SPAWN_TYPE, 0);
                     }
                 }

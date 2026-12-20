@@ -81,14 +81,14 @@ public final class QuoteView implements StockView {
 
         this.quantity = new SkiaTextField(host.screen(), host.font(), 7)
                 .placeholder(tr("gui.stock.quantity")).fontSize(V2.FS_S);
-        this.quantity.editBox().setFilter(text -> text.chars().allMatch(Character::isDigit));
+        this.quantity.filteredBox().setFilter(text -> text.chars().allMatch(Character::isDigit));
         this.quantity.setValue(StockMarketState.quantity);
         this.quantity.onChange(text -> StockMarketState.quantity = text);
         host.registerInput(this.quantity.editBox());
 
         this.price = new SkiaTextField(host.screen(), host.font(), 7)
                 .placeholder(tr("gui.stock.price")).fontSize(V2.FS_S);
-        this.price.editBox().setFilter(text -> text.chars().allMatch(Character::isDigit));
+        this.price.filteredBox().setFilter(text -> text.chars().allMatch(Character::isDigit));
         this.price.setValue(StockMarketState.limitPrice);
         this.price.onChange(text -> StockMarketState.limitPrice = text);
         host.registerInput(this.price.editBox());
@@ -1079,7 +1079,14 @@ public final class QuoteView implements StockView {
             StockMarketState.zoomChart(amount, ratio);
             return true;
         }
-        return TABLE.wheel(mx, my, amount, net.minecraft.client.gui.screens.Screen.hasShiftDown());
+        return TABLE.wheel(mx, my, amount, net.minecraft.client.Minecraft.getInstance().hasShiftDown());
+    }
+
+    @Override
+    public boolean isInputFocused() {
+        return (this.search != null && this.search.isFocused())
+                || (this.quantity != null && this.quantity.isFocused())
+                || (this.price != null && this.price.isFocused());
     }
 
     @Override

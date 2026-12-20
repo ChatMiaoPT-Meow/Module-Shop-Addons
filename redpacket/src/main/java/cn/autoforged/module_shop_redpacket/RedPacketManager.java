@@ -57,7 +57,7 @@ public final class RedPacketManager {
     /** 发红包；成功返回 {@code null}，失败返回给玩家看的原因。 */
     public static Component send(ServerPlayer player, int count, long total, boolean lucky,
             String rawPassword, String rawGreeting) {
-        MinecraftServer server = player.server;
+        MinecraftServer server = player.level().getServer();
         RedPacketSavedData data = RedPacketSavedData.get(server);
         int maxCount = RedPacketConfig.MAX_COUNT.get();
         long minTotal = RedPacketConfig.MIN_TOTAL.get();
@@ -101,11 +101,11 @@ public final class RedPacketManager {
                 return Component.translatable("msg.module_shop_redpacket.insufficient", total, currency,
                         ModuleShopApi.economy().balance(player.getUUID(), unit));
             }
-            LOGGER.warn("take failed for {}: {} {}", player.getGameProfile().getName(), taken.code(), taken.message());
+            LOGGER.warn("take failed for {}: {} {}", player.getGameProfile().name(), taken.code(), taken.message());
             return Component.translatable("msg.module_shop_redpacket.take_failed", taken.code().name());
         }
         long expiresAt = now + RedPacketConfig.EXPIRE_MINUTES.get() * 60_000L;
-        RedPacket packet = new RedPacket(id, player.getUUID(), player.getGameProfile().getName(), total, count, lucky,
+        RedPacket packet = new RedPacket(id, player.getUUID(), player.getGameProfile().name(), total, count, lucky,
                 password, greeting, now, expiresAt, amounts, tierKey, currency);
         data.put(packet);
         LAST_SEND.put(player.getUUID(), now);
@@ -147,22 +147,22 @@ public final class RedPacketManager {
             // 口令红包：点一下把口令填进聊天框，回车发送即领取。
             return Component.translatable("msg.module_shop_redpacket.btn_password").withStyle(Style.EMPTY
                     .withColor(RED).withBold(true)
-                    .withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, packet.password))
-                    .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                    .withClickEvent(new ClickEvent.SuggestCommand(packet.password))
+                    .withHoverEvent(new HoverEvent.ShowText(
                             Component.translatable("msg.module_shop_redpacket.btn_password_hover", packet.password))));
         }
         return Component.translatable("msg.module_shop_redpacket.btn_claim").withStyle(Style.EMPTY
                 .withColor(RED).withBold(true)
-                .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/redpacket claim " + packet.id))
-                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                .withClickEvent(new ClickEvent.RunCommand("/redpacket claim " + packet.id))
+                .withHoverEvent(new HoverEvent.ShowText(
                         Component.translatable("msg.module_shop_redpacket.btn_claim_hover"))));
     }
 
     private static Component detailButton(String id) {
         return Component.translatable("msg.module_shop_redpacket.btn_detail").withStyle(Style.EMPTY
                 .withColor(ChatFormatting.AQUA)
-                .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/redpacket info " + id))
-                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                .withClickEvent(new ClickEvent.RunCommand("/redpacket info " + id))
+                .withHoverEvent(new HoverEvent.ShowText(
                         Component.translatable("msg.module_shop_redpacket.btn_detail_hover"))));
     }
 
@@ -170,7 +170,8 @@ public final class RedPacketManager {
 
     /** 点击领取（无口令红包）或口令命中后领取。结果只发给领取人自己。 */
     public static void claim(ServerPlayer player, String id, boolean viaPassword) {
-        RedPacketSavedData data = RedPacketSavedData.get(player.server);
+        MinecraftServer server = player.level().getServer();
+        RedPacketSavedData data = RedPacketSavedData.get(server);
         RedPacket packet = data.get(id == null ? null : id.toLowerCase(Locale.ROOT));
         if (packet == null) {
             tell(player, Component.translatable("msg.module_shop_redpacket.not_found").withStyle(ChatFormatting.GRAY));
@@ -214,19 +215,19 @@ public final class RedPacketManager {
                 "红包：" + packet.senderName + " 的红包（余额已满，转为邮件）");
         if (!added.isOk()) {
             packet.pending.add(0, amount);   // 没入账：份额放回去，别人还能领
-            LOGGER.warn("add failed for {}: {} {}", player.getGameProfile().getName(), added.code(), added.message());
+            LOGGER.warn("add failed for {}: {} {}", player.getGameProfile().name(), added.code(), added.message());
             tell(player, Component.translatable("msg.module_shop_redpacket.claim_failed", added.code().name())
                     .withStyle(ChatFormatting.RED));
             return;
         }
         long now = System.currentTimeMillis();
-        packet.claims.add(new RedPacket.Claim(player.getUUID(), player.getGameProfile().getName(), amount, now));
+        packet.claims.add(new RedPacket.Claim(player.getUUID(), player.getGameProfile().name(), amount, now));
         if (packet.isEmpty()) {
             packet.finished = true;
             packet.finishedAt = now;
         }
         data.setDirty();
-        AtomChatRedPacketBridge.onClaimed(player.server, player, packet, amount, currency);
+        AtomChatRedPacketBridge.onClaimed(server, player, packet, amount, currency);
         // 自己可见：领到多少。
         tell(player, Component.empty()
                 .append(Component.translatable("msg.module_shop_redpacket.tag").withStyle(s -> s.withColor(RED).withBold(true)))
@@ -238,7 +239,7 @@ public final class RedPacketManager {
                 .append("  ")
                 .append(detailButton(packet.id)));
         if (packet.finished && RedPacketConfig.ANNOUNCE_FINISHED.get()) {
-            broadcast(player.server, finishedAnnouncement(packet, currency));
+            broadcast(server, finishedAnnouncement(packet, currency));
         }
     }
 
@@ -276,14 +277,15 @@ public final class RedPacketManager {
         if (text.isEmpty() || text.length() > MAX_PASSWORD) {
             return false;
         }
-        RedPacket packet = findActiveByPassword(RedPacketSavedData.get(player.server), text);
+        MinecraftServer server = player.level().getServer();
+        RedPacket packet = findActiveByPassword(RedPacketSavedData.get(server), text);
         if (packet == null) {
             return false;
         }
         String id = packet.id;
         UUID uuid = player.getUUID();
         NEXT_TICK.add(() -> {
-            ServerPlayer online = player.server.getPlayerList().getPlayer(uuid);
+            ServerPlayer online = server.getPlayerList().getPlayer(uuid);
             if (online != null) {
                 claim(online, id, true);
             }
@@ -305,7 +307,8 @@ public final class RedPacketManager {
 
     /** 把红包详情发给玩家（客户端弹出详情界面）。 */
     public static void sendDetail(ServerPlayer player, String id) {
-        RedPacket packet = RedPacketSavedData.get(player.server).get(id == null ? null : id.toLowerCase(Locale.ROOT));
+        RedPacket packet = RedPacketSavedData.get(player.level().getServer())
+                .get(id == null ? null : id.toLowerCase(Locale.ROOT));
         if (packet == null) {
             tell(player, Component.translatable("msg.module_shop_redpacket.not_found").withStyle(ChatFormatting.GRAY));
             return;

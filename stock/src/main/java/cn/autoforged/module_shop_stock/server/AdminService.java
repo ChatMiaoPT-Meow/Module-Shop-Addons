@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import net.minecraft.commands.Commands;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -38,11 +39,11 @@ public final class AdminService {
 
     static void handle(ServerPlayer player, MinecraftServer server, StockMarketSavedData data, CompoundTag tag,
             long nonce) {
-        if (!player.hasPermissions(2)) {
+        if (!Commands.LEVEL_GAMEMASTERS.check(player.permissions())) {
             StockServer.reply(player, nonce, false, "msg.stock.no_permission");
             return;
         }
-        String action = tag.getString("action");
+        String action = tag.getStringOr("action", "");
         switch (action) {
             case "add" -> add(player, server, data, tag, nonce);
             case "edit" -> edit(player, server, data, tag, nonce);
@@ -57,7 +58,7 @@ public final class AdminService {
 
     private static void add(ServerPlayer player, MinecraftServer server, StockMarketSavedData data, CompoundTag tag,
             long nonce) {
-        String symbol = StockMarket.normalizeSymbol(tag.getString("symbol"));
+        String symbol = StockMarket.normalizeSymbol(tag.getStringOr("symbol", ""));
         if (!StockMarket.isValidSymbol(symbol)) {
             StockServer.reply(player, nonce, false, "msg.stock.symbol_invalid");
             return;
@@ -86,7 +87,7 @@ public final class AdminService {
 
     private static void edit(ServerPlayer player, MinecraftServer server, StockMarketSavedData data, CompoundTag tag,
             long nonce) {
-        String symbol = StockMarket.normalizeSymbol(tag.getString("symbol"));
+        String symbol = StockMarket.normalizeSymbol(tag.getStringOr("symbol", ""));
         StockDef existing = data.def(symbol);
         if (existing == null) {
             StockServer.reply(player, nonce, false, "msg.stock.unknown_symbol", symbol);
@@ -121,27 +122,27 @@ public final class AdminService {
     }
 
     private static StockDef readDef(String symbol, CompoundTag tag, long nonce, ServerPlayer player) {
-        String name = tag.getString("name").trim();
+        String name = tag.getStringOr("name", "").trim();
         if (name.isEmpty() || name.length() > NAME_MAX) {
             StockServer.reply(player, nonce, false, "msg.stock.name_invalid", NAME_MAX);
             return null;
         }
-        String sector = tag.getString("sector").trim();
+        String sector = tag.getStringOr("sector", "").trim();
         if (sector.length() > SECTOR_MAX) {
             StockServer.reply(player, nonce, false, "msg.stock.sector_invalid", SECTOR_MAX);
             return null;
         }
-        long base = parseLong(tag.getString("base"), -1L);
+        long base = parseLong(tag.getStringOr("base", ""), -1L);
         if (base < 1L || base > 1_000_000L) {
             StockServer.reply(player, nonce, false, "msg.stock.base_invalid");
             return null;
         }
-        double volatility = parseDouble(tag.getString("vol"), -1.0D);
+        double volatility = parseDouble(tag.getStringOr("vol", ""), -1.0D);
         if (volatility < 0.002D || volatility > 0.35D) {
             StockServer.reply(player, nonce, false, "msg.stock.vol_invalid");
             return null;
         }
-        long depth = parseLong(tag.getString("depth"), -1L);
+        long depth = parseLong(tag.getStringOr("depth", ""), -1L);
         if (depth < 100L || depth > 1_000_000L) {
             StockServer.reply(player, nonce, false, "msg.stock.depth_invalid");
             return null;
@@ -151,7 +152,7 @@ public final class AdminService {
 
     private static void toggleEnabled(ServerPlayer player, MinecraftServer server, StockMarketSavedData data,
             CompoundTag tag, long nonce) {
-        String symbol = StockMarket.normalizeSymbol(tag.getString("symbol"));
+        String symbol = StockMarket.normalizeSymbol(tag.getStringOr("symbol", ""));
         StockDef def = data.def(symbol);
         if (def == null) {
             StockServer.reply(player, nonce, false, "msg.stock.unknown_symbol", symbol);
@@ -171,7 +172,7 @@ public final class AdminService {
 
     private static void toggleHalt(ServerPlayer player, MinecraftServer server, StockMarketSavedData data,
             CompoundTag tag, long nonce) {
-        String symbol = StockMarket.normalizeSymbol(tag.getString("symbol"));
+        String symbol = StockMarket.normalizeSymbol(tag.getStringOr("symbol", ""));
         StockDef def = data.def(symbol);
         if (def == null) {
             StockServer.reply(player, nonce, false, "msg.stock.unknown_symbol", symbol);
@@ -190,7 +191,7 @@ public final class AdminService {
 
     private static void remove(ServerPlayer player, MinecraftServer server, StockMarketSavedData data, CompoundTag tag,
             long nonce) {
-        String symbol = StockMarket.normalizeSymbol(tag.getString("symbol"));
+        String symbol = StockMarket.normalizeSymbol(tag.getStringOr("symbol", ""));
         StockDef def = data.def(symbol);
         if (def == null) {
             StockServer.reply(player, nonce, false, "msg.stock.unknown_symbol", symbol);
@@ -198,7 +199,7 @@ public final class AdminService {
         }
         int holders = data.holderCount(symbol);
         int openOrders = data.openOrdersOf(symbol).size();
-        boolean force = tag.getBoolean("force");
+        boolean force = tag.getBooleanOr("force", false);
         if ((holders > 0 || openOrders > 0) && !force) {
             StockServer.reply(player, nonce, false, "msg.stock.remove_blocked", holders, openOrders);
             return;
@@ -254,20 +255,20 @@ public final class AdminService {
 
     private static void news(ServerPlayer player, MinecraftServer server, StockMarketSavedData data, CompoundTag tag,
             long nonce) {
-        String symbol = StockMarket.normalizeSymbol(tag.getString("symbol"));
+        String symbol = StockMarket.normalizeSymbol(tag.getStringOr("symbol", ""));
         StockDef def = data.def(symbol);
         if (def == null) {
             StockServer.reply(player, nonce, false, "msg.stock.unknown_symbol", symbol);
             return;
         }
-        String text = tag.getString("text").trim();
+        String text = tag.getStringOr("text", "").trim();
         if (text.isEmpty() || text.length() > 60) {
             StockServer.reply(player, nonce, false, "msg.stock.news_invalid");
             return;
         }
-        int percent = (int) parseLong(tag.getString("impact"), 0L);
+        int percent = (int) parseLong(tag.getStringOr("impact", ""), 0L);
         percent = Math.max(-30, Math.min(30, percent));
-        NewsEngine.applyNewsImpact(server, data, def, percent, text, player.getGameProfile().getName());
+        NewsEngine.applyNewsImpact(server, data, def, percent, text, player.getGameProfile().name());
         StockServer.reply(player, nonce, true, "msg.stock.news_ok", symbol, percent);
     }
 
@@ -324,7 +325,7 @@ public final class AdminService {
 
     private static void audit(MinecraftServer server, ServerPlayer actor, String action, String detail) {
         StockMarketSavedData data = StockMarketSavedData.get(server);
-        String name = actor.getGameProfile().getName();
+        String name = actor.getGameProfile().name();
         data.addAudit(new AuditEntry(System.currentTimeMillis(), name, action, detail));
         String line = STAMP.format(LocalDateTime.now()) + " " + name + " " + action + " " + detail;
         Path dir = FMLPaths.GAMEDIR.get().resolve("logs");

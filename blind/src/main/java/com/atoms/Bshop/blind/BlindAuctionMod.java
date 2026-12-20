@@ -13,7 +13,7 @@ import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import org.slf4j.Logger;
 
-/** 模组商店附属 · 遗迹盲仓（NeoForge 1.21.1 v3.7.1，适配 API 1.5.0）。 */
+/** 模组商店附属 · 遗迹盲仓（NeoForge 26.3 v3.7.1，适配 API 1.5.0+）。 */
 @Mod(BlindAuctionMod.MODID)
 public class BlindAuctionMod {
     public static final String MODID = "module_shop_blind";
@@ -21,10 +21,10 @@ public class BlindAuctionMod {
 
     public BlindAuctionMod(IEventBus modBus, ModContainer container) {
         checkApiVersion();
-        container.registerConfig(ModConfig.Type.COMMON, BlindAuctionConfig.COMMON_SPEC);
+        container.registerConfig(ModConfig.Type.LOCAL, BlindAuctionConfig.COMMON_SPEC, MODID + "-common.toml");
         modBus.addListener(BlindAuctionNetwork::register);
         NeoForge.EVENT_BUS.register(new BlindVaultServer());
-        if (FMLEnvironment.dist == Dist.CLIENT) {
+        if (FMLEnvironment.getDist() == Dist.CLIENT) {
             com.atoms.Bshop.blind.client.BlindAuctionClient.init(modBus);
         }
     }

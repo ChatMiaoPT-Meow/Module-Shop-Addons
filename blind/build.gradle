@@ -1,20 +1,16 @@
 plugins {
     id 'java-library'
-    id 'net.neoforged.moddev' version '2.0.144'
+    id 'net.neoforged.moddev' version '2.0.150'
 }
 
 version = mod_version
 group = 'com.atoms.Bshop.blind'
 base { archivesName = "module_shop_blind" }
 
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
 neoForge {
     version = project.neo_version
-    parchment {
-        mappingsVersion = project.parchment_mappings_version
-        minecraftVersion = project.parchment_minecraft_version
-    }
     runs {
         client { client() }
         server { server(); programArgument '--nogui' }
@@ -30,7 +26,7 @@ def pick = { String key, String fallback -> (project.findProperty(key) ?: fallba
 def shopRootProp = project.findProperty('module_shop_root')
 def shopLibs = shopRootProp ? new File(file(shopRootProp.toString()), 'build/libs') : file('libs')
 def shopApiJar = pick('module_shop_api_jar', new File(shopLibs, "module_shop-${shopVersion}-api.jar").path)
-def shopJar = pick('module_shop_jar', new File(shopLibs, "module_shop-${shopVersion}.jar").path)
+def shopJar = pick('module_shop_jar', new File(shopLibs, "Module-Shop-${shopVersion}-for-NeoForge-${minecraft_version}.jar").path)
 
 tasks.named('compileJava').configure {
     def apiJar = shopApiJar

@@ -494,8 +494,8 @@ class QuestCoreLogicTest {
         Method writeLarge = savedDataCls.getMethod("writeLargeString", compoundTagCls, String.class, String.class, String.class);
         Method readLarge = savedDataCls.getMethod("readLargeString", compoundTagCls, String.class, String.class);
         writeLarge.invoke(null, directTag, "componentsSnbt", "componentsSnbtGz", hugeSnbt);
-        Method getString = compoundTagCls.getMethod("getString", String.class);
-        assertEquals("", getString.invoke(directTag, "componentsSnbt"), "超长字符串写入后旧字符串键必须置空防 writeUTF 溢出");
+        Method getStringOr = compoundTagCls.getMethod("getStringOr", String.class, String.class);
+        assertEquals("", getStringOr.invoke(directTag, "componentsSnbt", ""), "超长字符串写入后旧字符串键必须置空防 writeUTF 溢出");
         assertEquals(hugeSnbt, readLarge.invoke(null, directTag, "componentsSnbt", "componentsSnbtGz"));
 
         Object inst = questInstCls.getConstructor().newInstance();

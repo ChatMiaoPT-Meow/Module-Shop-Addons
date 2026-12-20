@@ -19,6 +19,7 @@ import com.atoms.Bshop.blind.client.BlindAuctionState.SeatView;
 import com.atoms.Bshop.blind.client.ui.BlindSound;
 import com.atoms.Bshop.blind.client.ui.BlindTheme;
 import com.atoms.Bshop.blind.network.BlindAuctionNetwork;
+import com.mojang.blaze3d.platform.InputConstants;
 import io.github.humbleui.skija.Canvas;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -28,7 +29,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
@@ -1321,23 +1322,23 @@ public final class BlindShopView {
 
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (!BlindAuctionState.isKeypadOpen()) {
-            if (keyCode == 256 && BlindAuctionState.armedTool() >= 0) {
+            if (keyCode == InputConstants.KEY_ESCAPE && BlindAuctionState.armedTool() >= 0) {
                 BlindSound.cancelTool();
                 BlindAuctionState.setArmedTool(-1);
                 return true;
             }
             return false;
         }
-        if (keyCode == 259) {
+        if (keyCode == InputConstants.KEY_BACKSPACE) {
             BlindSound.keyClear();
             BlindAuctionState.backspace();
             return true;
         }
-        if (keyCode == 257 || keyCode == 335) {
+        if (keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) {
             submitBid();
             return true;
         }
-        if (keyCode == 256) {
+        if (keyCode == InputConstants.KEY_ESCAPE) {
             BlindSound.clickBack();
             BlindAuctionState.setKeypadOpen(false);
             return true;
@@ -1529,9 +1530,9 @@ public final class BlindShopView {
     private static ItemStack stack(String id) {
         if (id == null || id.isEmpty()) return ItemStack.EMPTY;
         return STACKS.computeIfAbsent(id, k -> {
-            ResourceLocation rl = ResourceLocation.tryParse(k);
+            Identifier rl = Identifier.tryParse(k);
             if (rl == null) return ItemStack.EMPTY;
-            net.minecraft.world.item.Item it = BuiltInRegistries.ITEM.get(rl);
+            net.minecraft.world.item.Item it = BuiltInRegistries.ITEM.getValue(rl);
             return it == Items.AIR ? ItemStack.EMPTY : new ItemStack(it);
         });
     }

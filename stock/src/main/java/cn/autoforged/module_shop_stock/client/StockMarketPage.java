@@ -244,4 +244,9 @@ public final class StockMarketPage implements AddonPage {
             view.cancelInput();
         }
     }
+
+    @Override
+    public boolean isInputFocused() {
+        return this.views[this.tab.ordinal()].isInputFocused();
+    }
 }

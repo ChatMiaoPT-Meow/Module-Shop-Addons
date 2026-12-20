@@ -11,7 +11,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.world.item.ItemStack;
 
 /**
@@ -220,9 +219,9 @@ public final class QuestClientState {
             return;
         }
         applyAdminConfig(
-                tag.getString("passJson"),
-                tag.getString("poolsJson"),
-                tag.getString("onlineJson")
+                tag.getStringOr("passJson", ""),
+                tag.getStringOr("poolsJson", ""),
+                tag.getStringOr("onlineJson", "")
         );
         applyAdminRegistries(tag);
     }
@@ -258,13 +257,12 @@ public final class QuestClientState {
     }
 
     private static void readStringList(CompoundTag tag, String key, List<String> out) {
-        if (!tag.contains(key, Tag.TAG_LIST)) {
+        if (!(tag.get(key) instanceof ListTag list)) {
             return;
         }
-        ListTag list = tag.getList(key, Tag.TAG_STRING);
         for (int i = 0; i < list.size(); i++) {
-            String s = list.getString(i);
-            if (s != null && !s.isBlank()) {
+            String s = list.getStringOr(i, "");
+            if (!s.isBlank()) {
                 out.add(s.trim());
             }
         }
@@ -290,86 +288,86 @@ public final class QuestClientState {
 
         received = true;
         snapshotRevision++;
-        serverNowSec = root.getLong("serverNowSec");
+        serverNowSec = root.getLongOr("serverNowSec", 0L);
         clientRecvSec = System.currentTimeMillis() / 1000L;
-        zoneId = root.getString("zoneId");
-        nextDailyResetSec = root.getLong("nextDailyResetSec");
-        nextWeeklyResetSec = root.getLong("nextWeeklyResetSec");
-        isOp = root.getBoolean("isOp");
-        walletBalance = root.getLong("walletBalance");
-        String cName = root.getString("currencyName");
-        currencyName = (cName == null || cName.isBlank()) ? "星币" : cName;
+        zoneId = root.getStringOr("zoneId", "Asia/Shanghai");
+        nextDailyResetSec = root.getLongOr("nextDailyResetSec", 0L);
+        nextWeeklyResetSec = root.getLongOr("nextWeeklyResetSec", 0L);
+        isOp = root.getBooleanOr("isOp", false);
+        walletBalance = root.getLongOr("walletBalance", 0L);
+        String cName = root.getStringOr("currencyName", "");
+        currencyName = cName.isBlank() ? "星币" : cName;
 
-        seasonId = root.getString("seasonId");
-        seasonName = root.getString("seasonName");
-        seasonEndSec = root.getLong("seasonEndSec");
-        seasonPoints = root.getLong("seasonPoints");
-        currentLevel = root.getInt("currentLevel");
-        maxLevel = Math.max(1, root.getInt("maxLevel"));
-        levelPrevReq = root.getLong("levelPrevReq");
-        levelNextReq = root.getLong("levelNextReq");
+        seasonId = root.getStringOr("seasonId", "");
+        seasonName = root.getStringOr("seasonName", "");
+        seasonEndSec = root.getLongOr("seasonEndSec", 0L);
+        seasonPoints = root.getLongOr("seasonPoints", 0L);
+        currentLevel = root.getIntOr("currentLevel", 0);
+        maxLevel = Math.max(1, root.getIntOr("maxLevel", 30));
+        levelPrevReq = root.getLongOr("levelPrevReq", 0L);
+        levelNextReq = root.getLongOr("levelNextReq", 0L);
 
-        freeTrackName = root.getString("freeTrackName");
-        premiumEnabled = root.getBoolean("premiumEnabled");
-        premiumTrackName = root.getString("premiumTrackName");
-        premiumUnlockCost = root.getLong("premiumUnlockCost");
-        premiumBonusPoints = root.getLong("premiumBonusPoints");
-        premiumUnlocked = root.getBoolean("premiumUnlocked");
+        freeTrackName = root.getStringOr("freeTrackName", "");
+        premiumEnabled = root.getBooleanOr("premiumEnabled", false);
+        premiumTrackName = root.getStringOr("premiumTrackName", "");
+        premiumUnlockCost = root.getLongOr("premiumUnlockCost", 0L);
+        premiumBonusPoints = root.getLongOr("premiumBonusPoints", 0L);
+        premiumUnlocked = root.getBooleanOr("premiumUnlocked", false);
 
-        deluxeEnabled = !root.contains("deluxeEnabled") || root.getBoolean("deluxeEnabled");
-        String dName = root.getString("deluxeTrackName");
+        deluxeEnabled = !root.contains("deluxeEnabled") || root.getBooleanOr("deluxeEnabled", true);
+        String dName = root.getStringOr("deluxeTrackName", "");
         deluxeTrackName = dName.isBlank() ? "典藏通行证" : dName;
-        deluxeUnlockCost = root.contains("deluxeUnlockCost") ? root.getLong("deluxeUnlockCost") : 4880L;
-        deluxeOrigCost = root.contains("deluxeOrigCost") ? root.getLong("deluxeOrigCost") : 5880L;
-        deluxeBonusLevels = root.contains("deluxeBonusLevels") ? root.getInt("deluxeBonusLevels") : 10;
-        deluxeUnlocked = root.getBoolean("deluxeUnlocked");
-        deluxeReward = decodeReward(root.getCompound("deluxeReward"), regs);
+        deluxeUnlockCost = root.contains("deluxeUnlockCost") ? root.getLongOr("deluxeUnlockCost", 4880L) : 4880L;
+        deluxeOrigCost = root.contains("deluxeOrigCost") ? root.getLongOr("deluxeOrigCost", 5880L) : 5880L;
+        deluxeBonusLevels = root.contains("deluxeBonusLevels") ? root.getIntOr("deluxeBonusLevels", 10) : 10;
+        deluxeUnlocked = root.getBooleanOr("deluxeUnlocked", false);
+        deluxeReward = decodeReward(root.getCompoundOrEmpty("deluxeReward"), regs);
 
-        allowBuyLevels = !root.contains("allowBuyLevels") || root.getBoolean("allowBuyLevels");
-        buyLevelCost = root.contains("buyLevelCost") ? Math.max(1L, root.getLong("buyLevelCost")) : 150L;
+        allowBuyLevels = !root.contains("allowBuyLevels") || root.getBooleanOr("allowBuyLevels", true);
+        buyLevelCost = root.contains("buyLevelCost") ? Math.max(1L, root.getLongOr("buyLevelCost", 150L)) : 150L;
 
-        rolloverPercent = root.getInt("rolloverPercent");
-        rolloverCap = root.getLong("rolloverCap");
-        prevSeasonUnclaimed = root.getInt("prevSeasonUnclaimed");
-        prevSeasonGraceUntilSec = root.getLong("prevSeasonGraceUntilSec");
+        rolloverPercent = root.getIntOr("rolloverPercent", 0);
+        rolloverCap = root.getLongOr("rolloverCap", 0L);
+        prevSeasonUnclaimed = root.getIntOr("prevSeasonUnclaimed", 0);
+        prevSeasonGraceUntilSec = root.getLongOr("prevSeasonGraceUntilSec", 0L);
 
-        dailyMinutes = root.getInt("dailyMinutes");
-        weeklyMinutes = root.getInt("weeklyMinutes");
-        afkPaused = root.getBoolean("afkPaused");
-        showAfkHint = root.getBoolean("showAfkHint");
-        totalClaimable = root.getInt("totalClaimable");
+        dailyMinutes = root.getIntOr("dailyMinutes", 0);
+        weeklyMinutes = root.getIntOr("weeklyMinutes", 0);
+        afkPaused = root.getBooleanOr("afkPaused", false);
+        showAfkHint = root.getBooleanOr("showAfkHint", true);
+        totalClaimable = root.getIntOr("totalClaimable", 0);
 
-        ListTag passTag = root.getList("passLevels", Tag.TAG_COMPOUND);
+        ListTag passTag = root.getListOrEmpty("passLevels");
         List<PassRow> pList = new ArrayList<>(passTag.size());
         for (int i = 0; i < passTag.size(); i++) {
-            CompoundTag t = passTag.getCompound(i);
+            CompoundTag t = passTag.getCompoundOrEmpty(i);
             pList.add(new PassRow(
-                    t.getInt("level"),
-                    t.getLong("reqPoints"),
-                    t.getBoolean("highlight"),
-                    t.getBoolean("freeClaimed"),
-                    t.getBoolean("premClaimed"),
-                    decodeReward(t.getCompound("freeReward"), regs),
-                    decodeReward(t.getCompound("premReward"), regs)
+                    t.getIntOr("level", 0),
+                    t.getLongOr("reqPoints", 0L),
+                    t.getBooleanOr("highlight", false),
+                    t.getBooleanOr("freeClaimed", false),
+                    t.getBooleanOr("premClaimed", false),
+                    decodeReward(t.getCompoundOrEmpty("freeReward"), regs),
+                    decodeReward(t.getCompoundOrEmpty("premReward"), regs)
             ));
         }
         passRows = Collections.unmodifiableList(pList);
 
-        dailyRows = decodeQuestList(root.getList("dailyQuests", Tag.TAG_COMPOUND), regs);
-        weeklyRows = decodeQuestList(root.getList("weeklyQuests", Tag.TAG_COMPOUND), regs);
+        dailyRows = decodeQuestList(root.getListOrEmpty("dailyQuests"), regs);
+        weeklyRows = decodeQuestList(root.getListOrEmpty("weeklyQuests"), regs);
 
-        ListTag onlineTag = root.getList("onlineMilestones", Tag.TAG_COMPOUND);
+        ListTag onlineTag = root.getListOrEmpty("onlineMilestones");
         List<OnlineRow> oList = new ArrayList<>(onlineTag.size());
         for (int i = 0; i < onlineTag.size(); i++) {
-            CompoundTag t = onlineTag.getCompound(i);
+            CompoundTag t = onlineTag.getCompoundOrEmpty(i);
             oList.add(new OnlineRow(
-                    t.getString("id"),
-                    t.getString("period"),
-                    t.getString("title"),
-                    t.getInt("currentMin"),
-                    t.getInt("reqMin"),
-                    t.getBoolean("claimed"),
-                    decodeReward(t.getCompound("reward"), regs)
+                    t.getStringOr("id", ""),
+                    t.getStringOr("period", ""),
+                    t.getStringOr("title", ""),
+                    t.getIntOr("currentMin", 0),
+                    t.getIntOr("reqMin", 0),
+                    t.getBooleanOr("claimed", false),
+                    decodeReward(t.getCompoundOrEmpty("reward"), regs)
             ));
         }
         onlineRows = Collections.unmodifiableList(oList);
@@ -379,10 +377,10 @@ public final class QuestClientState {
         if (!received || delta == null) {
             return;
         }
-        dailyMinutes = delta.getInt("dailyMinutes");
-        weeklyMinutes = delta.getInt("weeklyMinutes");
-        afkPaused = delta.getBoolean("afkPaused");
-        totalClaimable = delta.getInt("claimableCount");
+        dailyMinutes = delta.getIntOr("dailyMinutes", 0);
+        weeklyMinutes = delta.getIntOr("weeklyMinutes", 0);
+        afkPaused = delta.getBooleanOr("afkPaused", false);
+        totalClaimable = delta.getIntOr("claimableCount", 0);
 
         List<OnlineRow> updated = new ArrayList<>(onlineRows.size());
         for (OnlineRow r : onlineRows) {
@@ -403,18 +401,17 @@ public final class QuestClientState {
     private static List<QuestRow> decodeQuestList(ListTag tag, HolderLookup.Provider regs) {
         List<QuestRow> list = new ArrayList<>(tag.size());
         for (int i = 0; i < tag.size(); i++) {
-            CompoundTag t = tag.getCompound(i);
+            CompoundTag t = tag.getCompoundOrEmpty(i);
             List<TargetProgress> targets = new ArrayList<>();
-            if (t.contains("targets", Tag.TAG_LIST)) {
-                ListTag tList = t.getList("targets", Tag.TAG_COMPOUND);
+            if (t.get("targets") instanceof ListTag tList) {
                 for (int k = 0; k < tList.size(); k++) {
-                    CompoundTag tt = tList.getCompound(k);
-                    int cnt = Math.max(1, tt.getInt("count"));
-                    int prog = Math.max(0, tt.getInt("progress"));
-                    boolean comp = tt.getBoolean("completed") || prog >= cnt;
+                    CompoundTag tt = tList.getCompoundOrEmpty(k);
+                    int cnt = Math.max(1, tt.getIntOr("count", 1));
+                    int prog = Math.max(0, tt.getIntOr("progress", 0));
+                    boolean comp = tt.getBooleanOr("completed", false) || prog >= cnt;
                     targets.add(new TargetProgress(
-                            tt.getString("target"),
-                            tt.getString("label"),
+                            tt.getStringOr("target", ""),
+                            tt.getStringOr("label", ""),
                             prog,
                             cnt,
                             comp
@@ -422,20 +419,20 @@ public final class QuestClientState {
                 }
             }
             list.add(new QuestRow(
-                    t.getString("id"),
-                    t.getString("period"),
-                    t.getString("title"),
-                    t.getString("desc"),
-                    t.getString("category"),
-                    t.getString("requiredMod"),
-                    t.getString("type"),
-                    t.getBoolean("canSubmit"),
-                    t.getInt("progress"),
-                    t.getInt("target"),
-                    t.getBoolean("invalidated"),
-                    t.getBoolean("claimed"),
+                    t.getStringOr("id", ""),
+                    t.getStringOr("period", ""),
+                    t.getStringOr("title", ""),
+                    t.getStringOr("desc", ""),
+                    t.getStringOr("category", ""),
+                    t.getStringOr("requiredMod", ""),
+                    t.getStringOr("type", ""),
+                    t.getBooleanOr("canSubmit", false),
+                    t.getIntOr("progress", 0),
+                    t.getIntOr("target", 1),
+                    t.getBooleanOr("invalidated", false),
+                    t.getBooleanOr("claimed", false),
                     Collections.unmodifiableList(targets),
-                    decodeReward(t.getCompound("reward"), regs)
+                    decodeReward(t.getCompoundOrEmpty("reward"), regs)
             ));
         }
         return Collections.unmodifiableList(list);
@@ -445,21 +442,21 @@ public final class QuestClientState {
         if (t == null || t.isEmpty()) {
             return RewardView.EMPTY;
         }
-        long money = t.getLong("money");
-        long points = t.getLong("points");
-        ListTag itemsTag = t.getList("items", Tag.TAG_COMPOUND);
+        long money = t.getLongOr("money", 0L);
+        long points = t.getLongOr("points", 0L);
+        ListTag itemsTag = t.getListOrEmpty("items");
         List<ItemStack> stacks = new ArrayList<>(itemsTag.size());
         List<Integer> counts = new ArrayList<>(itemsTag.size());
         if (regs != null) {
             for (int i = 0; i < itemsTag.size(); i++) {
-                CompoundTag entry = itemsTag.getCompound(i);
+                CompoundTag entry = itemsTag.getCompoundOrEmpty(i);
                 ItemStack parsed;
                 int realCount;
-                if (entry.contains("stack", Tag.TAG_COMPOUND)) {
-                    parsed = ItemStack.parseOptional(regs, entry.getCompound("stack"));
-                    realCount = Math.max(1, entry.contains("realCount") ? entry.getInt("realCount") : parsed.getCount());
+                if (entry.get("stack") instanceof CompoundTag stackTag) {
+                    parsed = QuestDataConfig.decodeItemStack(regs, stackTag);
+                    realCount = Math.max(1, entry.contains("realCount") ? entry.getIntOr("realCount", parsed.getCount()) : parsed.getCount());
                 } else {
-                    parsed = ItemStack.parseOptional(regs, entry);
+                    parsed = QuestDataConfig.decodeItemStack(regs, entry);
                     realCount = Math.max(1, parsed.getCount());
                 }
                 if (!parsed.isEmpty()) {

@@ -8,11 +8,12 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import net.minecraft.Util;
+import net.minecraft.commands.Commands;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.util.Util;
 
 /**
  * 服务端权威在线时长采样与防挂机（AFK）判定引擎（已加固防挂机池水流/载具被动位移及 {@code ui_ping} 续表上限）。
@@ -130,7 +131,7 @@ public final class OnlineTimeService {
         boolean anyDirty = false;
 
         for (ServerPlayer player : players) {
-            if (player.isSpectator() && !player.hasPermissions(2)) {
+            if (player.isSpectator() && !Commands.LEVEL_GAMEMASTERS.check(player.permissions())) {
                 continue;
             }
             QuestManager.ensurePlayerUpToDate(player, data);
@@ -155,7 +156,7 @@ public final class OnlineTimeService {
                 sample.lastRealInputSec = nowSec;
                 sample.lastActiveEpochSec = nowSec;
             } else if (horizDistSq >= minMoveSq) {
-                boolean passiveMedium = player.isInWaterOrBubble() || player.isPassenger();
+                boolean passiveMedium = player.isInWater() || player.isPassenger();
                 long sinceReal = nowSec - sample.lastRealInputSec;
                 if (!passiveMedium && sinceReal <= MAX_PASSIVE_MOVE_STREAK_SEC) {
                     sample.lastActiveEpochSec = nowSec;
@@ -199,7 +200,7 @@ public final class OnlineTimeService {
         delta.putInt("dailyMinutes", profile.dailyOnlineSeconds / 60);
         delta.putInt("weeklyMinutes", profile.weeklyOnlineSeconds / 60);
         delta.putBoolean("afkPaused", afkPaused);
-        delta.putInt("claimableCount", QuestManager.countTotalClaimable(player, QuestSavedData.get(player.server), profile));
+        delta.putInt("claimableCount", QuestManager.countTotalClaimable(player, QuestSavedData.get(player.level().getServer()), profile));
         QuestNetwork.sendToPlayer(player, delta);
     }
 

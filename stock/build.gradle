@@ -1,20 +1,16 @@
 plugins {
     id 'java-library'
-    id 'net.neoforged.moddev' version '2.0.144'
+    id 'net.neoforged.moddev' version '2.0.150'
 }
 
 version = mod_version
 group = 'cn.autoforged.module_shop_stock'
 base { archivesName = "module_shop_stock" }
 
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
 neoForge {
     version = project.neo_version
-    parchment {
-        mappingsVersion = project.parchment_mappings_version
-        minecraftVersion = project.parchment_minecraft_version
-    }
     runs {
         client { client() }
         server { server(); programArgument '--nogui' }
@@ -34,7 +30,7 @@ def pick = { String key, String fallback -> (project.findProperty(key) ?: fallba
 def shopRootProp = project.findProperty('module_shop_root')
 def shopLibs = shopRootProp ? new File(file(shopRootProp.toString()), 'build/libs') : file('libs')
 def shopApiJar = pick('module_shop_api_jar', new File(shopLibs, "module_shop-${shopVersion}-api.jar").path)
-def shopJar = pick('module_shop_jar', new File(shopLibs, "module_shop-${shopVersion}.jar").path)
+def shopJar = pick('module_shop_jar', new File(shopLibs, "Module-Shop-${shopVersion}-for-NeoForge-${minecraft_version}.jar").path)
 
 tasks.named('compileJava').configure {
     def apiJar = shopApiJar
@@ -69,7 +65,7 @@ dependencies {
 // 项目路径含中文时类路径会乱码，表现为 "Could not execute test class ... ClassNotFoundException"。
 // 所以把编译产物复制到纯 ASCII 的临时目录再运行；路径本身就是纯 ASCII 时不做任何事。
 def pathIsAscii = { String s -> s.chars().allMatch { it < 128 } }
-def stageRoot = new File(System.getProperty('java.io.tmpdir'), 'module_shop_stock_test_cp')
+def stageRoot = new File(System.getProperty('java.io.tmpdir'), 'module_shop_stock_263_test_cp')
 def needStage = !pathIsAscii(projectDir.path)
 
 tasks.register("stageTestClasses", Sync) {

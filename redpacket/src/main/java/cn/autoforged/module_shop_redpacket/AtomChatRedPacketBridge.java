@@ -142,7 +142,7 @@ public final class AtomChatRedPacketBridge {
     public static void syncTerminalStateFor(ServerPlayer player, RedPacket packet,
                                             String statusText, String badgeText) {
         if (!isAvailable() || player == null || packet == null) return;
-        updateState(player.server, player, packet.id, true,
+        updateState(player.level().getServer(), player, packet.id, true,
                 statusText, badgeText, "/redpacket info " + packet.id);
     }
 

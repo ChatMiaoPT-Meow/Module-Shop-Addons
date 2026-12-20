@@ -1,15 +1,19 @@
 package cn.autoforged.module_shop_mobdrop.data;
 
+import cn.autoforged.module_shop_mobdrop.MobDropMod;
+import com.mojang.serialization.DataResult;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.Tag;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.saveddata.SavedDataType;
 
 /**
  * 玩家打怪掉钱统计数据持久化（{@code world/data/module_shop_mobdrop.dat}）。
@@ -60,30 +64,47 @@ public final class MobDropSavedData extends SavedData {
             if (tag == null) {
                 return s;
             }
-            s.totalEarned = Math.max(0L, tag.getLong("totalEarned"));
-            s.totalKills = Math.max(0L, tag.getLong("totalKills"));
-            s.maxSingleDrop = Math.max(0L, tag.getLong("maxSingleDrop"));
-            s.todayEpochDay = tag.getLong("todayEpochDay");
-            s.todayEarned = Math.max(0L, tag.getLong("todayEarned"));
-            s.todayKills = Math.max(0L, tag.getLong("todayKills"));
-            s.todayAntiFarmBlocked = Math.max(0L, tag.getLong("todayAntiFarmBlocked"));
-            s.totalDeathLost = Math.max(0L, tag.getLong("totalDeathLost"));
-            s.todayDeathLost = Math.max(0L, tag.getLong("todayDeathLost"));
-            s.totalDeathLossCount = Math.max(0L, tag.getLong("totalDeathLossCount"));
+            s.totalEarned = Math.max(0L, tag.getLongOr("totalEarned", 0L));
+            s.totalKills = Math.max(0L, tag.getLongOr("totalKills", 0L));
+            s.maxSingleDrop = Math.max(0L, tag.getLongOr("maxSingleDrop", 0L));
+            s.todayEpochDay = tag.getLongOr("todayEpochDay", 0L);
+            s.todayEarned = Math.max(0L, tag.getLongOr("todayEarned", 0L));
+            s.todayKills = Math.max(0L, tag.getLongOr("todayKills", 0L));
+            s.todayAntiFarmBlocked = Math.max(0L, tag.getLongOr("todayAntiFarmBlocked", 0L));
+            s.totalDeathLost = Math.max(0L, tag.getLongOr("totalDeathLost", 0L));
+            s.todayDeathLost = Math.max(0L, tag.getLongOr("todayDeathLost", 0L));
+            s.totalDeathLossCount = Math.max(0L, tag.getLongOr("totalDeathLossCount", 0L));
             return s;
         }
     }
 
     private final Map<UUID, PlayerDropStats> stats = new HashMap<>();
 
+    private static final SavedDataType<MobDropSavedData> TYPE = new SavedDataType<>(
+            Identifier.fromNamespaceAndPath(MobDropMod.MODID, FILE_ID),
+            level -> new MobDropSavedData(),
+            level -> {
+                var regs = level == null ? null : level.registryAccess();
+                return CompoundTag.CODEC.flatXmap(tag -> {
+                    try {
+                        return DataResult.success(load(tag, regs));
+                    } catch (RuntimeException ex) {
+                        return DataResult.error(() -> "Invalid mobdrop saved data: " + ex);
+                    }
+                }, data -> {
+                    try {
+                        return DataResult.success(data.save(new CompoundTag(), regs));
+                    } catch (RuntimeException ex) {
+                        return DataResult.error(() -> "Cannot encode mobdrop saved data: " + ex);
+                    }
+                });
+            });
+
     public MobDropSavedData() {
     }
 
     public static MobDropSavedData get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(
-                new SavedData.Factory<>(MobDropSavedData::new, MobDropSavedData::load, null),
-                FILE_ID
-        );
+        return server.overworld().getDataStorage().computeIfAbsent(TYPE);
     }
 
     public static long currentEpochDay() {
@@ -135,13 +156,12 @@ public final class MobDropSavedData extends SavedData {
         setDirty();
     }
 
-    @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         ListTag list = new ListTag();
         long today = currentEpochDay();
         for (Map.Entry<UUID, PlayerDropStats> entry : stats.entrySet()) {
             CompoundTag item = entry.getValue().toTag(today);
-            item.putUUID("player", entry.getKey());
+            item.store("player", UUIDUtil.CODEC, entry.getKey());
             list.add(item);
         }
         tag.put("players", list);
@@ -150,13 +170,11 @@ public final class MobDropSavedData extends SavedData {
 
     public static MobDropSavedData load(CompoundTag tag, HolderLookup.Provider registries) {
         MobDropSavedData data = new MobDropSavedData();
-        ListTag list = tag.getList("players", Tag.TAG_COMPOUND);
+        ListTag list = tag.getListOrEmpty("players");
         for (int i = 0; i < list.size(); i++) {
-            CompoundTag item = list.getCompound(i);
-            if (!item.hasUUID("player")) {
-                continue;
-            }
-            data.stats.put(item.getUUID("player"), PlayerDropStats.fromTag(item));
+            CompoundTag item = list.getCompoundOrEmpty(i);
+            item.read("player", UUIDUtil.CODEC).ifPresent(uuid ->
+                    data.stats.put(uuid, PlayerDropStats.fromTag(item)));
         }
         return data;
     }

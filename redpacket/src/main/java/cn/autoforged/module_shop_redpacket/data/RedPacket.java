@@ -3,10 +3,10 @@ package cn.autoforged.module_shop_redpacket.data;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.LongTag;
-import net.minecraft.nbt.Tag;
 
 /**
  * 一个红包。
@@ -23,7 +23,7 @@ public final class RedPacket {
     public record Claim(UUID player, String name, long amount, long time) {
         CompoundTag save() {
             CompoundTag tag = new CompoundTag();
-            tag.putUUID("player", this.player);
+            tag.store("player", UUIDUtil.CODEC, this.player);
             tag.putString("name", this.name);
             tag.putLong("amount", this.amount);
             tag.putLong("time", this.time);
@@ -31,7 +31,8 @@ public final class RedPacket {
         }
 
         static Claim load(CompoundTag tag) {
-            return new Claim(tag.getUUID("player"), tag.getString("name"), tag.getLong("amount"), tag.getLong("time"));
+            return new Claim(tag.read("player", UUIDUtil.CODEC).orElse(new UUID(0L, 0L)),
+                    tag.getStringOr("name", ""), tag.getLongOr("amount", 0L), tag.getLongOr("time", 0L));
         }
     }
 
@@ -120,7 +121,7 @@ public final class RedPacket {
     public CompoundTag save() {
         CompoundTag tag = new CompoundTag();
         tag.putString("id", this.id);
-        tag.putUUID("sender", this.sender);
+        tag.store("sender", UUIDUtil.CODEC, this.sender);
         tag.putString("senderName", this.senderName);
         tag.putLong("total", this.total);
         tag.putInt("count", this.count);
@@ -149,21 +150,26 @@ public final class RedPacket {
 
     public static RedPacket load(CompoundTag tag) {
         List<Long> pending = new ArrayList<>();
-        ListTag pendingTag = tag.getList("pending", Tag.TAG_LONG);
+        ListTag pendingTag = tag.getListOrEmpty("pending");
         for (int i = 0; i < pendingTag.size(); i++) {
-            pending.add(((LongTag) pendingTag.get(i)).getAsLong());
+            if (pendingTag.get(i) instanceof LongTag lt) {
+                pending.add(lt.longValue());
+            }
         }
-        RedPacket packet = new RedPacket(tag.getString("id"), tag.getUUID("sender"), tag.getString("senderName"),
-                tag.getLong("total"), tag.getInt("count"), tag.getBoolean("lucky"), tag.getString("password"),
-                tag.getString("greeting"), tag.getLong("createdAt"), tag.getLong("expiresAt"), pending,
-                tag.getString("currencyTierKey"), tag.getString("currencyName"));
-        ListTag claimTag = tag.getList("claims", Tag.TAG_COMPOUND);
+        RedPacket packet = new RedPacket(tag.getStringOr("id", ""),
+                tag.read("sender", UUIDUtil.CODEC).orElse(new UUID(0L, 0L)),
+                tag.getStringOr("senderName", ""),
+                tag.getLongOr("total", 0L), tag.getIntOr("count", 0), tag.getBooleanOr("lucky", false),
+                tag.getStringOr("password", ""), tag.getStringOr("greeting", ""),
+                tag.getLongOr("createdAt", 0L), tag.getLongOr("expiresAt", 0L), pending,
+                tag.getStringOr("currencyTierKey", ""), tag.getStringOr("currencyName", ""));
+        ListTag claimTag = tag.getListOrEmpty("claims");
         for (int i = 0; i < claimTag.size(); i++) {
-            packet.claims.add(Claim.load(claimTag.getCompound(i)));
+            packet.claims.add(Claim.load(claimTag.getCompoundOrEmpty(i)));
         }
-        packet.refunded = tag.getLong("refunded");
-        packet.finished = tag.getBoolean("finished");
-        packet.finishedAt = tag.getLong("finishedAt");
+        packet.refunded = tag.getLongOr("refunded", 0L);
+        packet.finished = tag.getBooleanOr("finished", false);
+        packet.finishedAt = tag.getLongOr("finishedAt", 0L);
         return packet;
     }
 }

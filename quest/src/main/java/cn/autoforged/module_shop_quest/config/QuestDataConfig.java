@@ -47,8 +47,8 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.nbt.TagParser;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -318,11 +318,35 @@ public final class QuestDataConfig {
         }
     }
 
+    public static CompoundTag encodeItemStack(ItemStack stack, HolderLookup.Provider registries) {
+        if (stack == null || stack.isEmpty()) {
+            return new CompoundTag();
+        }
+        DynamicOps<Tag> ops = registries != null
+                ? registries.createSerializationContext(NbtOps.INSTANCE)
+                : NbtOps.INSTANCE;
+        var encoded = ItemStack.CODEC.encodeStart(ops, stack).result();
+        if (encoded.isPresent() && encoded.get() instanceof CompoundTag ct) {
+            return ct;
+        }
+        return new CompoundTag();
+    }
+
+    public static ItemStack decodeItemStack(HolderLookup.Provider registries, CompoundTag tag) {
+        if (tag == null || tag.isEmpty()) {
+            return ItemStack.EMPTY;
+        }
+        DynamicOps<Tag> ops = registries != null
+                ? registries.createSerializationContext(NbtOps.INSTANCE)
+                : NbtOps.INSTANCE;
+        return ItemStack.CODEC.parse(ops, tag).result().orElse(ItemStack.EMPTY);
+    }
+
     public static ItemStack buildItemStack(ItemRewardSpec spec, HolderLookup.Provider registries) {
         if (spec == null || spec.item == null || spec.item.isBlank() || spec.count <= 0) {
             return ItemStack.EMPTY;
         }
-        ResourceLocation rl = ResourceLocation.tryParse(spec.item.trim());
+        Identifier rl = Identifier.tryParse(spec.item.trim());
         if (rl == null) {
             return ItemStack.EMPTY;
         }
@@ -357,7 +381,7 @@ public final class QuestDataConfig {
                     byte[] rawBytes = Base64.getDecoder().decode(b64);
                     CompoundTag savedTag = NbtIo.readCompressed(
                             new ByteArrayInputStream(rawBytes), NbtAccounter.create(2L * 1024L * 1024L));
-                    ResourceLocation savedId = ResourceLocation.tryParse(savedTag.getString("id"));
+                    Identifier savedId = Identifier.tryParse(savedTag.getStringOr("id", ""));
                     if (savedId == null || !savedId.equals(rl)) {
                         warnOnce("b64_id_mismatch:" + rl + ":" + savedId,
                                 "[{}] 物品 {} 的 stackNbtBase64 内 id({}) 与配置不一致，跳过 Base64 按新物品构建",
@@ -366,16 +390,16 @@ public final class QuestDataConfig {
                     } else {
                         savedTag.putInt("count", 1);
                         if (registries != null) {
-                            stack = ItemStack.parseOptional(registries, savedTag);
+                            stack = decodeItemStack(registries, savedTag);
                         }
                         if (stack.isEmpty()) {
                             stack = new ItemStack(item, 1);
-                            if (savedTag.contains("components", Tag.TAG_COMPOUND)) {
-                                DataComponentPatch.CODEC.parse(ops, savedTag.getCompound("components"))
-                                        .resultOrPartial(msg -> QuestMod.LOGGER.debug(
-                                                "[{}] 部分解析物品 {} 的 Base64 组件：{}", QuestMod.MODID, spec.item, msg))
-                                        .ifPresent(stack::applyComponents);
-                            }
+                            ItemStack targetStack = stack;
+                            savedTag.getCompound("components").ifPresent(compTag ->
+                                    DataComponentPatch.CODEC.parse(ops, compTag)
+                                            .resultOrPartial(msg -> QuestMod.LOGGER.debug(
+                                                    "[{}] 部分解析物品 {} 的 Base64 组件：{}", QuestMod.MODID, spec.item, msg))
+                                            .ifPresent(targetStack::applyComponents));
                         }
                     }
                 } catch (Exception e) {
@@ -387,12 +411,12 @@ public final class QuestDataConfig {
             }
         }
 
-        // 2. 其次：服主手改或手写的 componentsSnbt / nbt 别名（智能兼容 1.21.1 组件格式与 1.20/TACZ 自定义 NBT 格式）
+        // 2. 其次：服主手改或手写的 componentsSnbt / nbt 别名（智能兼容 26.3 组件格式与 1.20/TACZ 自定义 NBT 格式）
         if (stack.isEmpty() && spec.componentsSnbt != null && !spec.componentsSnbt.isBlank()) {
             try {
-                CompoundTag comp = TagParser.parseTag(spec.componentsSnbt.trim());
+                CompoundTag comp = TagParser.parseCompoundFully(spec.componentsSnbt.trim());
                 boolean hasNamespacedKey = false;
-                for (String key : comp.getAllKeys()) {
+                for (String key : comp.keySet()) {
                     if (key.indexOf(':') >= 0) {
                         hasNamespacedKey = true;
                         break;
@@ -404,7 +428,7 @@ public final class QuestDataConfig {
                         wrapper.putString("id", rl.toString());
                         wrapper.putInt("count", 1);
                         wrapper.put("components", comp);
-                        stack = ItemStack.parseOptional(registries, wrapper);
+                        stack = decodeItemStack(registries, wrapper);
                     }
                     if (stack.isEmpty()) {
                         stack = new ItemStack(item, 1);
@@ -440,7 +464,7 @@ public final class QuestDataConfig {
                 HolderLookup.RegistryLookup<Enchantment> enchLookup = registries.lookupOrThrow(Registries.ENCHANTMENT);
                 ItemEnchantments.Mutable mutable = new ItemEnchantments.Mutable(ItemEnchantments.EMPTY);
                 for (Map.Entry<String, Integer> entry : spec.enchantments.entrySet()) {
-                    ResourceLocation enchId = ResourceLocation.tryParse(entry.getKey());
+                    Identifier enchId = Identifier.tryParse(entry.getKey());
                     int lvl = entry.getValue() == null ? 0 : entry.getValue();
                     if (enchId != null && lvl > 0) {
                         ResourceKey<Enchantment> key = ResourceKey.create(Registries.ENCHANTMENT, enchId);
@@ -467,7 +491,7 @@ public final class QuestDataConfig {
         return stack.copyWithCount(clamped);
     }
 
-    private static String buildItemCacheKey(ResourceLocation rl, ItemRewardSpec spec, HolderLookup.Provider registries) {
+    private static String buildItemCacheKey(Identifier rl, ItemRewardSpec spec, HolderLookup.Provider registries) {
         String b64 = safeStr(spec.stackNbtBase64);
         String b64Sig = b64.isEmpty() ? "" : (b64.length() + ":" + b64.hashCode());
         return rl + "|" + safeStr(spec.snbtHash) + "|" + safeStr(spec.componentsSnbt)
@@ -496,7 +520,7 @@ public final class QuestDataConfig {
             var encoded = DataComponentPatch.CODEC.encodeStart(ops, patch)
                     .resultOrPartial(msg -> QuestMod.LOGGER.debug("[{}] 编码组件 SNBT 部分跳过：{}", QuestMod.MODID, msg));
             if (encoded.isPresent() && encoded.get() instanceof CompoundTag compTag && !compTag.isEmpty()) {
-                return compTag.getAsString();
+                return compTag.toString();
             }
         } catch (Throwable ignored) {
         }
@@ -564,12 +588,12 @@ public final class QuestDataConfig {
             CompoundTag saved = null;
             if (registries != null) {
                 try {
-                    Tag raw = single.saveOptional(registries);
-                    if (raw instanceof CompoundTag ct) {
+                    CompoundTag ct = encodeItemStack(single, registries);
+                    if (!ct.isEmpty()) {
                         saved = ct;
                     }
                 } catch (Exception e) {
-                    QuestMod.LOGGER.debug("[{}] saveOptional 序列化物品 {} 失败，降级 DataComponentPatch：{}",
+                    QuestMod.LOGGER.debug("[{}] encodeItemStack 序列化物品 {} 失败，降级 DataComponentPatch：{}",
                             QuestMod.MODID, itemId, e.getMessage());
                 }
             }
@@ -594,9 +618,8 @@ public final class QuestDataConfig {
                 } catch (Exception e) {
                     QuestMod.LOGGER.warn("[{}] 压缩物品 {} NBT 为 Base64 失败：{}", QuestMod.MODID, itemId, e.getMessage());
                 }
-                if (saved.contains("components", Tag.TAG_COMPOUND)) {
-                    CompoundTag comp = saved.getCompound("components");
-                    spec.componentsSnbt = comp.isEmpty() ? "" : comp.getAsString();
+                if (saved.get("components") instanceof CompoundTag comp) {
+                    spec.componentsSnbt = comp.isEmpty() ? "" : comp.toString();
                 }
                 spec.snbtHash = ItemRewardSpec.computeSnbtHash(spec.item, spec.componentsSnbt);
             }
@@ -611,7 +634,7 @@ public final class QuestDataConfig {
             }
             ItemEnchantments enchs = stack.getOrDefault(DataComponents.ENCHANTMENTS, ItemEnchantments.EMPTY);
             for (var entry : enchs.entrySet()) {
-                entry.getKey().unwrapKey().ifPresent(k -> spec.enchantments.put(k.location().toString(), entry.getIntValue()));
+                entry.getKey().unwrapKey().ifPresent(k -> spec.enchantments.put(k.identifier().toString(), entry.getIntValue()));
             }
         }
         return spec;

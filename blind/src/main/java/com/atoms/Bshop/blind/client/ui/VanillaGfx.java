@@ -2,18 +2,18 @@ package com.atoms.Bshop.blind.client.ui;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
-/** 原版 GuiGraphics 后端：AtomLib 不可用时的回退界面使用。字号参数忽略（原版字体固定）。 */
+/** 原版 GuiGraphicsExtractor 后端：AtomLib 不可用时的回退界面使用。字号参数忽略（原版字体固定）。 */
 public final class VanillaGfx implements Gfx {
-    private final GuiGraphics g;
+    private final GuiGraphicsExtractor g;
     private final Font font = Minecraft.getInstance().font;
 
-    public VanillaGfx(GuiGraphics g) {
+    public VanillaGfx(GuiGraphicsExtractor g) {
         this.g = g;
     }
 
@@ -45,7 +45,7 @@ public final class VanillaGfx implements Gfx {
             case CENTER -> x + (maxW - w) / 2.0F;
             case RIGHT -> x + maxW - w;
         };
-        g.drawString(font, fitted, Math.round(dx), Math.round(cy - 4.0F), color, false);
+        g.text(font, fitted, Math.round(dx), Math.round(cy - 4.0F), color, false);
     }
 
     @Override
@@ -55,8 +55,8 @@ public final class VanillaGfx implements Gfx {
 
     @Override
     public void icon(String itemId, String glyph, int color, float x, float y, float size) {
-        ResourceLocation rl = itemId == null ? null : ResourceLocation.tryParse(itemId);
-        var item = rl == null ? Items.AIR : BuiltInRegistries.ITEM.get(rl);
+        Identifier rl = itemId == null ? null : Identifier.tryParse(itemId);
+        var item = rl == null ? Items.AIR : BuiltInRegistries.ITEM.getValue(rl);
         if (item == Items.AIR) {
             fill(x, y, size, size, 0, (0x30 << 24) | (color & 0x00FFFFFF));
             text(glyph, x, y + size / 2.0F, size, Align.CENTER, size, true, color);
@@ -64,10 +64,10 @@ public final class VanillaGfx implements Gfx {
         }
         ItemStack stack = new ItemStack(item);
         float scale = size / 16.0F;
-        g.pose().pushPose();
-        g.pose().translate(x, y, 0.0F);
-        g.pose().scale(scale, scale, 1.0F);
-        g.renderItem(stack, 0, 0);
-        g.pose().popPose();
+        g.pose().pushMatrix();
+        g.pose().translate(x, y);
+        g.pose().scale(scale, scale);
+        g.item(stack, 0, 0);
+        g.pose().popMatrix();
     }
 }

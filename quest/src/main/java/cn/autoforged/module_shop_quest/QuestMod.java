@@ -53,7 +53,7 @@ public final class QuestMod {
                     "星途纪行附属需要 Module-Shop >= 1.8.0 或 Module-Shop-Eco >= 2.7.0（API >= 1.5.0），当前版本："
                             + apiDesc);
         }
-        container.registerConfig(ModConfig.Type.COMMON, QuestTomlConfig.SPEC);
+        container.registerConfig(ModConfig.Type.LOCAL, QuestTomlConfig.SPEC, MODID + "-common.toml");
 
         modBus.addListener(this::onCommonSetup);
         modBus.addListener(QuestNetwork::register);
@@ -67,7 +67,7 @@ public final class QuestMod {
         gameBus.addListener(this::onPlayerLogout);
         QuestEventBridge.registerNeoForgeListeners(gameBus);
 
-        if (FMLEnvironment.dist == Dist.CLIENT) {
+        if (FMLEnvironment.getDist() == Dist.CLIENT) {
             cn.autoforged.module_shop_quest.client.QuestClient.init(modBus);
         }
     }

@@ -30,7 +30,7 @@ public final class MobDropCommands {
                 .then(Commands.literal("stats")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
-                            PlayerDropStats s = MobDropSavedData.get(player.server).statsOf(player.getUUID());
+                            PlayerDropStats s = MobDropSavedData.get(player.level().getServer()).statsOf(player.getUUID());
                             String cur = MobDropManager.activeCurrencyName();
                             ctx.getSource().sendSuccess(() -> Component.translatable(
                                     "msg.module_shop_mobdrop.cmd_stats",
@@ -85,17 +85,17 @@ public final class MobDropCommands {
                             return 1;
                         }))
                 .then(Commands.literal("toggle")
-                        .requires(src -> src.hasPermission(2))
+                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                         .executes(ctx -> toggleEnabled(ctx.getSource(), !MobDropConfigManager.get().enabled))
                         .then(Commands.argument("enabled", BoolArgumentType.bool())
                                 .executes(ctx -> toggleEnabled(ctx.getSource(), BoolArgumentType.getBool(ctx, "enabled")))))
                 .then(Commands.literal("antifarm")
-                        .requires(src -> src.hasPermission(2))
+                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                         .executes(ctx -> toggleAntiFarm(ctx.getSource(), !MobDropConfigManager.get().antiFarm.enabled))
                         .then(Commands.argument("enabled", BoolArgumentType.bool())
                                 .executes(ctx -> toggleAntiFarm(ctx.getSource(), BoolArgumentType.getBool(ctx, "enabled")))))
                 .then(Commands.literal("reload")
-                        .requires(src -> src.hasPermission(2))
+                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                         .executes(ctx -> {
                             MobDropConfigData loaded = MobDropConfigManager.loadOrCreate();
                             MobDropManager.broadcastSync(ctx.getSource().getServer());
@@ -105,7 +105,7 @@ public final class MobDropCommands {
                             return 1;
                         }))
                 .then(Commands.literal("reset")
-                        .requires(src -> src.hasPermission(2))
+                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                         .executes(ctx -> {
                             MobDropConfigManager.resetToDefault();
                             MobDropManager.antiFarmTracker().clear();
@@ -116,7 +116,7 @@ public final class MobDropCommands {
                             return 1;
                         }))
                 .then(Commands.literal("set")
-                        .requires(src -> src.hasPermission(2))
+                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                         .then(Commands.argument("target", StringArgumentType.string())
                                 .then(Commands.argument("min", LongArgumentType.longArg(0L))
                                         .then(Commands.argument("max", LongArgumentType.longArg(0L))
@@ -134,7 +134,7 @@ public final class MobDropCommands {
                                                                 LongArgumentType.getLong(ctx, "max"),
                                                                 DoubleArgumentType.getDouble(ctx, "chance"))))))))
                 .then(Commands.literal("remove")
-                        .requires(src -> src.hasPermission(2))
+                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                         .then(Commands.argument("ruleId", StringArgumentType.word())
                                 .executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "ruleId");
@@ -170,12 +170,12 @@ public final class MobDropCommands {
                                     return 1;
                                 }))
                         .then(Commands.literal("toggle")
-                                .requires(src -> src.hasPermission(2))
+                                .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                                 .executes(ctx -> toggleDeathLoss(ctx.getSource(), !MobDropConfigManager.get().deathLoss.enabled))
                                 .then(Commands.argument("enabled", BoolArgumentType.bool())
                                         .executes(ctx -> toggleDeathLoss(ctx.getSource(), BoolArgumentType.getBool(ctx, "enabled")))))
                         .then(Commands.literal("mode")
-                                .requires(src -> src.hasPermission(2))
+                                .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                                 .then(Commands.literal("percent")
                                         .then(Commands.argument("percent", DoubleArgumentType.doubleArg(0.0D, 100.0D))
                                                 .executes(ctx -> setDeathPercent(ctx.getSource(),
@@ -216,7 +216,7 @@ public final class MobDropCommands {
                                                             return 1;
                                                         })))))
                         .then(Commands.literal("protect")
-                                .requires(src -> src.hasPermission(2))
+                                .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                                 .then(Commands.argument("balance", LongArgumentType.longArg(0L))
                                         .executes(ctx -> {
                                             MobDropConfigData next = MobDropConfigManager.get().copy();
@@ -228,7 +228,7 @@ public final class MobDropCommands {
                                             return 1;
                                         })))
                         .then(Commands.literal("pvp")
-                                .requires(src -> src.hasPermission(2))
+                                .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                                 .then(Commands.argument("transfer", BoolArgumentType.bool())
                                         .executes(ctx -> setDeathPvp(ctx.getSource(),
                                                 BoolArgumentType.getBool(ctx, "transfer"), -1.0D))
@@ -237,7 +237,7 @@ public final class MobDropCommands {
                                                         BoolArgumentType.getBool(ctx, "transfer"),
                                                         DoubleArgumentType.getDouble(ctx, "ratioPercent"))))))
                         .then(Commands.literal("onlypvp")
-                                .requires(src -> src.hasPermission(2))
+                                .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                                 .then(Commands.argument("enabled", BoolArgumentType.bool())
                                         .executes(ctx -> {
                                             MobDropConfigData next = MobDropConfigManager.get().copy();
@@ -249,7 +249,7 @@ public final class MobDropCommands {
                                             return 1;
                                         })))
                         .then(Commands.literal("keepinv")
-                                .requires(src -> src.hasPermission(2))
+                                .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                                 .then(Commands.argument("respect", BoolArgumentType.bool())
                                         .executes(ctx -> {
                                             MobDropConfigData next = MobDropConfigManager.get().copy();
@@ -261,7 +261,7 @@ public final class MobDropCommands {
                                             return 1;
                                         })))
                         .then(Commands.literal("cooldown")
-                                .requires(src -> src.hasPermission(2))
+                                .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                                 .then(Commands.argument("seconds", IntegerArgumentType.integer(0, 86_400))
                                         .executes(ctx -> {
                                             MobDropConfigData next = MobDropConfigManager.get().copy();

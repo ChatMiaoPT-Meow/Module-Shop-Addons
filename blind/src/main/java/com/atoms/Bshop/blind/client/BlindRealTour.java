@@ -94,9 +94,9 @@ public final class BlindRealTour {
         try {
             Class<?> cls = Class.forName("cn.autoforged.module_shop.client.screen.ShopScreen");
             Screen screen = (Screen) cls.getConstructor(String.class).newInstance(tabId);
-            mc.setScreen(screen);
+            mc.gui.setScreen(screen);
         } catch (ReflectiveOperationException ignored) {
-            mc.setScreen(new BlindAuctionScreen());
+            mc.gui.setScreen(new BlindAuctionScreen());
         }
     }
 
@@ -105,6 +105,6 @@ public final class BlindRealTour {
         if (!dir.isDirectory()) {
             dir.mkdirs();
         }
-        Screenshot.grab(dir, fileName, mc.getMainRenderTarget(), msg -> { });
+        Screenshot.grab(dir, fileName, mc.gameRenderer.mainRenderTarget(), 1, msg -> { });
     }
 }

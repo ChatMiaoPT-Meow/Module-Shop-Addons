@@ -30,6 +30,7 @@ public final class QuestClient {
     }
 
     public static void init(IEventBus modBus) {
+        QuestNetwork.registerClientSender(net.neoforged.neoforge.client.network.ClientPacketDistributor::sendToServer);
         modBus.addListener(QuestClient::onClientSetup);
         NeoForge.EVENT_BUS.addListener(QuestClient::onLoggingOut);
     }
@@ -64,21 +65,21 @@ public final class QuestClient {
         if (tag == null) {
             return;
         }
-        String type = tag.getString("type");
+        String type = tag.getStringOr("type", "");
         switch (type) {
-            case "snapshot" -> QuestClientState.applySnapshot(tag.getCompound("snapshot"));
+            case "snapshot" -> QuestClientState.applySnapshot(tag.getCompoundOrEmpty("snapshot"));
             case "online_delta" -> QuestClientState.applyOnlineDelta(tag);
             case "admin_config" -> QuestClientState.applyAdminConfig(tag);
             case "admin_registries" -> QuestClientState.applyAdminRegistries(tag);
             case "action_result" -> {
-                boolean ok = tag.getBoolean("ok");
-                String msgKey = tag.getString("message");
-                String sound = tag.getString("sound");
+                boolean ok = tag.getBooleanOr("ok", false);
+                String msgKey = tag.getStringOr("message", "");
+                String sound = tag.getStringOr("sound", "");
                 if (tag.contains("snapshot")) {
-                    QuestClientState.applySnapshot(tag.getCompound("snapshot"));
+                    QuestClientState.applySnapshot(tag.getCompoundOrEmpty("snapshot"));
                 }
                 if (!msgKey.isBlank()) {
-                    String arg = tag.getString("messageArg");
+                    String arg = tag.getStringOr("messageArg", "");
                     String localized = (arg != null && !arg.isBlank())
                             ? Component.translatable(msgKey, arg).getString()
                             : Component.translatable(msgKey).getString();

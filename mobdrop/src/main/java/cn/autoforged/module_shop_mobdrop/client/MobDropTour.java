@@ -149,7 +149,7 @@ final class MobDropTour {
                 .append(" tab=").append(MobDropClientState.activeTab)
                 .append(" mode=").append(MobDropClientState.deathDraftMode)
                 .append('\n');
-        Screenshot.grab(dir, name + ".png", mc.getMainRenderTarget(), c -> {
+        Screenshot.grab(dir, name + ".png", mc.gameRenderer.mainRenderTarget(), 1, c -> {
         });
         flushReport(mc);
     }

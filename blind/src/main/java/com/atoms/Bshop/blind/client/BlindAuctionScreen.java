@@ -4,14 +4,18 @@ import cn.autoforged.module_shop.api.client.ShopTheme;
 import com.atoms.Bshop.blind.client.ui.VanillaGfx;
 import com.atoms.Bshop.blind.client.view.BlindVaultRouterView;
 import com.atoms.Bshop.blind.network.BlindAuctionNetwork;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
 /**
  * 独立盲仓界面：快捷键打开，以及商店内容页不可用时的回退界面。
- * AtomLib 可用时与商店页同样用 Skija 绘制；不可用时退回原版 GuiGraphics。ESC 回到上一个界面。
+ * AtomLib 可用时与商店页同样用 Skija 绘制；不可用时退回原版 GuiGraphicsExtractor。ESC 回到上一个界面。
  */
 public class BlindAuctionScreen extends Screen {
     private static final int W = 280;
@@ -22,7 +26,7 @@ public class BlindAuctionScreen extends Screen {
 
     public BlindAuctionScreen() {
         super(Component.translatable("module_shop_blind.nav.title"));
-        this.parent = Minecraft.getInstance().screen;
+        this.parent = Minecraft.getInstance().gui.screen();
     }
 
     @Override
@@ -31,8 +35,8 @@ public class BlindAuctionScreen extends Screen {
     }
 
     @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        super.render(g, mouseX, mouseY, partialTick);
+    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+        super.extractRenderState(g, mouseX, mouseY, partialTick);
         int x = (this.width - W) / 2;
         int y = (this.height - H) / 2;
         if (atom == null) {
@@ -49,21 +53,31 @@ public class BlindAuctionScreen extends Screen {
     }
 
     @Override
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (view.mouseClicked(mouseX, mouseY, button)) return true;
-        return super.mouseClicked(mouseX, mouseY, button);
+    public boolean mouseClicked(MouseButtonEvent event, boolean isDoubleClick) {
+        int button = switch (event.button()) {
+            case InputConstants.MOUSE_BUTTON_LEFT -> 0;
+            case InputConstants.MOUSE_BUTTON_RIGHT -> 1;
+            case InputConstants.MOUSE_BUTTON_MIDDLE -> 2;
+            default -> event.button();
+        };
+        if (view.mouseClicked(event.x(), event.y(), button)) return true;
+        return super.mouseClicked(event, isDoubleClick);
     }
 
     @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (view.keyPressed(keyCode, scanCode, modifiers)) return true;
-        return super.keyPressed(keyCode, scanCode, modifiers);
+    public boolean keyPressed(KeyEvent event) {
+        if (view.keyPressed(event.key(), event.keycode(), event.modifiers())) return true;
+        return super.keyPressed(event);
     }
 
     @Override
-    public boolean charTyped(char codePoint, int modifiers) {
-        if (view.charTyped(codePoint, modifiers)) return true;
-        return super.charTyped(codePoint, modifiers);
+    public boolean charTyped(CharacterEvent event) {
+        boolean handled = false;
+        for (char unit : event.codepointAsString().toCharArray()) {
+            handled |= view.charTyped(unit, 0);
+        }
+        if (handled) return true;
+        return super.charTyped(event);
     }
 
     @Override
@@ -74,6 +88,6 @@ public class BlindAuctionScreen extends Screen {
     @Override
     public void onClose() {
         BlindAuctionState.setKeypadOpen(false);
-        Minecraft.getInstance().setScreen(this.parent);
+        Minecraft.getInstance().gui.setScreen(this.parent);
     }
 }

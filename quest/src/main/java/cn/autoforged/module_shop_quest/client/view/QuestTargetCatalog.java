@@ -16,7 +16,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.locale.Language;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.BlockItem;
@@ -204,7 +204,7 @@ public final class QuestTargetCatalog {
 
         // 1. 常用物品置顶
         for (String idStr : POPULAR_ITEM_IDS) {
-            ResourceLocation rl = ResourceLocation.tryParse(idStr);
+            Identifier rl = Identifier.tryParse(idStr);
             if (rl == null) continue;
             Item it = BuiltInRegistries.ITEM.getOptional(rl).orElse(Items.AIR);
             if (it != Items.AIR) {
@@ -235,7 +235,7 @@ public final class QuestTargetCatalog {
                             if (raw == null || raw.isEmpty()) continue;
                             ItemStack copy = raw.copy();
                             copy.setCount(1);
-                            ResourceLocation rl = BuiltInRegistries.ITEM.getKey(copy.getItem());
+                            Identifier rl = BuiltInRegistries.ITEM.getKey(copy.getItem());
                             if (rl == null) continue;
                             String dedupKey = QuestItemHelper.catalogDedupKey(copy, regs);
                             if (seenKeys.add(dedupKey)) {
@@ -258,7 +258,7 @@ public final class QuestTargetCatalog {
             if (it == Items.AIR || seenBaseItems.contains(it)) {
                 continue;
             }
-            ResourceLocation rl = BuiltInRegistries.ITEM.getKey(it);
+            Identifier rl = BuiltInRegistries.ITEM.getKey(it);
             ItemStack st = new ItemStack(it, 1);
             String dedupKey = QuestItemHelper.catalogDedupKey(st, regs);
             if (seenKeys.add(dedupKey)) {
@@ -271,7 +271,7 @@ public final class QuestTargetCatalog {
         lastQueryKey = "";
     }
 
-    private static Entry makeItemEntry(ItemStack stack, ResourceLocation rl) {
+    private static Entry makeItemEntry(ItemStack stack, Identifier rl) {
         String targetId = QuestItemHelper.buildTargetId(stack);
         String name = QuestItemHelper.cleanDisplayText(stack.getHoverName());
         if (name.isBlank()) {
@@ -334,7 +334,7 @@ public final class QuestTargetCatalog {
         Set<Block> added = new LinkedHashSet<>(count);
 
         for (String idStr : POPULAR_BLOCK_IDS) {
-            ResourceLocation rl = ResourceLocation.tryParse(idStr);
+            Identifier rl = Identifier.tryParse(idStr);
             if (rl == null) continue;
             Block b = BuiltInRegistries.BLOCK.getOptional(rl).orElse(Blocks.AIR);
             if (b != Blocks.AIR && added.add(b)) {
@@ -345,7 +345,7 @@ public final class QuestTargetCatalog {
             if (b == Blocks.AIR || b == Blocks.CAVE_AIR || b == Blocks.VOID_AIR || !added.add(b)) {
                 continue;
             }
-            ResourceLocation rl = BuiltInRegistries.BLOCK.getKey(b);
+            Identifier rl = BuiltInRegistries.BLOCK.getKey(b);
             out.add(makeBlockEntry(b, rl));
         }
 
@@ -353,7 +353,7 @@ public final class QuestTargetCatalog {
         lastQueryKey = "";
     }
 
-    private static Entry makeBlockEntry(Block block, ResourceLocation rl) {
+    private static Entry makeBlockEntry(Block block, Identifier rl) {
         Item asItem = block.asItem();
         ItemStack icon = (asItem != Items.AIR) ? new ItemStack(asItem, 1) : new ItemStack(Items.STONE, 1);
         String id = rl.toString();
@@ -388,7 +388,7 @@ public final class QuestTargetCatalog {
         Set<EntityType<?>> added = new LinkedHashSet<>(count);
 
         for (String idStr : POPULAR_ENTITY_IDS) {
-            ResourceLocation rl = ResourceLocation.tryParse(idStr);
+            Identifier rl = Identifier.tryParse(idStr);
             if (rl == null) continue;
             EntityType<?> et = BuiltInRegistries.ENTITY_TYPE.getOptional(rl).orElse(null);
             if (et != null && added.add(et)) {
@@ -399,14 +399,14 @@ public final class QuestTargetCatalog {
             if (!added.add(et)) {
                 continue;
             }
-            ResourceLocation rl = BuiltInRegistries.ENTITY_TYPE.getKey(et);
+            Identifier rl = BuiltInRegistries.ENTITY_TYPE.getKey(et);
             out.add(makeEntityEntry(et, rl));
         }
         for (String tagId : cn.autoforged.module_shop_quest.client.QuestClientState.syncedEntityTags()) {
             if (tagId == null || tagId.isBlank()) continue;
             String norm = tagId.trim();
             String withoutHash = norm.startsWith("#") ? norm.substring(1) : norm;
-            ResourceLocation rl = ResourceLocation.tryParse(withoutHash);
+            Identifier rl = Identifier.tryParse(withoutHash);
             String ns = rl != null ? rl.getNamespace() : "minecraft";
             String path = rl != null ? rl.getPath() : withoutHash;
             String disp = "实体标签 · " + prettifyPath(path);
@@ -427,26 +427,22 @@ public final class QuestTargetCatalog {
         lastQueryKey = "";
     }
 
-    private static Entry makeEntityEntry(EntityType<?> et, ResourceLocation rl) {
+    private static Entry makeEntityEntry(EntityType<?> et, Identifier rl) {
         String id = rl.toString();
         String name = QuestItemHelper.cleanDisplayText(et.getDescription());
         if (name.isBlank()) {
             name = prettifyPath(rl.getPath());
         }
         boolean isLiving = et.getCategory() != MobCategory.MISC;
-        SpawnEggItem egg = SpawnEggItem.byId(et);
-        ItemStack icon;
-        if (egg != null) {
-            icon = new ItemStack(egg, 1);
-        } else {
-            icon = switch (et.getCategory()) {
-                case MONSTER -> new ItemStack(Items.ZOMBIE_HEAD, 1);
-                case CREATURE -> new ItemStack(Items.COOKED_BEEF, 1);
-                case WATER_CREATURE, WATER_AMBIENT, UNDERGROUND_WATER_CREATURE, AXOLOTLS -> new ItemStack(Items.COD, 1);
-                case AMBIENT -> new ItemStack(Items.FEATHER, 1);
-                default -> new ItemStack(Items.SPAWNER, 1);
-            };
-        }
+        ItemStack icon = SpawnEggItem.byId(et)
+                .map(h -> new ItemStack(h.value(), 1))
+                .orElseGet(() -> switch (et.getCategory()) {
+                    case MONSTER -> new ItemStack(Items.ZOMBIE_HEAD, 1);
+                    case CREATURE -> new ItemStack(Items.COOKED_BEEF, 1);
+                    case WATER_CREATURE, WATER_AMBIENT, UNDERGROUND_WATER_CREATURE, AXOLOTLS -> new ItemStack(Items.COD, 1);
+                    case AMBIENT -> new ItemStack(Items.FEATHER, 1);
+                    default -> new ItemStack(Items.SPAWNER, 1);
+                });
         ENTITY_NAME_MAP.put(id.toLowerCase(Locale.ROOT), name);
         return new Entry(
                 Kind.ENTITY,
@@ -489,9 +485,9 @@ public final class QuestTargetCatalog {
             Minecraft mc = Minecraft.getInstance();
             if (mc != null && mc.level != null) {
                 mc.level.registryAccess().lookup(Registries.BIOME).ifPresent(lookup ->
-                        lookup.listElementIds().forEach(k -> biomeIds.add(k.location().toString())));
+                        lookup.listElementIds().forEach(k -> biomeIds.add(k.identifier().toString())));
                 mc.level.registryAccess().lookup(Registries.STRUCTURE).ifPresent(lookup ->
-                        lookup.listElementIds().forEach(k -> structureIds.add(k.location().toString())));
+                        lookup.listElementIds().forEach(k -> structureIds.add(k.identifier().toString())));
             }
         } catch (Throwable ignored) {
         }
@@ -499,7 +495,7 @@ public final class QuestTargetCatalog {
         Language lang = Language.getInstance();
         List<Entry> bList = new ArrayList<>(biomeIds.size());
         for (String id : biomeIds) {
-            ResourceLocation rl = ResourceLocation.tryParse(id);
+            Identifier rl = Identifier.tryParse(id);
             String ns = rl != null ? rl.getNamespace() : "minecraft";
             String path = rl != null ? rl.getPath() : id;
             String key = "biome." + ns + "." + path;
@@ -519,7 +515,7 @@ public final class QuestTargetCatalog {
 
         List<Entry> sList = new ArrayList<>(structureIds.size());
         for (String id : structureIds) {
-            ResourceLocation rl = ResourceLocation.tryParse(id);
+            Identifier rl = Identifier.tryParse(id);
             String ns = rl != null ? rl.getNamespace() : "minecraft";
             String path = rl != null ? rl.getPath() : id;
             String key = "structure." + ns + "." + path;
@@ -653,7 +649,7 @@ public final class QuestTargetCatalog {
             }
         }
         String baseId = ConfigModels.extractBaseTargetId(trimmed).toLowerCase(Locale.ROOT);
-        ResourceLocation rl = ResourceLocation.tryParse(baseId);
+        Identifier rl = Identifier.tryParse(baseId);
         if (rl == null) {
             return new ItemStack(Items.PAPER);
         }
@@ -669,8 +665,9 @@ public final class QuestTargetCatalog {
             }
             case ENTITY -> {
                 EntityType<?> et = BuiltInRegistries.ENTITY_TYPE.getOptional(rl).orElse(null);
-                SpawnEggItem egg = et != null ? SpawnEggItem.byId(et) : null;
-                yield egg != null ? new ItemStack(egg) : new ItemStack(Items.ZOMBIE_HEAD);
+                yield et != null
+                        ? SpawnEggItem.byId(et).map(h -> new ItemStack(h.value(), 1)).orElseGet(() -> new ItemStack(Items.ZOMBIE_HEAD))
+                        : new ItemStack(Items.ZOMBIE_HEAD);
             }
             case BIOME -> biomeIcon(rl.getPath());
             case STRUCTURE -> structureIcon(rl.getPath());

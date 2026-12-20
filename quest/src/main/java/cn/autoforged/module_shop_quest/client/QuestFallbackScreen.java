@@ -6,7 +6,7 @@ import cn.autoforged.module_shop_quest.client.QuestClientState.PassRow;
 import cn.autoforged.module_shop_quest.client.QuestClientState.QuestRow;
 import cn.autoforged.module_shop_quest.config.QuestItemHelper;
 import java.util.List;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -141,13 +141,13 @@ public final class QuestFallbackScreen extends Screen {
     }
 
     @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        renderBackground(g, mouseX, mouseY, partialTick);
+    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+        extractTransparentBackground(g);
         int left = (this.width - 420) / 2;
         int top = 26;
 
         g.fill(left - 8, top - 18, left + 428, top + 226, 0xCC161A22);
-        g.drawString(this.font, this.title, left, top - 12, 0xFFF5F7FA);
+        g.text(this.font, this.title, left, top - 12, 0xFFF5F7FA, true);
 
         String stat = String.format("Lv.%d/%d (%d PT) | 今日活跃 %dm | 本周活跃 %dm",
                 QuestClientState.currentLevel(),
@@ -155,7 +155,7 @@ public final class QuestFallbackScreen extends Screen {
                 QuestClientState.seasonPoints(),
                 QuestClientState.dailyMinutes(),
                 QuestClientState.weeklyMinutes());
-        g.drawString(this.font, stat, left, top + 27, 0xFFAAB4C4);
+        g.text(this.font, stat, left, top + 27, 0xFFAAB4C4, true);
 
         int totalRows = currentRowCount();
         int listTop = top + 48;
@@ -170,31 +170,34 @@ public final class QuestFallbackScreen extends Screen {
                 PassRow r = QuestClientState.passRows().get(idx);
                 String line = String.format("Lv.%d (%d PT) | 免费:+%d %s | 进阶:+%d %s",
                         r.level(), r.reqPoints(), r.freeReward().money(), curName, r.premReward().money(), curName);
-                g.drawString(this.font, line, left + 6, rowY + 5, 0xFFE6ECF5);
+                g.text(this.font, line, left + 6, rowY + 5, 0xFFE6ECF5, true);
             } else if (tab == 1 || tab == 2) {
                 List<QuestRow> rows = tab == 1 ? QuestClientState.dailyRows() : QuestClientState.weeklyRows();
                 QuestRow r = rows.get(idx);
                 String line = String.format("%s [%d/%d] (+%d %s / +%d PT)",
                         QuestItemHelper.cleanDisplayString(r.title()), r.progress(), r.target(), r.reward().money(), curName, r.reward().points());
-                g.drawString(this.font, line, left + 6, rowY + 5, r.claimed() ? 0xFF7B8494 : 0xFFE6ECF5);
+                g.text(this.font, line, left + 6, rowY + 5, r.claimed() ? 0xFF7B8494 : 0xFFE6ECF5, true);
             } else {
                 OnlineRow r = QuestClientState.onlineRows().get(idx);
                 String line = String.format("%s [%d/%dm] (+%d %s / +%d PT)",
                         QuestItemHelper.cleanDisplayString(r.title()), r.currentMin(), r.reqMin(), r.reward().money(), curName, r.reward().points());
-                g.drawString(this.font, line, left + 6, rowY + 5, r.claimed() ? 0xFF7B8494 : 0xFFE6ECF5);
+                g.text(this.font, line, left + 6, rowY + 5, r.claimed() ? 0xFF7B8494 : 0xFFE6ECF5, true);
             }
         }
 
         int maxPage = Math.max(1, (totalRows + PAGE_SIZE - 1) / PAGE_SIZE);
-        g.drawCenteredString(this.font, (page + 1) + " / " + maxPage, left + 56, listTop + PAGE_SIZE * 24 + 11, 0xFFD0D7E2);
+        String pageStr = (page + 1) + " / " + maxPage;
+        g.text(this.font, pageStr, left + 56 - this.font.width(pageStr) / 2, listTop + PAGE_SIZE * 24 + 11, 0xFFD0D7E2, true);
 
         String banner = QuestItemHelper.cleanDisplayString(QuestClientState.activeBanner());
         if (!banner.isBlank()) {
-            g.drawString(this.font, banner, left + 130, listTop + PAGE_SIZE * 24 + 11,
-                    QuestClientState.bannerOk() ? 0xFF55E08A : 0xFFFF6B6B);
+            g.text(this.font, banner, left + 130, listTop + PAGE_SIZE * 24 + 11,
+                    QuestClientState.bannerOk() ? 0xFF55E08A : 0xFFFF6B6B, true);
         }
 
-        super.render(g, mouseX, mouseY, partialTick);
+        for (var renderable : this.renderables) {
+            renderable.extractRenderState(g, mouseX, mouseY, partialTick);
+        }
     }
 
     @Override

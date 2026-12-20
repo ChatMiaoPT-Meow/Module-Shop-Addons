@@ -292,8 +292,8 @@ public final class NewsEngine {
         LOG.info("[股市快讯] {} {} {}", def.logName(), signPct, text);
 
         for (ServerPlayer online : server.getPlayerList().getPlayers()) {
-            online.displayClientMessage(Component.translatable("msg.stock.news_broadcast",
-                    def.logName(), signPct, text), false);
+            online.sendSystemMessage(Component.translatable("msg.stock.news_broadcast",
+                    def.logName(), signPct, text));
         }
         StockServer.afterAdminChange(server, data);
     }

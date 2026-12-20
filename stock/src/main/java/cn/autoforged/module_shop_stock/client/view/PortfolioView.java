@@ -628,7 +628,7 @@ public final class PortfolioView implements StockView {
 
     @Override
     public boolean mouseScrolled(AddonFrame f, double mx, double my, double amount) {
-        boolean page = net.minecraft.client.gui.screens.Screen.hasShiftDown();
+        boolean page = net.minecraft.client.Minecraft.getInstance().hasShiftDown();
         return POSITIONS.wheel(mx, my, amount, page) || ORDERS.wheel(mx, my, amount, page);
     }
 

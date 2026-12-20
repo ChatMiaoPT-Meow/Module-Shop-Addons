@@ -1,5 +1,5 @@
 modLoader="javafml"
-loaderVersion="[4,)"
+loaderVersion="${loader_version_range}"
 license="MIT"
 
 [[mods]]
@@ -18,14 +18,14 @@ description='''
 [[dependencies.module_shop_mobdrop]]
     modId="neoforge"
     type="required"
-    versionRange="[21.1,21.2)"
+    versionRange="${neo_version_range}"
     ordering="NONE"
     side="BOTH"
 
 [[dependencies.module_shop_mobdrop]]
     modId="minecraft"
     type="required"
-    versionRange="[1.21.1]"
+    versionRange="${minecraft_version_range}"
     ordering="NONE"
     side="BOTH"
 
@@ -38,8 +38,8 @@ description='''
 
 [[dependencies.module_shop_mobdrop]]
     modId="atomlib"
-    type="required"
-    versionRange="[0.1.0-beta,)"
+    type="optional"
+    versionRange="${atomlib_version_range}"
     ordering="AFTER"
     side="CLIENT"
     reason="打怪掉钱侧栏页面使用 AtomLib 绘制（无 AtomLib 时自动切换为原版回退界面）。"

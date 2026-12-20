@@ -7,6 +7,7 @@ import cn.autoforged.module_shop.client.ui.render.Text;
 import cn.autoforged.module_shop.client.ui.v2.ListTable;
 import cn.autoforged.module_shop.client.ui.v2.V2;
 import cn.autoforged.module_shop.client.ui.widget.Motion;
+import com.mojang.blaze3d.platform.InputConstants;
 import io.github.humbleui.skija.Canvas;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -14,11 +15,11 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 
 /**
@@ -74,11 +75,11 @@ public class RedPacketDetailAtomScreen extends Screen {
     void replace(CompoundTag data) {
         this.data = data;
         this.rows.clear();
-        ListTag list = data.getList("claims", Tag.TAG_COMPOUND);
+        ListTag list = data.getListOrEmpty("claims");
         for (int i = 0; i < list.size(); i++) {
-            CompoundTag c = list.getCompound(i);
-            this.rows.add(new Row(c.getString("name"), c.getLong("amount"), c.getLong("time"),
-                    c.getBoolean("me"), c.getBoolean("best")));
+            CompoundTag c = list.getCompoundOrEmpty(i);
+            this.rows.add(new Row(c.getStringOr("name", ""), c.getLongOr("amount", 0L), c.getLongOr("time", 0L),
+                    c.getBooleanOr("me", false), c.getBooleanOr("best", false)));
         }
         TABLE.scrollToTop();
     }
@@ -119,8 +120,8 @@ public class RedPacketDetailAtomScreen extends Screen {
     // ------------------------------------------------------------------ 绘制
 
     @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        renderBackground(g, mouseX, mouseY, partialTick);
+    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+        extractBackground(g, mouseX, mouseY, partialTick);
         float dt = this.clock.tick();
         this.openT = Motion.approach(this.openT, 1.0F, dt, 90.0F);
         metrics();
@@ -132,9 +133,9 @@ public class RedPacketDetailAtomScreen extends Screen {
     private void paint(Canvas c, float mx, float my, float dt) {
         float x = this.px;
         float y = this.py;
-        String currency = this.data.getString("currency");
-        long total = this.data.getLong("total");
-        int count = this.data.getInt("count");
+        String currency = this.data.getStringOr("currency", "");
+        long total = this.data.getLongOr("total", 0L);
+        int count = this.data.getIntOr("count", 0);
         RedPacketView.Status status = RedPacketView.status(this.data);
         long claimed = RedPacketView.claimed(this.data);
 
@@ -166,9 +167,9 @@ public class RedPacketDetailAtomScreen extends Screen {
         int stColor = status == RedPacketView.Status.ACTIVE ? ShopTheme.gold()
                 : status == RedPacketView.Status.DONE ? ShopTheme.green() : ShopTheme.text3();
         tx += V2.tag(c, RedPacketView.statusName(status), stColor, tx, cy);
-        boolean lucky = this.data.getBoolean("lucky");
+        boolean lucky = this.data.getBooleanOr("lucky", false);
         tx += V2.tag(c, RedPacketView.modeName(this.data), lucky ? ShopTheme.red() : ShopTheme.accent(), tx, cy);
-        if (this.data.getBoolean("hasPassword")) {
+        if (this.data.getBooleanOr("hasPassword", false)) {
             V2.tag(c, tr("gui.module_shop_redpacket.tag_password"), ShopTheme.gold(), tx, cy);
         }
 
@@ -182,7 +183,7 @@ public class RedPacketDetailAtomScreen extends Screen {
         V2.button(c, copy, V2.Btn.NORMAL, this.copyRect[0], this.copyRect[1], cw, V2.CTRL,
                 in(this.copyRect, mx, my) ? 1.0F : 0.0F);
         right = this.copyRect[0] - 6;
-        String id = "#" + this.data.getString("id");
+        String id = "#" + this.data.getStringOr("id", "");
         float iw = V2.width(id, V2.FS_S, true);
         V2.bold(c, id, V2.FS_S, ShopTheme.text(), right - iw, cy, iw + 2, Text.Align.LEFT);
         String lab = tr("gui.module_shop_redpacket.id_label");
@@ -208,7 +209,7 @@ public class RedPacketDetailAtomScreen extends Screen {
         float tx = ax + 22 + 8;
         V2.bold(c, RedPacketView.greeting(this.data), V2.FS + 2.0F, ShopTheme.text(), tx, y + 14, x + w - tx - 6,
                 Text.Align.LEFT);
-        V2.text(c, tr("gui.module_shop_redpacket.detail_from", this.data.getString("sender")), V2.FS_S, ShopTheme.text2(),
+        V2.text(c, tr("gui.module_shop_redpacket.detail_from", this.data.getStringOr("sender", "")), V2.FS_S, ShopTheme.text2(),
                 tx, y + 26, x + w - tx - 6, Text.Align.LEFT);
         // 我领到
         float sy = y + 38;
@@ -237,7 +238,7 @@ public class RedPacketDetailAtomScreen extends Screen {
         float cy = y + heroH + 5;
         float cellW = (w - 4) / 2;
         float cellH = 29.0F;
-        long refunded = this.data.getLong("refunded");
+        long refunded = this.data.getLongOr("refunded", 0L);
         long left = status == RedPacketView.Status.ACTIVE ? Math.max(0, total - claimed) : 0L;
         String avg = V2.money(count > 0 ? total / count : 0);
         cell(c, x, cy, cellW, cellH, tr("gui.module_shop_redpacket.stat_total"), V2.money(total), ShopTheme.text(),
@@ -247,7 +248,7 @@ public class RedPacketDetailAtomScreen extends Screen {
                         pct(claimed, total)));
         String leftSub;
         if (status == RedPacketView.Status.ACTIVE) {
-            long min = Math.max(0L, (this.data.getLong("expiresAt") - this.data.getLong("now")) / 60_000L);
+            long min = Math.max(0L, (this.data.getLongOr("expiresAt", 0L) - this.data.getLongOr("now", 0L)) / 60_000L);
             leftSub = tr("gui.module_shop_redpacket.stat_left_active", RedPacketView.minutesText(min));
         } else {
             leftSub = tr(status == RedPacketView.Status.DONE ? "gui.module_shop_redpacket.stat_left_done"
@@ -262,21 +263,22 @@ public class RedPacketDetailAtomScreen extends Screen {
         // 信息表
         float ky = cy + cellH * 2 + 4 + 6;
         List<String[]> kv = new ArrayList<>();
-        kv.add(new String[]{tr("gui.module_shop_redpacket.info_sender"), this.data.getString("sender")});
-        kv.add(new String[]{tr("gui.module_shop_redpacket.info_type"), tr(this.data.getBoolean("lucky")
+        kv.add(new String[]{tr("gui.module_shop_redpacket.info_sender"), this.data.getStringOr("sender", "")});
+        kv.add(new String[]{tr("gui.module_shop_redpacket.info_type"), tr(this.data.getBooleanOr("lucky", false)
                 ? "gui.module_shop_redpacket.info_type_lucky" : "gui.module_shop_redpacket.info_type_even")});
-        if (this.data.getBoolean("hasPassword")) {
-            kv.add(new String[]{tr("gui.module_shop_redpacket.info_password"), this.data.getString("password")});
+        if (this.data.getBooleanOr("hasPassword", false)) {
+            kv.add(new String[]{tr("gui.module_shop_redpacket.info_password"), this.data.getStringOr("password", "")});
         }
-        long created = this.data.getLong("createdAt");
-        long expires = this.data.getLong("expiresAt");
+        long created = this.data.getLongOr("createdAt", 0L);
+        long expires = this.data.getLongOr("expiresAt", 0L);
         kv.add(new String[]{tr("gui.module_shop_redpacket.info_created"), TIME.format(Instant.ofEpochMilli(created))});
         kv.add(new String[]{tr("gui.module_shop_redpacket.info_expires"), TIME.format(Instant.ofEpochMilli(expires))
                 + "  (" + RedPacketView.minutesText(Math.max(0L, (expires - created) / 60_000L)) + ")"});
-        if (this.data.getBoolean("finished") && this.data.getLong("finishedAt") > 0L) {
-            long secs = Math.max(1L, (this.data.getLong("finishedAt") - created) / 1000L);
+        long finishedAt = this.data.getLongOr("finishedAt", 0L);
+        if (this.data.getBooleanOr("finished", false) && finishedAt > 0L) {
+            long secs = Math.max(1L, (finishedAt - created) / 1000L);
             kv.add(new String[]{tr("gui.module_shop_redpacket.info_finished"), TIME.format(
-                    Instant.ofEpochMilli(this.data.getLong("finishedAt"))) + "  (" + RedPacketView.duration(secs) + ")"});
+                    Instant.ofEpochMilli(finishedAt)) + "  (" + RedPacketView.duration(secs) + ")"});
         }
         if (!this.rows.isEmpty()) {
             long hi = 0L;
@@ -395,18 +397,31 @@ public class RedPacketDetailAtomScreen extends Screen {
 
     // ------------------------------------------------------------------ 输入
 
+    private static int normalizeButton(MouseButtonEvent event) {
+        if (event == null) {
+            return -1;
+        }
+        return switch (event.button()) {
+            case InputConstants.MOUSE_BUTTON_LEFT -> 0;
+            case InputConstants.MOUSE_BUTTON_RIGHT -> 1;
+            case InputConstants.MOUSE_BUTTON_MIDDLE -> 2;
+            default -> event.button();
+        };
+    }
+
     @Override
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+    public boolean mouseClicked(MouseButtonEvent event, boolean isDoubleClick) {
         metrics();
-        float mx = toUnits(mouseX);
-        float my = toUnits(mouseY);
+        float mx = toUnits(event.x());
+        float my = toUnits(event.y());
+        int button = normalizeButton(event);
         if (button == 0) {
             if (in(this.closeRect, mx, my)) {
                 onClose();
                 return true;
             }
             if (in(this.copyRect, mx, my)) {
-                Minecraft.getInstance().keyboardHandler.setClipboard(this.data.getString("id"));
+                Minecraft.getInstance().keyboardHandler.setClipboard(this.data.getStringOr("id", ""));
                 return true;
             }
             if (TABLE.pressBar(mx, my)) {
@@ -417,22 +432,22 @@ public class RedPacketDetailAtomScreen extends Screen {
                 return true;
             }
         }
-        return super.mouseClicked(mouseX, mouseY, button);
+        return super.mouseClicked(event, isDoubleClick);
     }
 
     @Override
-    public boolean mouseReleased(double mouseX, double mouseY, int button) {
-        return TABLE.releaseBar() || super.mouseReleased(mouseX, mouseY, button);
+    public boolean mouseReleased(MouseButtonEvent event) {
+        return TABLE.releaseBar() || super.mouseReleased(event);
     }
 
     @Override
-    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        return TABLE.dragBar(toUnits(mouseY)) || super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        return TABLE.dragBar(toUnits(event.y())) || super.mouseDragged(event, dragX, dragY);
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        TABLE.wheel(toUnits(mouseX), toUnits(mouseY), scrollY, hasShiftDown());
+        TABLE.wheel(toUnits(mouseX), toUnits(mouseY), scrollY, Minecraft.getInstance().hasShiftDown());
         return true;
     }
 
@@ -444,7 +459,7 @@ public class RedPacketDetailAtomScreen extends Screen {
     @Override
     public void onClose() {
         if (this.minecraft != null) {
-            this.minecraft.setScreen(this.parent instanceof RedPacketDetailAtomScreen
+            this.minecraft.gui.setScreen(this.parent instanceof RedPacketDetailAtomScreen
                     || this.parent instanceof RedPacketDetailScreen ? null : this.parent);
         }
     }

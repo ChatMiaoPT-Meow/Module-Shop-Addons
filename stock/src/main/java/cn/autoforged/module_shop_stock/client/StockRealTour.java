@@ -90,9 +90,9 @@ public final class StockRealTour {
         try {
             Class<?> cls = Class.forName("cn.autoforged.module_shop.client.screen.ShopScreen");
             Screen screen = (Screen) cls.getConstructor(String.class).newInstance(tabId);
-            mc.setScreen(screen);
+            mc.gui.setScreen(screen);
         } catch (ReflectiveOperationException ignored) {
-            mc.setScreen(new StockMarketFallbackScreen());
+            mc.gui.setScreen(new StockMarketFallbackScreen());
         }
     }
 
@@ -101,6 +101,6 @@ public final class StockRealTour {
         if (!dir.isDirectory()) {
             dir.mkdirs();
         }
-        Screenshot.grab(dir, fileName, mc.getMainRenderTarget(), msg -> { });
+        Screenshot.grab(dir, fileName, mc.gameRenderer.mainRenderTarget(), 1, msg -> { });
     }
 }

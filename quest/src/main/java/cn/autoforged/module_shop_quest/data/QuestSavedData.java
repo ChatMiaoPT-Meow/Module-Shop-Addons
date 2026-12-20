@@ -11,6 +11,7 @@ import cn.autoforged.module_shop_quest.config.ConfigModels.SeasonPassConfig;
 import cn.autoforged.module_shop_quest.config.ConfigModels.TaskTarget;
 import cn.autoforged.module_shop_quest.config.QuestDataConfig;
 import cn.autoforged.module_shop_quest.network.ChunkedPayloadCodec;
+import com.mojang.serialization.DataResult;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -19,15 +20,18 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
-import net.minecraft.nbt.Tag;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.saveddata.SavedDataType;
 
 /**
  * 星途纪行持久化世界存档（{@code world/data/module_shop_quest.dat}）。
@@ -49,14 +53,32 @@ public final class QuestSavedData extends SavedData {
 
     private final Map<UUID, PlayerQuestProfile> profiles = new HashMap<>();
 
+    private static final SavedDataType<QuestSavedData> TYPE = new SavedDataType<>(
+            Identifier.fromNamespaceAndPath(QuestMod.MODID, FILE_ID),
+            level -> new QuestSavedData(),
+            level -> {
+                var regs = level == null ? null : level.registryAccess();
+                return CompoundTag.CODEC.flatXmap(tag -> {
+                    try {
+                        return DataResult.success(load(tag, regs));
+                    } catch (RuntimeException ex) {
+                        return DataResult.error(() -> "Invalid quest saved data: " + ex);
+                    }
+                }, data -> {
+                    try {
+                        return DataResult.success(data.save(new CompoundTag(), regs));
+                    } catch (RuntimeException ex) {
+                        return DataResult.error(() -> "Cannot encode quest saved data: " + ex);
+                    }
+                });
+            }
+    );
+
     public QuestSavedData() {
     }
 
     public static QuestSavedData get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(
-                new SavedData.Factory<>(QuestSavedData::new, QuestSavedData::load, null),
-                FILE_ID
-        );
+        return server.overworld().getDataStorage().computeIfAbsent(TYPE);
     }
 
     public PlayerQuestProfile profile(UUID uuid) {
@@ -140,27 +162,30 @@ public final class QuestSavedData extends SavedData {
 
     public static QuestSavedData load(CompoundTag root, HolderLookup.Provider registries) {
         QuestSavedData data = new QuestSavedData();
-        data.activeSeasonId = root.getString("activeSeasonId");
-        data.seasonStartEpochSec = root.getLong("seasonStartEpochSec");
-        data.seasonEndEpochSec = root.getLong("seasonEndEpochSec");
+        data.activeSeasonId = root.getStringOr("activeSeasonId", "");
+        data.seasonStartEpochSec = root.getLongOr("seasonStartEpochSec", 0L);
+        data.seasonEndEpochSec = root.getLongOr("seasonEndEpochSec", 0L);
         data.currentSeasonConfigJson = readLargeString(root, "currentSeasonConfigJson", "currentSeasonConfigGzip");
-        data.archivedSeasonId = root.getString("archivedSeasonId");
-        data.archivedGraceUntilEpochSec = root.getLong("archivedGraceUntilEpochSec");
+        data.archivedSeasonId = root.getStringOr("archivedSeasonId", "");
+        data.archivedGraceUntilEpochSec = root.getLongOr("archivedGraceUntilEpochSec", 0L);
         data.archivedSeasonConfigJson = readLargeString(root, "archivedSeasonConfigJson", "archivedSeasonConfigGzip");
 
-        ListTag playerList = root.getList("players", Tag.TAG_COMPOUND);
+        ListTag playerList = root.getListOrEmpty("players");
         for (int i = 0; i < playerList.size(); i++) {
-            CompoundTag pTag = playerList.getCompound(i);
-            if (!pTag.hasUUID("uuid")) {
+            Optional<CompoundTag> pTagOpt = playerList.getCompound(i);
+            if (pTagOpt.isEmpty()) {
                 continue;
             }
-            UUID uuid = pTag.getUUID("uuid");
-            data.profiles.put(uuid, PlayerQuestProfile.fromTag(pTag));
+            CompoundTag pTag = pTagOpt.get();
+            Optional<UUID> uuidOpt = pTag.read("uuid", UUIDUtil.CODEC);
+            if (uuidOpt.isEmpty()) {
+                continue;
+            }
+            data.profiles.put(uuidOpt.get(), PlayerQuestProfile.fromTag(pTag));
         }
         return data;
     }
 
-    @Override
     public CompoundTag save(CompoundTag root, HolderLookup.Provider registries) {
         root.putInt("schemaVersion", SCHEMA_VERSION);
         root.putString("activeSeasonId", activeSeasonId);
@@ -174,7 +199,7 @@ public final class QuestSavedData extends SavedData {
         ListTag playerList = new ListTag();
         for (Map.Entry<UUID, PlayerQuestProfile> entry : profiles.entrySet()) {
             CompoundTag pTag = entry.getValue().toTag();
-            pTag.putUUID("uuid", entry.getKey());
+            pTag.store("uuid", UUIDUtil.CODEC, entry.getKey());
             playerList.add(pTag);
         }
         root.put("players", playerList);
@@ -206,8 +231,9 @@ public final class QuestSavedData extends SavedData {
     }
 
     public static String readLargeString(CompoundTag root, String legacyKey, String gzipKey) {
-        if (root.contains(gzipKey, Tag.TAG_BYTE_ARRAY)) {
-            byte[] compressed = root.getByteArray(gzipKey);
+        Optional<byte[]> compressedOpt = root.getByteArray(gzipKey);
+        if (compressedOpt.isPresent()) {
+            byte[] compressed = compressedOpt.get();
             if (compressed.length > 0) {
                 try {
                     return ChunkedPayloadCodec.gunzipString(compressed, ChunkedPayloadCodec.MAX_S2C_DECOMPRESSED_BYTES);
@@ -216,7 +242,7 @@ public final class QuestSavedData extends SavedData {
                 }
             }
         }
-        return root.getString(legacyKey);
+        return root.getStringOr(legacyKey, "");
     }
 
     // ================================================================ 玩家档案结构
@@ -325,32 +351,32 @@ public final class QuestSavedData extends SavedData {
 
         public static PlayerQuestProfile fromTag(CompoundTag t) {
             PlayerQuestProfile p = new PlayerQuestProfile();
-            p.seasonId = t.getString("seasonId");
-            p.seasonPoints = Math.max(0L, t.getLong("seasonPoints"));
-            p.premiumUnlocked = t.getBoolean("premiumUnlocked");
-            p.deluxeUnlocked = t.getBoolean("deluxeUnlocked");
-            p.premiumUnlockedAt = t.getLong("premiumUnlockedAt");
+            p.seasonId = t.getStringOr("seasonId", "");
+            p.seasonPoints = Math.max(0L, t.getLongOr("seasonPoints", 0L));
+            p.premiumUnlocked = t.getBooleanOr("premiumUnlocked", false);
+            p.deluxeUnlocked = t.getBooleanOr("deluxeUnlocked", false);
+            p.premiumUnlockedAt = t.getLongOr("premiumUnlockedAt", 0L);
 
-            p.prevSeasonId = t.getString("prevSeasonId");
-            p.prevSeasonPoints = Math.max(0L, t.getLong("prevSeasonPoints"));
-            p.prevSeasonPremiumUnlocked = t.getBoolean("prevSeasonPremiumUnlocked");
-            p.prevSeasonGraceUntilSec = t.getLong("prevSeasonGraceUntilSec");
+            p.prevSeasonId = t.getStringOr("prevSeasonId", "");
+            p.prevSeasonPoints = Math.max(0L, t.getLongOr("prevSeasonPoints", 0L));
+            p.prevSeasonPremiumUnlocked = t.getBooleanOr("prevSeasonPremiumUnlocked", false);
+            p.prevSeasonGraceUntilSec = t.getLongOr("prevSeasonGraceUntilSec", 0L);
 
-            p.dayKey = t.getString("dayKey");
-            p.dailyOnlineSeconds = Math.max(0, t.getInt("dailyOnlineSeconds"));
-            p.dailyQuests = loadQuestList(t.getList("dailyQuests", Tag.TAG_COMPOUND));
+            p.dayKey = t.getStringOr("dayKey", "");
+            p.dailyOnlineSeconds = Math.max(0, t.getIntOr("dailyOnlineSeconds", 0));
+            p.dailyQuests = loadQuestList(t.getListOrEmpty("dailyQuests"));
 
-            p.prevDayKey = t.getString("prevDayKey");
-            p.prevDayOnlineSeconds = Math.max(0, t.getInt("prevDayOnlineSeconds"));
-            p.prevDayQuests = loadQuestList(t.getList("prevDayQuests", Tag.TAG_COMPOUND));
+            p.prevDayKey = t.getStringOr("prevDayKey", "");
+            p.prevDayOnlineSeconds = Math.max(0, t.getIntOr("prevDayOnlineSeconds", 0));
+            p.prevDayQuests = loadQuestList(t.getListOrEmpty("prevDayQuests"));
 
-            p.weekKey = t.getString("weekKey");
-            p.weeklyOnlineSeconds = Math.max(0, t.getInt("weeklyOnlineSeconds"));
-            p.weeklyQuests = loadQuestList(t.getList("weeklyQuests", Tag.TAG_COMPOUND));
+            p.weekKey = t.getStringOr("weekKey", "");
+            p.weeklyOnlineSeconds = Math.max(0, t.getIntOr("weeklyOnlineSeconds", 0));
+            p.weeklyQuests = loadQuestList(t.getListOrEmpty("weeklyQuests"));
 
-            ListTag claims = t.getList("claimedRequestIds", Tag.TAG_STRING);
+            ListTag claims = t.getListOrEmpty("claimedRequestIds");
             for (int i = 0; i < claims.size(); i++) {
-                String key = claims.getString(i);
+                String key = claims.getStringOr(i, "");
                 if (!key.isBlank()) {
                     p.claimedRequestIds.add(key);
                 }
@@ -371,7 +397,7 @@ public final class QuestSavedData extends SavedData {
         private static List<QuestInstance> loadQuestList(ListTag tag) {
             List<QuestInstance> out = new ArrayList<>(tag.size());
             for (int i = 0; i < tag.size(); i++) {
-                out.add(QuestInstance.fromTag(tag.getCompound(i)));
+                tag.getCompound(i).ifPresent(ct -> out.add(QuestInstance.fromTag(ct)));
             }
             return out;
         }
@@ -398,10 +424,10 @@ public final class QuestSavedData extends SavedData {
 
         public static SubTargetProgress fromTag(CompoundTag t) {
             return new SubTargetProgress(
-                    t.getString("target"),
-                    t.getString("label"),
-                    Math.max(1, t.getInt("count")),
-                    Math.max(0, t.getInt("progress"))
+                    t.getStringOr("target", ""),
+                    t.getStringOr("label", ""),
+                    Math.max(1, t.getIntOr("count", 1)),
+                    Math.max(0, t.getIntOr("progress", 0))
             );
         }
     }
@@ -613,39 +639,45 @@ public final class QuestSavedData extends SavedData {
 
         public static QuestInstance fromTag(CompoundTag t) {
             QuestInstance q = new QuestInstance();
-            q.id = t.getString("id");
-            q.title = t.getString("title");
-            q.description = t.getString("description");
-            q.categoryTag = t.getString("categoryTag");
-            q.requiredMod = t.getString("requiredMod");
-            q.type = t.getString("type");
-            q.targetFilter = t.getString("targetFilter");
-            q.targetCount = Math.max(1, t.getInt("targetCount"));
-            q.progress = Math.max(0, t.getInt("progress"));
-            q.invalidated = t.getBoolean("invalidated");
-            q.replacedOnce = t.getBoolean("replacedOnce");
+            q.id = t.getStringOr("id", "");
+            q.title = t.getStringOr("title", "");
+            q.description = t.getStringOr("description", "");
+            q.categoryTag = t.getStringOr("categoryTag", "");
+            q.requiredMod = t.getStringOr("requiredMod", "");
+            q.type = t.getStringOr("type", "");
+            q.targetFilter = t.getStringOr("targetFilter", "");
+            q.targetCount = Math.max(1, t.getIntOr("targetCount", 1));
+            q.progress = Math.max(0, t.getIntOr("progress", 0));
+            q.invalidated = t.getBooleanOr("invalidated", false);
+            q.replacedOnce = t.getBooleanOr("replacedOnce", false);
 
             q.subTargets = new ArrayList<>();
-            if (t.contains("subTargets", Tag.TAG_LIST)) {
-                ListTag stList = t.getList("subTargets", Tag.TAG_COMPOUND);
+            if (t.get("subTargets") instanceof ListTag stList) {
                 for (int i = 0; i < stList.size(); i++) {
-                    q.subTargets.add(SubTargetProgress.fromTag(stList.getCompound(i)));
+                    stList.getCompound(i).ifPresent(st -> q.subTargets.add(SubTargetProgress.fromTag(st)));
                 }
             }
             q.ensureSubTargetsInitialized();
 
             List<ItemRewardSpec> items = new ArrayList<>();
-            ListTag itemsTag = t.getList("rItems", Tag.TAG_COMPOUND);
+            ListTag itemsTag = t.getListOrEmpty("rItems");
             for (int i = 0; i < itemsTag.size(); i++) {
-                CompoundTag it = itemsTag.getCompound(i);
-                ItemRewardSpec spec = new ItemRewardSpec(it.getString("item"), it.getInt("count"), it.getString("customName"));
+                Optional<CompoundTag> itOpt = itemsTag.getCompound(i);
+                if (itOpt.isEmpty()) {
+                    continue;
+                }
+                CompoundTag it = itOpt.get();
+                ItemRewardSpec spec = new ItemRewardSpec(
+                        it.getStringOr("item", ""),
+                        it.getIntOr("count", 0),
+                        it.getStringOr("customName", "")
+                );
                 spec.componentsSnbt = readLargeString(it, "componentsSnbt", "componentsSnbtGz");
                 spec.stackNbtBase64 = readLargeString(it, "stackNbtBase64", "stackNbtBase64Gz");
-                spec.snbtHash = it.getString("snbtHash");
-                if (it.contains("enchantments", Tag.TAG_COMPOUND)) {
-                    CompoundTag enchTag = it.getCompound("enchantments");
-                    for (String k : enchTag.getAllKeys()) {
-                        int lvl = enchTag.getInt(k);
+                spec.snbtHash = it.getStringOr("snbtHash", "");
+                if (it.get("enchantments") instanceof CompoundTag enchTag) {
+                    for (String k : enchTag.keySet()) {
+                        int lvl = enchTag.getIntOr(k, 0);
                         if (lvl > 0) {
                             spec.enchantments.put(k, lvl);
                         }
@@ -653,7 +685,7 @@ public final class QuestSavedData extends SavedData {
                 }
                 items.add(spec);
             }
-            q.fallbackReward = new RewardBundleSpec(t.getLong("rMoney"), t.getLong("rPoints"), items);
+            q.fallbackReward = new RewardBundleSpec(t.getLongOr("rMoney", 0L), t.getLongOr("rPoints", 0L), items);
             return q;
         }
     }

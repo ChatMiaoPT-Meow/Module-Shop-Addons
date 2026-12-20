@@ -11,7 +11,6 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
-import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
@@ -31,7 +30,7 @@ public final class MobDropMod {
     public static final String MODID = "module_shop_mobdrop";
     public static final Logger LOGGER = LoggerFactory.getLogger(MODID);
 
-    public MobDropMod(IEventBus modBus, ModContainer container) {
+    public MobDropMod(IEventBus modBus, ModContainer container, Dist dist) {
         checkApiVersion();
         modBus.addListener(MobDropNetwork::register);
 
@@ -45,7 +44,7 @@ public final class MobDropMod {
         gameBus.addListener(this::onPlayerLogout);
         gameBus.addListener(this::onPlayerChangedDimension);
 
-        if (FMLEnvironment.dist == Dist.CLIENT) {
+        if (dist == Dist.CLIENT) {
             cn.autoforged.module_shop_mobdrop.client.MobDropClient.init(modBus);
         }
     }

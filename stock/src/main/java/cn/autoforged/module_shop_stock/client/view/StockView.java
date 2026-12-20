@@ -52,4 +52,8 @@ public interface StockView {
 
     default void cancelInput() {
     }
+
+    default boolean isInputFocused() {
+        return false;
+    }
 }

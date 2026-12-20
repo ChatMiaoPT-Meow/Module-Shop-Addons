@@ -16,14 +16,14 @@ description='''
 [[dependencies.module_shop_redpacket]]
     modId="neoforge"
     type="required"
-    versionRange="[21.1,21.2)"
+    versionRange="[26.3.0,)"
     ordering="NONE"
     side="BOTH"
 
 [[dependencies.module_shop_redpacket]]
     modId="minecraft"
     type="required"
-    versionRange="[1.21.1]"
+    versionRange="[26.3,26.4)"
     ordering="NONE"
     side="BOTH"
 
@@ -36,8 +36,8 @@ description='''
 
 [[dependencies.module_shop_redpacket]]
     modId="atomlib"
-    type="required"
-    versionRange="[0.1.0-beta,)"
+    type="optional"
+    versionRange="${atomlib_version_range}"
     ordering="AFTER"
     side="CLIENT"
-    reason="红包页面与详情界面用 AtomLib 绘制（与模块商店相同的前置库）。"
+    reason="红包页面与详情界面用 AtomLib 绘制（无 AtomLib 时自动回退到原版界面）。"

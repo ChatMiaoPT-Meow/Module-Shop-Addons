@@ -1,10 +1,10 @@
 package cn.autoforged.module_shop_redpacket.client;
 
 import cn.autoforged.module_shop.api.client.ShopModules;
+import cn.autoforged.module_shop.client.ui.widget.FilteredEditBox;
 import cn.autoforged.module_shop_redpacket.RedPacketManager;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
@@ -22,14 +22,13 @@ public class RedPacketSendScreen extends Screen {
     private static final int TEXT = 0xFF4A2A10;
     private static final int MUTED = 0xFF8A6A50;
 
-    private EditBox countBox;
-    private EditBox totalBox;
-    private EditBox passwordBox;
-    private EditBox greetingBox;
+    private FilteredEditBox countBox;
+    private FilteredEditBox totalBox;
+    private FilteredEditBox passwordBox;
+    private FilteredEditBox greetingBox;
     private Button luckyButton;
     private Button evenButton;
     private Button sendButton;
-
 
     public RedPacketSendScreen() {
         super(Component.translatable("gui.module_shop_redpacket.send_title"));
@@ -81,8 +80,8 @@ public class RedPacketSendScreen extends Screen {
         RedPacketState.requestStatus();
     }
 
-    private EditBox box(int x, int y, int w, int max, String value, String hintKey) {
-        EditBox box = new EditBox(this.font, x, y, w, 16, Component.empty());
+    private FilteredEditBox box(int x, int y, int w, int max, String value, String hintKey) {
+        FilteredEditBox box = new FilteredEditBox(this.font, x, y, w, 16, Component.empty());
         box.setMaxLength(max);
         box.setValue(value);
         box.setHint(Component.translatable(hintKey).withColor(0xFF9A9A9A));
@@ -115,35 +114,35 @@ public class RedPacketSendScreen extends Screen {
     }
 
     @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        super.render(g, mouseX, mouseY, partialTick);
+    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+        super.extractRenderState(g, mouseX, mouseY, partialTick);
         int x = left();
         int y = top();
-        // 背景：红色信封头 + 米色纸面，在控件下面先画（控件由 super.render 画在后面会被盖住，所以这里只画装饰与文字）。
-        g.drawCenteredString(this.font, this.title, x + W / 2, y + 12, GOLD);
+        // 背景：红色信封头 + 米色纸面，在控件下面先画（控件由 super.extractRenderState 画在后面会被盖住，所以这里只画装饰与文字）。
+        g.centeredText(this.font, this.title, x + W / 2, y + 12, GOLD);
         String currency = RedPacketState.currencyName("");
         Component balanceLine = RedPacketState.balance < 0L
                 ? Component.translatable("gui.module_shop_redpacket.balance_loading")
                 : Component.translatable("gui.module_shop_redpacket.balance", RedPacketState.balance, currency);
-        g.drawCenteredString(this.font, balanceLine, x + W / 2, y + 25, 0xFFFFE6C0);
+        g.centeredText(this.font, balanceLine, x + W / 2, y + 25, 0xFFFFE6C0);
 
         label(g, "gui.module_shop_redpacket.count", x, y + 70);
         label(g, "gui.module_shop_redpacket.total_lucky", x, y + 92);
         label(g, "gui.module_shop_redpacket.password", x, y + 114);
         label(g, "gui.module_shop_redpacket.greeting", x, y + 136);
-        g.drawCenteredString(this.font, RedPacketState.preview(""), x + W / 2, y + 154, MUTED);
+        g.centeredText(this.font, RedPacketState.preview(""), x + W / 2, y + 154, MUTED);
         if (!RedPacketState.message.getString().isEmpty()) {
             for (var line : this.font.split(RedPacketState.message, W - 20)) {
-                g.drawCenteredString(this.font, line, x + W / 2, y + 166,
-                        RedPacketState.messageError ? 0xFFD32F2F : MUTED);
+                g.text(this.font, line, x + W / 2 - this.font.width(line) / 2, y + 166,
+                        RedPacketState.messageError ? 0xFFD32F2F : MUTED, true);
                 break;
             }
         }
     }
 
     @Override
-    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        super.renderBackground(g, mouseX, mouseY, partialTick);
+    public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+        super.extractBackground(g, mouseX, mouseY, partialTick);
         int x = left();
         int y = top();
         g.fill(x - 1, y - 1, x + W + 1, y + H + 1, RED_DARK);
@@ -155,8 +154,8 @@ public class RedPacketSendScreen extends Screen {
         g.fill(x, y + H - 38, x + W, y + H, 0xFFF6E2C2);
     }
 
-    private void label(GuiGraphics g, String key, int x, int y) {
-        g.drawString(this.font, Component.translatable(key), x + 14, y, TEXT, false);
+    private void label(GuiGraphicsExtractor g, String key, int x, int y) {
+        g.text(this.font, Component.translatable(key), x + 14, y, TEXT, false);
     }
 
     @Override

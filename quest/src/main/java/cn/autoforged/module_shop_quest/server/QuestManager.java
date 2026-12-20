@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
+import net.minecraft.commands.Commands;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
@@ -126,7 +127,7 @@ public final class QuestManager {
 
     /** 检查并更新玩家当前的赛季、日切与周切状态，同时校验软依赖模组存活性（§13.7）。 */
     public static void ensurePlayerUpToDate(ServerPlayer player, QuestSavedData data) {
-        ensureSeasonInitialized(player.server);
+        ensureSeasonInitialized(player.level().getServer());
         SeasonPassConfig passCfg = QuestDataConfig.seasonPass();
         PlayerQuestProfile profile = data.profile(player.getUUID());
 
@@ -150,7 +151,7 @@ public final class QuestManager {
         // VIP 权限节点自动解锁进阶线（可选开关）
         if (!profile.premiumUnlocked && passCfg.premiumTrack != null
                 && passCfg.premiumTrack.enabled && passCfg.premiumTrack.allowPermissionBypass
-                && player.hasPermissions(2)) {
+                && Commands.LEVEL_GAMEMASTERS.check(player.permissions())) {
             profile.premiumUnlocked = true;
             profile.premiumUnlockedAt = nowSec;
             data.setDirty();
@@ -358,7 +359,7 @@ public final class QuestManager {
      * 扫描玩家主背包与副手，按未完成子目标依次扣除匹配物品（支持按子目标分批多次提交累计进度）。
      */
     public static void handleSubmitQuestItem(ServerPlayer player, String period, String questId, int targetIndex) {
-        QuestSavedData data = QuestSavedData.get(player.server);
+        QuestSavedData data = QuestSavedData.get(player.level().getServer());
         ensurePlayerUpToDate(player, data);
         PlayerQuestProfile profile = data.profile(player.getUUID());
 
@@ -388,9 +389,13 @@ public final class QuestManager {
         }
 
         target.ensureSubTargetsInitialized();
-        List<ItemStack> scanSlots = new ArrayList<>(player.getInventory().items.size() + player.getInventory().offhand.size());
-        scanSlots.addAll(player.getInventory().items);
-        scanSlots.addAll(player.getInventory().offhand);
+        var inv = player.getInventory();
+        int mainSize = inv.getNonEquipmentItems().size();
+        List<ItemStack> scanSlots = new ArrayList<>(mainSize + 1);
+        for (int i = 0; i < mainSize; i++) {
+            scanSlots.add(inv.getItem(i));
+        }
+        scanSlots.add(player.getOffhandItem());
 
         int submittedTotal = 0;
         for (ItemStack stack : scanSlots) {
@@ -445,7 +450,7 @@ public final class QuestManager {
     // ================================================================ 领奖处理（任务 / 在线 / 一键全领）
 
     public static void handleClaimQuest(ServerPlayer player, String period, String questId) {
-        QuestSavedData data = QuestSavedData.get(player.server);
+        QuestSavedData data = QuestSavedData.get(player.level().getServer());
         ensurePlayerUpToDate(player, data);
         PlayerQuestProfile profile = data.profile(player.getUUID());
 
@@ -506,7 +511,7 @@ public final class QuestManager {
     }
 
     public static void handleClaimOnline(ServerPlayer player, String period, String tierId) {
-        QuestSavedData data = QuestSavedData.get(player.server);
+        QuestSavedData data = QuestSavedData.get(player.level().getServer());
         ensurePlayerUpToDate(player, data);
         PlayerQuestProfile profile = data.profile(player.getUUID());
 
@@ -571,7 +576,7 @@ public final class QuestManager {
 
     /** 一键领取全部可达奖励（先领任务与在线里程累积积分，再一次性领取所有新升达的通行证格子！）。 */
     public static void handleClaimAll(ServerPlayer player) {
-        QuestSavedData data = QuestSavedData.get(player.server);
+        QuestSavedData data = QuestSavedData.get(player.level().getServer());
         ensurePlayerUpToDate(player, data);
         PlayerQuestProfile profile = data.profile(player.getUUID());
         String seasonId = QuestDataConfig.seasonPass().seasonId;
@@ -734,7 +739,7 @@ public final class QuestManager {
     }
 
     public static CompoundTag buildSnapshotTag(ServerPlayer player) {
-        QuestSavedData data = QuestSavedData.get(player.server);
+        QuestSavedData data = QuestSavedData.get(player.level().getServer());
         ensurePlayerUpToDate(player, data);
         PlayerQuestProfile profile = data.profile(player.getUUID());
         HolderLookup.Provider regs = player.registryAccess();
@@ -751,7 +756,7 @@ public final class QuestManager {
         root.putString("zoneId", zone.getId());
         root.putLong("nextDailyResetSec", PeriodClock.nextDailyResetEpochSec(nowSec, zone, resetHour));
         root.putLong("nextWeeklyResetSec", PeriodClock.nextWeeklyResetEpochSec(nowSec, zone, resetHour, resetDow));
-        root.putBoolean("isOp", player.hasPermissions(2));
+        root.putBoolean("isOp", Commands.LEVEL_GAMEMASTERS.check(player.permissions()));
         root.putLong("walletBalance", ModuleShopApi.economy().balanceActive(player.getUUID()));
         String curName = ModuleShopApi.economy().activeCurrency().displayName();
         root.putString("currencyName", (curName == null || curName.isBlank()) ? "星币" : curName);
@@ -961,7 +966,7 @@ public final class QuestManager {
                     preview.setCount(1);
                     try {
                         CompoundTag entry = new CompoundTag();
-                        entry.put("stack", preview.save(regs, new CompoundTag()));
+                        entry.put("stack", QuestDataConfig.encodeItemStack(preview, regs));
                         entry.putInt("realCount", Math.max(1, spec.count));
                         items.add(entry);
                     } catch (Exception e) {

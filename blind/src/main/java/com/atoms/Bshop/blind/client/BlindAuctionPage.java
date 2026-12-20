@@ -75,4 +75,9 @@ public final class BlindAuctionPage implements AddonPage {
     public boolean charTyped(char c, int modifiers) {
         return view.charTyped(c, modifiers);
     }
+
+    @Override
+    public boolean isInputFocused() {
+        return BlindAuctionState.isKeypadOpen();
+    }
 }

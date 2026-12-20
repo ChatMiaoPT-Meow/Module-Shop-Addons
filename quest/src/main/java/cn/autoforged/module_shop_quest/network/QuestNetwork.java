@@ -16,6 +16,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import net.minecraft.commands.Commands;
 import net.minecraft.nbt.ByteArrayTag;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
@@ -32,7 +34,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -70,8 +72,13 @@ public final class QuestNetwork {
 
     private static final ChunkAssembler SERVER_ASSEMBLER = new ChunkAssembler(MAX_C2S_CHUNKS, 16, REASSEMBLY_TIMEOUT_MS);
     private static final ChunkAssembler CLIENT_ASSEMBLER = new ChunkAssembler(MAX_S2C_CHUNKS, 32, REASSEMBLY_TIMEOUT_MS);
+    private static volatile Consumer<CustomPacketPayload> clientSender;
 
     private QuestNetwork() {
+    }
+
+    public static void registerClientSender(Consumer<CustomPacketPayload> sender) {
+        clientSender = sender;
     }
 
     public static void resetRuntime() {
@@ -89,7 +96,7 @@ public final class QuestNetwork {
 
     public record Request(int transferId, int chunkIndex, int totalChunks, byte[] data) implements CustomPacketPayload {
         public static final Type<Request> TYPE =
-                new Type<>(ResourceLocation.fromNamespaceAndPath(QuestMod.MODID, "request"));
+                new Type<>(Identifier.fromNamespaceAndPath(QuestMod.MODID, "request"));
         public static final StreamCodec<FriendlyByteBuf, Request> CODEC = StreamCodec.of(
                 (buf, payload) -> {
                     buf.writeVarInt(payload.transferId);
@@ -113,7 +120,7 @@ public final class QuestNetwork {
 
     public record Response(int transferId, int chunkIndex, int totalChunks, byte[] data) implements CustomPacketPayload {
         public static final Type<Response> TYPE =
-                new Type<>(ResourceLocation.fromNamespaceAndPath(QuestMod.MODID, "response"));
+                new Type<>(Identifier.fromNamespaceAndPath(QuestMod.MODID, "response"));
         public static final StreamCodec<FriendlyByteBuf, Response> CODEC = StreamCodec.of(
                 (buf, payload) -> {
                     buf.writeVarInt(payload.transferId);
@@ -147,18 +154,19 @@ public final class QuestNetwork {
         if (player == null || tag == null) {
             return;
         }
+        String typeStr = tag.getStringOr("type", "");
         try {
             EncodedPayload encoded = encodeTagCompressedWithStats(tag);
             List<byte[]> chunks = splitChunks(encoded.compressed(), MAX_S2C_CHUNK_BYTES);
             if (chunks.size() > 1 || encoded.compressed().length >= 128 * 1024) {
                 QuestMod.LOGGER.info(
                         "[{}] S2C 大载荷分片传输（player={}, type={}）：raw={}B -> gzip={}B, chunks={}",
-                        QuestMod.MODID, player.getGameProfile().getName(), tag.getString("type"),
+                        QuestMod.MODID, player.getGameProfile().name(), typeStr,
                         encoded.rawBytes(), encoded.compressed().length, chunks.size());
             } else if (encoded.rawBytes() >= 32 * 1024) {
                 QuestMod.LOGGER.debug(
                         "[{}] S2C 压缩传输诊断（player={}, type={}）：raw={}B -> gzip={}B, chunks={}",
-                        QuestMod.MODID, player.getGameProfile().getName(), tag.getString("type"),
+                        QuestMod.MODID, player.getGameProfile().name(), typeStr,
                         encoded.rawBytes(), encoded.compressed().length, chunks.size());
             }
             int transferId = NEXT_S2C_TRANSFER_ID.getAndIncrement();
@@ -168,9 +176,9 @@ public final class QuestNetwork {
             }
         } catch (Throwable t) {
             QuestMod.LOGGER.error("[{}] S2C 编码/发送失败（player={}, type={}），已拦截防断线",
-                    QuestMod.MODID, player.getGameProfile().getName(), tag.getString("type"), t);
+                    QuestMod.MODID, player.getGameProfile().name(), typeStr, t);
             // 仅当不是 action_result 本身失败时才尝试发轻量错误提示，避免死循环
-            if (!"action_result".equals(tag.getString("type"))) {
+            if (!"action_result".equals(typeStr)) {
                 sendSafeErrorBanner(player, "msg.module_shop_quest.network_error");
             }
         }
@@ -180,22 +188,28 @@ public final class QuestNetwork {
         if (tag == null) {
             return;
         }
+        Consumer<CustomPacketPayload> sender = clientSender;
+        if (sender == null) {
+            QuestMod.LOGGER.warn("[{}] C2S 发送器未注册，已忽略 action={}",
+                    QuestMod.MODID, tag.getStringOr("action", ""));
+            return;
+        }
         try {
             EncodedPayload encoded = encodeTagCompressedWithStats(tag);
             List<byte[]> chunks = splitChunks(encoded.compressed(), MAX_C2S_CHUNK_BYTES);
             if (encoded.rawBytes() >= 32 * 1024 || chunks.size() > 1) {
                 QuestMod.LOGGER.debug(
                         "[{}] C2S 分片发送（action={}）：raw={}B -> gzip={}B, chunks={}",
-                        QuestMod.MODID, tag.getString("action"),
+                        QuestMod.MODID, tag.getStringOr("action", ""),
                         encoded.rawBytes(), encoded.compressed().length, chunks.size());
             }
             int transferId = NEXT_C2S_TRANSFER_ID.getAndIncrement();
             int total = chunks.size();
             for (int i = 0; i < total; i++) {
-                PacketDistributor.sendToServer(new Request(transferId, i, total, chunks.get(i)));
+                sender.accept(new Request(transferId, i, total, chunks.get(i)));
             }
         } catch (Throwable t) {
-            QuestMod.LOGGER.error("[{}] C2S 编码/发送失败（action={}）", QuestMod.MODID, tag.getString("action"), t);
+            QuestMod.LOGGER.error("[{}] C2S 编码/发送失败（action={}）", QuestMod.MODID, tag.getStringOr("action", ""), t);
         }
     }
 
@@ -257,7 +271,7 @@ public final class QuestNetwork {
                 dispatchServerRequest(player, tag);
             } catch (Throwable t) {
                 QuestMod.LOGGER.error("[{}] 处理 C2S 载荷失败（player={}, transferId={}, chunk={}/{}），已拦截防踢出",
-                        QuestMod.MODID, player.getGameProfile().getName(),
+                        QuestMod.MODID, player.getGameProfile().name(),
                         payload.transferId(), payload.chunkIndex(), payload.totalChunks(), t);
                 sendSafeErrorBanner(player, "msg.module_shop_quest.network_error");
             }
@@ -269,7 +283,7 @@ public final class QuestNetwork {
             sendActionResult(player, false, "msg.module_shop_quest.disabled", "error", false);
             return;
         }
-        String action = tag.getString("action");
+        String action = tag.getStringOr("action", "");
         boolean isPingOnly = "ui_ping".equals(action) || "sync".equals(action);
         OnlineTimeService.touchUiActivity(player, !isPingOnly);
 
@@ -277,30 +291,32 @@ public final class QuestNetwork {
             case "sync" -> QuestManager.syncFullSnapshot(player);
             case "ui_ping" -> {
             }
-            case "claim_quest" -> QuestManager.handleClaimQuest(player, tag.getString("period"), tag.getString("questId"));
+            case "claim_quest" -> QuestManager.handleClaimQuest(
+                    player, tag.getStringOr("period", ""), tag.getStringOr("questId", ""));
             case "submit_quest_item" -> QuestManager.handleSubmitQuestItem(
                     player,
-                    tag.getString("period"),
-                    tag.getString("questId"),
-                    tag.contains("targetIndex") ? tag.getInt("targetIndex") : -1
+                    tag.getStringOr("period", ""),
+                    tag.getStringOr("questId", ""),
+                    tag.contains("targetIndex") ? tag.getIntOr("targetIndex", -1) : -1
             );
-            case "claim_online" -> QuestManager.handleClaimOnline(player, tag.getString("period"), tag.getString("tierId"));
+            case "claim_online" -> QuestManager.handleClaimOnline(
+                    player, tag.getStringOr("period", ""), tag.getStringOr("tierId", ""));
             case "claim_pass" -> BattlePassService.handleClaimPassLevel(
-                    player, tag.getInt("level"), tag.getBoolean("premium"), tag.getBoolean("prevSeason"));
+                    player, tag.getIntOr("level", 0), tag.getBooleanOr("premium", false), tag.getBooleanOr("prevSeason", false));
             case "claim_all" -> QuestManager.handleClaimAll(player);
             case "unlock_premium" -> BattlePassService.handleUnlockTier(player, false);
             case "unlock_deluxe" -> BattlePassService.handleUnlockTier(player, true);
-            case "buy_levels" -> BattlePassService.handleBuyLevels(player, Math.max(1, tag.getInt("count")));
+            case "buy_levels" -> BattlePassService.handleBuyLevels(player, Math.max(1, tag.getIntOr("count", 1)));
             case "admin_fetch_config" -> QuestAdminService.handleFetchConfig(player);
             case "admin_fetch_registries" -> QuestAdminService.handleFetchRegistries(player);
             case "admin_save_config" -> QuestAdminService.handleSaveConfig(player, tag);
             case "admin_reload" -> {
-                if (!player.hasPermissions(2)) {
+                if (!Commands.LEVEL_GAMEMASTERS.check(player.permissions())) {
                     sendActionResult(player, false, "msg.module_shop_quest.no_permission", "error", false);
                     return;
                 }
                 List<String> warnings = new ArrayList<>();
-                QuestManager.reloadAllConfigs(player.server, warnings);
+                QuestManager.reloadAllConfigs(player.level().getServer(), warnings);
                 QuestAdminService.sendAdminConfigPacket(player);
                 sendActionResult(player, true, "msg.module_shop_quest.reloaded_ok", "claim", true);
             }
@@ -383,7 +399,7 @@ public final class QuestNetwork {
         if (depth > MAX_NESTING_DEPTH) {
             throw new IOException("NBT 嵌套层数超限：" + depth);
         }
-        var keys = tag.getAllKeys();
+        var keys = tag.keySet();
         out.writeInt(keys.size());
         for (String key : keys) {
             Tag val = tag.get(key);
@@ -423,23 +439,23 @@ public final class QuestNetwork {
 
     private static void writeTagPayload(DataOutputStream out, Tag tag, int depth) throws IOException {
         switch (tag.getId()) {
-            case Tag.TAG_BYTE -> out.writeByte(((ByteTag) tag).getAsByte());
-            case Tag.TAG_SHORT -> out.writeShort(((ShortTag) tag).getAsShort());
-            case Tag.TAG_INT -> out.writeInt(((IntTag) tag).getAsInt());
-            case Tag.TAG_LONG -> out.writeLong(((LongTag) tag).getAsLong());
-            case Tag.TAG_FLOAT -> out.writeFloat(((FloatTag) tag).getAsFloat());
-            case Tag.TAG_DOUBLE -> out.writeDouble(((DoubleTag) tag).getAsDouble());
+            case Tag.TAG_BYTE -> out.writeByte(((ByteTag) tag).byteValue());
+            case Tag.TAG_SHORT -> out.writeShort(((ShortTag) tag).shortValue());
+            case Tag.TAG_INT -> out.writeInt(((IntTag) tag).intValue());
+            case Tag.TAG_LONG -> out.writeLong(((LongTag) tag).longValue());
+            case Tag.TAG_FLOAT -> out.writeFloat(((FloatTag) tag).floatValue());
+            case Tag.TAG_DOUBLE -> out.writeDouble(((DoubleTag) tag).doubleValue());
             case Tag.TAG_BYTE_ARRAY -> {
                 byte[] arr = ((ByteArrayTag) tag).getAsByteArray();
                 out.writeInt(arr.length);
                 out.write(arr);
             }
-            case Tag.TAG_STRING -> writeLongString(out, tag.getAsString());
+            case Tag.TAG_STRING -> writeLongString(out, ((StringTag) tag).value());
             case Tag.TAG_LIST -> {
                 ListTag list = (ListTag) tag;
-                out.writeByte(list.getElementType());
                 out.writeInt(list.size());
                 for (Tag elem : list) {
+                    out.writeByte(elem.getId());
                     writeTagPayload(out, elem, depth + 1);
                 }
             }
@@ -484,13 +500,13 @@ public final class QuestNetwork {
             }
             case Tag.TAG_STRING -> StringTag.valueOf(readLongString(in, maxLen));
             case Tag.TAG_LIST -> {
-                byte elemType = in.readByte();
                 int size = in.readInt();
                 if (size < 0 || size > 1_000_000) {
                     throw new IOException("ListTag 长度异常：" + size);
                 }
                 ListTag list = new ListTag();
                 for (int i = 0; i < size; i++) {
+                    byte elemType = in.readByte();
                     Tag elem = readTagPayload(in, elemType, depth + 1, maxLen);
                     if (elem != null) {
                         list.add(elem);

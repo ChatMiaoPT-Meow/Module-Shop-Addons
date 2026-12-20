@@ -8,7 +8,6 @@ import java.util.Set;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
-import net.minecraft.nbt.Tag;
 
 /**
  * 打怪掉钱附属配置数据模型（对应 {@code config/module_shop_mobdrop.json}）。
@@ -159,32 +158,31 @@ public final class MobDropConfigData {
             if (tag == null || tag.isEmpty()) {
                 return c;
             }
-            c.enabled = tag.getBoolean("enabled");
+            c.enabled = tag.getBooleanOr("enabled", false);
             if (tag.contains("mode")) {
-                c.mode = tag.getString("mode");
+                c.mode = tag.getStringOr("mode", "PERCENT");
             }
             if (tag.contains("percent")) {
-                c.percent = tag.getDouble("percent");
+                c.percent = tag.getDoubleOr("percent", 10.0D);
             }
             if (tag.contains("fixedAmount")) {
-                c.fixedAmount = tag.getLong("fixedAmount");
+                c.fixedAmount = tag.getLongOr("fixedAmount", 50L);
             }
-            c.minLoss = tag.getLong("minLoss");
-            c.maxLoss = tag.getLong("maxLoss");
-            c.protectedBalance = tag.getLong("protectedBalance");
-            c.respectKeepInventory = !tag.contains("respectKeepInventory") || tag.getBoolean("respectKeepInventory");
-            c.onlyPvp = tag.getBoolean("onlyPvp");
-            c.pvpTransferToKiller = tag.getBoolean("pvpTransferToKiller");
-            c.pvpTransferRatio = tag.contains("pvpTransferRatio") ? tag.getDouble("pvpTransferRatio") : 1.0D;
-            c.exemptCreativeSpectator = !tag.contains("exemptCreativeSpectator") || tag.getBoolean("exemptCreativeSpectator");
-            c.exemptOps = tag.getBoolean("exemptOps");
-            c.cooldownSeconds = tag.getInt("cooldownSeconds");
-            c.sendChatNotice = !tag.contains("sendChatNotice") || tag.getBoolean("sendChatNotice");
-            if (tag.contains("exemptDimensions", Tag.TAG_LIST)) {
+            c.minLoss = tag.getLongOr("minLoss", 0L);
+            c.maxLoss = tag.getLongOr("maxLoss", 0L);
+            c.protectedBalance = tag.getLongOr("protectedBalance", 0L);
+            c.respectKeepInventory = tag.getBooleanOr("respectKeepInventory", true);
+            c.onlyPvp = tag.getBooleanOr("onlyPvp", false);
+            c.pvpTransferToKiller = tag.getBooleanOr("pvpTransferToKiller", false);
+            c.pvpTransferRatio = tag.getDoubleOr("pvpTransferRatio", 1.0D);
+            c.exemptCreativeSpectator = tag.getBooleanOr("exemptCreativeSpectator", true);
+            c.exemptOps = tag.getBooleanOr("exemptOps", false);
+            c.cooldownSeconds = tag.getIntOr("cooldownSeconds", 0);
+            c.sendChatNotice = tag.getBooleanOr("sendChatNotice", true);
+            if (tag.get("exemptDimensions") instanceof ListTag list) {
                 c.exemptDimensions.clear();
-                ListTag list = tag.getList("exemptDimensions", Tag.TAG_STRING);
                 for (int i = 0; i < list.size(); i++) {
-                    c.exemptDimensions.add(list.getString(i));
+                    list.getString(i).ifPresent(c.exemptDimensions::add);
                 }
             }
             c.sanitize();
@@ -199,7 +197,7 @@ public final class MobDropConfigData {
         /** 第 1 层：是否按生成来源拦截（刷怪笼、试炼刷怪笼、发射器、刷怪蛋等）。 */
         public boolean blockSpawnerMobs = true;
         public List<String> blockedSpawnTypes = new ArrayList<>(List.of(
-                "SPAWNER", "TRIAL_SPAWNER", "DISPENSER", "SPAWN_EGG"
+                "SPAWNER", "TRIAL_SPAWNER", "DISPENSER", "SPAWN_EGG", "SPAWN_ITEM_USE"
         ));
         /** 第 2 层 A：拦截假人（FakePlayer / 机械手等自动化击杀）。 */
         public boolean blockFakePlayers = true;
@@ -284,24 +282,23 @@ public final class MobDropConfigData {
             if (tag == null) {
                 return c;
             }
-            c.enabled = tag.getBoolean("enabled");
-            c.blockSpawnerMobs = tag.getBoolean("blockSpawnerMobs");
-            if (tag.contains("blockedSpawnTypes", Tag.TAG_LIST)) {
+            c.enabled = tag.getBooleanOr("enabled", true);
+            c.blockSpawnerMobs = tag.getBooleanOr("blockSpawnerMobs", true);
+            if (tag.get("blockedSpawnTypes") instanceof ListTag list) {
                 c.blockedSpawnTypes.clear();
-                ListTag list = tag.getList("blockedSpawnTypes", Tag.TAG_STRING);
                 for (int i = 0; i < list.size(); i++) {
-                    c.blockedSpawnTypes.add(list.getString(i));
+                    list.getString(i).ifPresent(c.blockedSpawnTypes::add);
                 }
             }
-            c.blockFakePlayers = tag.getBoolean("blockFakePlayers");
-            c.requireDirectPlayerKill = tag.getBoolean("requireDirectPlayerKill");
-            c.chunkDiminishingEnabled = tag.getBoolean("chunkDiminishingEnabled");
-            c.chunkWindowSeconds = tag.getInt("chunkWindowSeconds");
-            c.chunkFullKills = tag.getInt("chunkFullKills");
-            c.chunkMaxKills = tag.getInt("chunkMaxKills");
-            c.chunkMinRate = tag.getDouble("chunkMinRate");
-            c.chunkRadius = tag.getInt("chunkRadius");
-            c.exemptBossFromChunkLimit = tag.getBoolean("exemptBossFromChunkLimit");
+            c.blockFakePlayers = tag.getBooleanOr("blockFakePlayers", true);
+            c.requireDirectPlayerKill = tag.getBooleanOr("requireDirectPlayerKill", true);
+            c.chunkDiminishingEnabled = tag.getBooleanOr("chunkDiminishingEnabled", true);
+            c.chunkWindowSeconds = tag.getIntOr("chunkWindowSeconds", 300);
+            c.chunkFullKills = tag.getIntOr("chunkFullKills", 20);
+            c.chunkMaxKills = tag.getIntOr("chunkMaxKills", 40);
+            c.chunkMinRate = tag.getDoubleOr("chunkMinRate", 0.20D);
+            c.chunkRadius = tag.getIntOr("chunkRadius", 0);
+            c.exemptBossFromChunkLimit = tag.getBooleanOr("exemptBossFromChunkLimit", true);
             c.sanitize();
             return c;
         }
@@ -404,16 +401,16 @@ public final class MobDropConfigData {
 
         public static MobDropRule fromTag(CompoundTag tag) {
             MobDropRule r = new MobDropRule();
-            r.id = tag.getString("id");
-            r.target = tag.getString("target");
-            r.displayName = tag.getString("displayName");
-            r.minAmount = tag.getLong("minAmount");
-            r.maxAmount = tag.getLong("maxAmount");
-            r.chance = tag.getDouble("chance");
-            r.lootingBonus = tag.contains("lootingBonus") ? tag.getDouble("lootingBonus") : -1.0D;
-            r.enabled = !tag.contains("enabled") || tag.getBoolean("enabled");
-            r.bypassAntiFarm = tag.getBoolean("bypassAntiFarm");
-            r.priority = tag.getInt("priority");
+            r.id = tag.getStringOr("id", "");
+            r.target = tag.getStringOr("target", "");
+            r.displayName = tag.getStringOr("displayName", "");
+            r.minAmount = tag.getLongOr("minAmount", 0L);
+            r.maxAmount = tag.getLongOr("maxAmount", 0L);
+            r.chance = tag.getDoubleOr("chance", 1.0D);
+            r.lootingBonus = tag.getDoubleOr("lootingBonus", -1.0D);
+            r.enabled = tag.getBooleanOr("enabled", true);
+            r.bypassAntiFarm = tag.getBooleanOr("bypassAntiFarm", false);
+            r.priority = tag.getIntOr("priority", 0);
             r.sanitize();
             return r;
         }
@@ -520,18 +517,18 @@ public final class MobDropConfigData {
         if (tag == null) {
             return createDefault();
         }
-        cfg.schemaVersion = tag.getInt("schemaVersion");
-        cfg.enabled = tag.getBoolean("enabled");
-        cfg.aggregateWindowSeconds = tag.getInt("aggregateWindowSeconds");
-        cfg.showActionBar = tag.getBoolean("showActionBar");
-        cfg.defaultLootingBonusPerLevel = tag.getDouble("defaultLootingBonusPerLevel");
-        cfg.maxSingleDrop = tag.getLong("maxSingleDrop");
-        cfg.antiFarm = AntiFarmConfig.fromTag(tag.getCompound("antiFarm"));
-        cfg.deathLoss = DeathLossConfig.fromTag(tag.getCompound("deathLoss"));
+        cfg.schemaVersion = tag.getIntOr("schemaVersion", CURRENT_SCHEMA);
+        cfg.enabled = tag.getBooleanOr("enabled", true);
+        cfg.aggregateWindowSeconds = tag.getIntOr("aggregateWindowSeconds", 3);
+        cfg.showActionBar = tag.getBooleanOr("showActionBar", true);
+        cfg.defaultLootingBonusPerLevel = tag.getDoubleOr("defaultLootingBonusPerLevel", 0.15D);
+        cfg.maxSingleDrop = tag.getLongOr("maxSingleDrop", DEFAULT_MAX_SINGLE_DROP);
+        cfg.antiFarm = AntiFarmConfig.fromTag(tag.getCompoundOrEmpty("antiFarm"));
+        cfg.deathLoss = DeathLossConfig.fromTag(tag.getCompoundOrEmpty("deathLoss"));
         cfg.rules = new ArrayList<>();
-        ListTag list = tag.getList("rules", Tag.TAG_COMPOUND);
+        ListTag list = tag.getListOrEmpty("rules");
         for (int i = 0; i < list.size(); i++) {
-            cfg.rules.add(MobDropRule.fromTag(list.getCompound(i)));
+            list.getCompound(i).ifPresent(item -> cfg.rules.add(MobDropRule.fromTag(item)));
         }
         cfg.sanitize();
         return cfg;

@@ -77,7 +77,7 @@ public final class RedPacketPage implements AddonPage {
                 .placeholder(Component.translatable(hintKey).getString())
                 .fontSize(V2.FS);
         if (digits) {
-            field.editBox().setFilter(s -> s.chars().allMatch(Character::isDigit));
+            field.filteredBox().setFilter(s -> s.chars().allMatch(Character::isDigit));
         }
         field.setValue(value == null ? "" : value);
         field.onChange(sink);
@@ -396,16 +396,16 @@ public final class RedPacketPage implements AddonPage {
                 : st == RedPacketView.Status.DONE ? ShopTheme.green() : ShopTheme.text3();
         float cy1 = r[1] + 9;
         float tx = x;
-        tx += V2.tag(c, RedPacketView.modeName(t), t.getBoolean("lucky") ? ShopTheme.red() : ShopTheme.accent(), tx, cy1);
+        tx += V2.tag(c, RedPacketView.modeName(t), t.getBooleanOr("lucky", false) ? ShopTheme.red() : ShopTheme.accent(), tx, cy1);
         tx += V2.tag(c, RedPacketView.statusName(st), stColor, tx, cy1);
         String open = tr("gui.module_shop_redpacket.recent_open");
         float ow = V2.width(open, V2.FS_XS, false);
         V2.text(c, open, V2.FS_XS, hover ? ShopTheme.accent() : ShopTheme.text3(), right - ow, cy1, ow + 2, Text.Align.LEFT);
         V2.bold(c, RedPacketView.greeting(t), V2.FS_S, ShopTheme.text(), tx + 2, cy1, right - ow - 6 - tx - 2,
                 Text.Align.LEFT);
-        String cur = t.getString("currency");
-        V2.text(c, tr("gui.module_shop_redpacket.recent_line", t.getString("sender"), RedPacketView.claimCount(t),
-                t.getInt("count"), V2.money(RedPacketView.claimed(t)), V2.money(t.getLong("total")), cur), V2.FS_XS,
+        String cur = t.getStringOr("currency", "");
+        V2.text(c, tr("gui.module_shop_redpacket.recent_line", t.getStringOr("sender", ""), RedPacketView.claimCount(t),
+                t.getIntOr("count", 0), V2.money(RedPacketView.claimed(t)), V2.money(t.getLongOr("total", 0L)), cur), V2.FS_XS,
                 ShopTheme.text2(), x, r[1] + 21, r[2] - 14, Text.Align.LEFT);
     }
 
@@ -421,8 +421,8 @@ public final class RedPacketPage implements AddonPage {
             return;
         }
         // 先用缓存的回包立刻打开，再向服务端要一份新的（回包到了会原地刷新）。
-        mc.setScreen(new RedPacketDetailAtomScreen(last, mc.screen));
-        mc.player.connection.sendCommand("redpacket info " + last.getString("id"));
+        mc.gui.setScreen(new RedPacketDetailAtomScreen(last, mc.gui.screen()));
+        mc.player.connection.sendCommand("redpacket info " + last.getStringOr("id", ""));
     }
 
     @Override
@@ -517,5 +517,18 @@ public final class RedPacketPage implements AddonPage {
                 field.visible(false);   // 切走后隐藏背后的输入框，下次渲染时重新显示
             }
         }
+    }
+
+    @Override
+    public boolean isInputFocused() {
+        if (this.countField == null) {
+            return false;
+        }
+        for (SkiaTextField field : fields()) {
+            if (field.editBox().isFocused()) {
+                return true;
+            }
+        }
+        return false;
     }
 }

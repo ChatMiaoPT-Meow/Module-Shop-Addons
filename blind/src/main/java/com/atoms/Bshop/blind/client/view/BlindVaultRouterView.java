@@ -15,6 +15,7 @@ import com.atoms.Bshop.blind.client.ui.BlindTheme;
 import com.atoms.Bshop.blind.client.ui.Gfx;
 import com.atoms.Bshop.blind.client.ui.Gfx.Align;
 import com.atoms.Bshop.blind.network.BlindAuctionNetwork;
+import com.mojang.blaze3d.platform.InputConstants;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -744,19 +745,19 @@ public class BlindVaultRouterView {
 
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (!BlindAuctionState.isKeypadOpen()) {
-            if (keyCode == 256 && BlindAuctionState.armedTool() >= 0) {
+            if (keyCode == InputConstants.KEY_ESCAPE && BlindAuctionState.armedTool() >= 0) {
                 BlindSound.cancelTool();
                 BlindAuctionState.setArmedTool(-1);
                 return true;
             }
             return false;
         }
-        if (keyCode == 259) {
+        if (keyCode == InputConstants.KEY_BACKSPACE) {
             BlindSound.keyClear();
             BlindAuctionState.backspace();
             return true;
         }
-        if (keyCode == 257 || keyCode == 335) {
+        if (keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) {
             long v = BlindAuctionState.keypadValue();
             if (v > 0 && v <= BlindAuctionState.effectiveBidCap()) {
                 BlindSound.lockBid();
@@ -765,7 +766,7 @@ public class BlindVaultRouterView {
             }
             return true;
         }
-        if (keyCode == 256) {
+        if (keyCode == InputConstants.KEY_ESCAPE) {
             BlindSound.clickBack();
             BlindAuctionState.setKeypadOpen(false);
             return true;

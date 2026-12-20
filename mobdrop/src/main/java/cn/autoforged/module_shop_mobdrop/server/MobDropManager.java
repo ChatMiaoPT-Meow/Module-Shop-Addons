@@ -22,11 +22,12 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import net.minecraft.ChatFormatting;
+import net.minecraft.commands.Commands;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.gamerules.GameRules;
 
 /**
  * 服务端核心调度器：负责聚合结算、商店经济 API 入账、客户端快照同步与管理员在线配置修改。
@@ -60,9 +61,13 @@ public final class MobDropManager {
         tickCounter = 0;
     }
 
+    private static boolean isAdmin(ServerPlayer player) {
+        return player != null && Commands.LEVEL_GAMEMASTERS.check(player.permissions());
+    }
+
     /** 记录一笔打怪掉落并按聚合窗口入账。 */
     public static RecordSnapshot recordDrop(ServerPlayer player, long amount, String mobLabel) {
-        MinecraftServer server = player.server;
+        MinecraftServer server = player.level().getServer();
         MobDropSavedData.get(server).recordDrop(player.getUUID(), amount);
 
         long nowMs = System.currentTimeMillis();
@@ -112,12 +117,12 @@ public final class MobDropManager {
     }
 
     public static void onPlayerLogout(ServerPlayer player) {
-        flushPlayer(player.server, player.getUUID());
+        flushPlayer(player.level().getServer(), player.getUUID());
         LAST_CAP_NOTICE_MS.remove(player.getUUID());
     }
 
     public static void onPlayerChangedDimension(ServerPlayer player) {
-        flushPlayer(player.server, player.getUUID());
+        flushPlayer(player.level().getServer(), player.getUUID());
     }
 
     /** 虚拟主货币（星币）显示名（动态跟随模块商店货币改名）。 */
@@ -132,7 +137,8 @@ public final class MobDropManager {
 
     /** 处理玩家真实死亡时的星币掉落扣除与可选 PvP 战利品转移。 */
     public static void handlePlayerDeath(ServerPlayer victim, ServerPlayer pvpKiller, boolean killerIsFake) {
-        if (victim == null || victim.server == null) {
+        MinecraftServer server = victim == null ? null : victim.level().getServer();
+        if (server == null) {
             return;
         }
         MobDropConfigData cfg = MobDropConfigManager.get();
@@ -143,9 +149,9 @@ public final class MobDropManager {
         try {
             EconomyApi eco = ModuleShopApi.economy();
             long balance = eco.balance(victim.getUUID());
-            boolean keepInv = victim.serverLevel().getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY);
+            boolean keepInv = Boolean.TRUE.equals(victim.level().getGameRules().get(GameRules.KEEP_INVENTORY));
             boolean creativeOrSpec = victim.isCreative() || victim.isSpectator();
-            String dimId = victim.level().dimension().location().toString();
+            String dimId = victim.level().dimension().identifier().toString();
             UUID killerId = pvpKiller == null ? null : pvpKiller.getUUID();
 
             DeathContext ctx = new DeathContext(
@@ -154,7 +160,7 @@ public final class MobDropManager {
                     dimId,
                     keepInv,
                     creativeOrSpec,
-                    victim.hasPermissions(2),
+                    isAdmin(victim),
                     killerId,
                     killerIsFake
             );
@@ -165,7 +171,7 @@ public final class MobDropManager {
 
             String starName = starCurrencyName();
             CurrencyUnit starUnit = CurrencyUnit.star(starName);
-            String killerName = pvpKiller != null ? pvpKiller.getGameProfile().getName() : "";
+            String killerName = pvpKiller != null ? pvpKiller.getGameProfile().name() : "";
             String takeReason = (pvpKiller != null && !pvpKiller.getUUID().equals(victim.getUUID()))
                     ? "阵亡遗失（被 " + killerName + " 击败）"
                     : "阵亡遗失";
@@ -178,18 +184,18 @@ public final class MobDropManager {
                 return;
             }
 
-            MobDropSavedData.get(victim.server).recordDeathLoss(victim.getUUID(), res.lossAmount());
+            MobDropSavedData.get(server).recordDeathLoss(victim.getUUID(), res.lossAmount());
             long remaining = Math.max(0L, balance - res.lossAmount());
 
             boolean transferred = false;
             if (res.pvpTransferAmount() > 0L && pvpKiller != null && !killerIsFake) {
-                String gainReason = "击败 " + victim.getGameProfile().getName() + " 缴获";
+                String gainReason = "击败 " + victim.getGameProfile().name() + " 缴获";
                 ApiResult<Long> addRes = eco.add(pvpKiller.getUUID(), starUnit, res.pvpTransferAmount(), gainReason);
                 transferred = addRes.isOk();
                 if (transferred && dl.sendChatNotice) {
                     pvpKiller.sendSystemMessage(Component.translatable(
                             "msg.module_shop_mobdrop.death_pvp_gain",
-                            victim.getGameProfile().getName(),
+                            victim.getGameProfile().name(),
                             String.format("%,d", res.pvpTransferAmount()),
                             starName
                     ).withStyle(ChatFormatting.GOLD));
@@ -202,7 +208,7 @@ public final class MobDropManager {
                             "msg.module_shop_mobdrop.death_lost_pvp",
                             String.format("%,d", res.lossAmount()),
                             starName,
-                            pvpKiller.getGameProfile().getName(),
+                            pvpKiller.getGameProfile().name(),
                             String.format("%,d", remaining),
                             starName
                     ).withStyle(ChatFormatting.RED));
@@ -270,13 +276,17 @@ public final class MobDropManager {
         if (player == null) {
             return;
         }
+        MinecraftServer server = player.level().getServer();
+        if (server == null) {
+            return;
+        }
         MobDropConfigData cfg = MobDropConfigManager.get();
-        PlayerDropStats stats = MobDropSavedData.get(player.server).statsOf(player.getUUID());
+        PlayerDropStats stats = MobDropSavedData.get(server).statsOf(player.getUUID());
         CompoundTag tag = new CompoundTag();
         tag.putString("type", "snapshot");
         tag.put("config", cfg.toTag());
         tag.put("stats", stats.toTag(MobDropSavedData.currentEpochDay()));
-        tag.putBoolean("isAdmin", player.hasPermissions(2));
+        tag.putBoolean("isAdmin", isAdmin(player));
         tag.putString("currencyName", activeCurrencyName());
         tag.putString("starCurrencyName", starCurrencyName());
         MobDropNetwork.sendToPlayer(player, tag);
@@ -303,89 +313,90 @@ public final class MobDropManager {
         if (player == null || tag == null) {
             return;
         }
-        String type = tag.getString("type");
+        MinecraftServer server = player.level().getServer();
+        String type = tag.getStringOr("type", "");
         if ("sync".equals(type)) {
             syncToPlayer(player);
             return;
         }
-        if (!player.hasPermissions(2)) {
+        if (!isAdmin(player)) {
             sendNotice(player, false, Component.translatable("msg.module_shop_mobdrop.no_permission"));
             return;
         }
         switch (type) {
             case "toggle_enabled" -> {
                 MobDropConfigData next = MobDropConfigManager.get().copy();
-                next.enabled = tag.contains("value") ? tag.getBoolean("value") : !next.enabled;
+                next.enabled = tag.getBooleanOr("value", !next.enabled);
                 MobDropConfigManager.save(next);
-                broadcastSync(player.server);
+                broadcastSync(server);
                 sendNotice(player, true, Component.translatable("msg.module_shop_mobdrop.toggled_enabled",
                         Component.translatable(next.enabled ? "gui.module_shop_mobdrop.status_on" : "gui.module_shop_mobdrop.status_off")));
             }
             case "toggle_antifarm" -> {
                 MobDropConfigData next = MobDropConfigManager.get().copy();
-                next.antiFarm.enabled = tag.contains("value") ? tag.getBoolean("value") : !next.antiFarm.enabled;
+                next.antiFarm.enabled = tag.getBooleanOr("value", !next.antiFarm.enabled);
                 MobDropConfigManager.save(next);
-                broadcastSync(player.server);
+                broadcastSync(server);
                 sendNotice(player, true, Component.translatable("msg.module_shop_mobdrop.toggled_antifarm",
                         Component.translatable(next.antiFarm.enabled ? "gui.module_shop_mobdrop.status_on" : "gui.module_shop_mobdrop.status_off")));
             }
             case "toggle_death_loss" -> {
                 MobDropConfigData next = MobDropConfigManager.get().copy();
-                next.deathLoss.enabled = tag.contains("value") ? tag.getBoolean("value") : !next.deathLoss.enabled;
+                next.deathLoss.enabled = tag.getBooleanOr("value", !next.deathLoss.enabled);
                 MobDropConfigManager.save(next);
-                broadcastSync(player.server);
+                broadcastSync(server);
                 sendNotice(player, true, Component.translatable("msg.module_shop_mobdrop.toggled_death_loss",
                         Component.translatable(next.deathLoss.enabled ? "gui.module_shop_mobdrop.status_on" : "gui.module_shop_mobdrop.status_off")));
             }
             case "save_death_settings" -> {
                 MobDropConfigData next = MobDropConfigManager.get().copy();
                 DeathLossConfig dl = next.deathLoss;
-                dl.enabled = tag.getBoolean("enabled");
-                dl.mode = tag.getString("mode");
-                dl.percent = tag.getDouble("percent");
-                dl.fixedAmount = tag.getLong("fixedAmount");
-                dl.minLoss = tag.getLong("minLoss");
-                dl.maxLoss = tag.getLong("maxLoss");
-                dl.protectedBalance = tag.getLong("protectedBalance");
-                dl.respectKeepInventory = tag.getBoolean("respectKeepInventory");
-                dl.onlyPvp = tag.getBoolean("onlyPvp");
-                dl.pvpTransferToKiller = tag.getBoolean("pvpTransferToKiller");
-                dl.pvpTransferRatio = tag.getDouble("pvpTransferRatio");
-                dl.exemptCreativeSpectator = tag.getBoolean("exemptCreativeSpectator");
-                dl.exemptOps = tag.getBoolean("exemptOps");
-                dl.cooldownSeconds = tag.getInt("cooldownSeconds");
-                dl.sendChatNotice = tag.getBoolean("sendChatNotice");
+                dl.enabled = tag.getBooleanOr("enabled", false);
+                dl.mode = tag.getStringOr("mode", "PERCENT");
+                dl.percent = tag.getDoubleOr("percent", 10.0D);
+                dl.fixedAmount = tag.getLongOr("fixedAmount", 50L);
+                dl.minLoss = tag.getLongOr("minLoss", 0L);
+                dl.maxLoss = tag.getLongOr("maxLoss", 0L);
+                dl.protectedBalance = tag.getLongOr("protectedBalance", 0L);
+                dl.respectKeepInventory = tag.getBooleanOr("respectKeepInventory", true);
+                dl.onlyPvp = tag.getBooleanOr("onlyPvp", false);
+                dl.pvpTransferToKiller = tag.getBooleanOr("pvpTransferToKiller", false);
+                dl.pvpTransferRatio = tag.getDoubleOr("pvpTransferRatio", 1.0D);
+                dl.exemptCreativeSpectator = tag.getBooleanOr("exemptCreativeSpectator", true);
+                dl.exemptOps = tag.getBooleanOr("exemptOps", false);
+                dl.cooldownSeconds = tag.getIntOr("cooldownSeconds", 0);
+                dl.sendChatNotice = tag.getBooleanOr("sendChatNotice", true);
                 MobDropConfigManager.save(next);
-                broadcastSync(player.server);
+                broadcastSync(server);
                 sendNotice(player, true, Component.translatable("msg.module_shop_mobdrop.death_saved"));
             }
             case "save_settings" -> {
                 MobDropConfigData next = MobDropConfigManager.get().copy();
-                next.enabled = tag.getBoolean("enabled");
-                next.showActionBar = tag.getBoolean("showActionBar");
-                next.aggregateWindowSeconds = tag.getInt("aggregateWindowSeconds");
-                next.defaultLootingBonusPerLevel = tag.getDouble("defaultLootingBonusPerLevel");
-                next.antiFarm.enabled = tag.getBoolean("antiFarmEnabled");
-                next.antiFarm.blockSpawnerMobs = tag.getBoolean("blockSpawnerMobs");
-                next.antiFarm.blockFakePlayers = tag.getBoolean("blockFakePlayers");
-                next.antiFarm.requireDirectPlayerKill = tag.getBoolean("requireDirectPlayerKill");
-                next.antiFarm.chunkDiminishingEnabled = tag.getBoolean("chunkDiminishingEnabled");
-                next.antiFarm.exemptBossFromChunkLimit = tag.getBoolean("exemptBossFromChunkLimit");
-                next.antiFarm.chunkWindowSeconds = tag.getInt("chunkWindowSeconds");
-                next.antiFarm.chunkFullKills = tag.getInt("chunkFullKills");
-                next.antiFarm.chunkMaxKills = tag.getInt("chunkMaxKills");
+                next.enabled = tag.getBooleanOr("enabled", true);
+                next.showActionBar = tag.getBooleanOr("showActionBar", true);
+                next.aggregateWindowSeconds = tag.getIntOr("aggregateWindowSeconds", 3);
+                next.defaultLootingBonusPerLevel = tag.getDoubleOr("defaultLootingBonusPerLevel", 0.15D);
+                next.antiFarm.enabled = tag.getBooleanOr("antiFarmEnabled", true);
+                next.antiFarm.blockSpawnerMobs = tag.getBooleanOr("blockSpawnerMobs", true);
+                next.antiFarm.blockFakePlayers = tag.getBooleanOr("blockFakePlayers", true);
+                next.antiFarm.requireDirectPlayerKill = tag.getBooleanOr("requireDirectPlayerKill", true);
+                next.antiFarm.chunkDiminishingEnabled = tag.getBooleanOr("chunkDiminishingEnabled", true);
+                next.antiFarm.exemptBossFromChunkLimit = tag.getBooleanOr("exemptBossFromChunkLimit", true);
+                next.antiFarm.chunkWindowSeconds = tag.getIntOr("chunkWindowSeconds", 300);
+                next.antiFarm.chunkFullKills = tag.getIntOr("chunkFullKills", 20);
+                next.antiFarm.chunkMaxKills = tag.getIntOr("chunkMaxKills", 40);
                 MobDropConfigManager.save(next);
-                broadcastSync(player.server);
+                broadcastSync(server);
                 sendNotice(player, true, Component.translatable("msg.module_shop_mobdrop.saved"));
             }
             case "upsert_rule" -> {
-                MobDropRule incoming = MobDropRule.fromTag(tag.getCompound("rule"));
+                MobDropRule incoming = MobDropRule.fromTag(tag.getCompoundOrEmpty("rule"));
                 if (incoming.target.isEmpty()) {
                     sendNotice(player, false, Component.translatable("gui.module_shop_mobdrop.err_target_empty"));
                     return;
                 }
                 MobDropConfigData next = MobDropConfigManager.get().copy();
-                String editId = tag.getString("editId");
+                String editId = tag.getStringOr("editId", "");
                 boolean updated = false;
                 if (!editId.isBlank()) {
                     for (int i = 0; i < next.rules.size(); i++) {
@@ -412,12 +423,12 @@ public final class MobDropManager {
                     next.rules.add(0, incoming);
                 }
                 MobDropConfigManager.save(next);
-                broadcastSync(player.server);
+                broadcastSync(server);
                 sendNotice(player, true, Component.translatable("msg.module_shop_mobdrop.rule_saved",
                         incoming.target, incoming.minAmount, incoming.maxAmount, Math.round(incoming.chance * 100.0D)));
             }
             case "toggle_rule" -> {
-                String ruleId = tag.getString("ruleId");
+                String ruleId = tag.getStringOr("ruleId", "");
                 MobDropConfigData next = MobDropConfigManager.get().copy();
                 boolean found = false;
                 for (MobDropRule r : next.rules) {
@@ -432,11 +443,11 @@ public final class MobDropManager {
                     return;
                 }
                 MobDropConfigManager.save(next);
-                broadcastSync(player.server);
+                broadcastSync(server);
                 sendNotice(player, true, Component.translatable("msg.module_shop_mobdrop.saved"));
             }
             case "delete_rule" -> {
-                String ruleId = tag.getString("ruleId");
+                String ruleId = tag.getStringOr("ruleId", "");
                 MobDropConfigData next = MobDropConfigManager.get().copy();
                 boolean removed = next.rules.removeIf(r -> r.id.equals(ruleId));
                 if (!removed) {
@@ -444,19 +455,19 @@ public final class MobDropManager {
                     return;
                 }
                 MobDropConfigManager.save(next);
-                broadcastSync(player.server);
+                broadcastSync(server);
                 sendNotice(player, true, Component.translatable("msg.module_shop_mobdrop.rule_deleted", ruleId));
             }
             case "reload" -> {
                 MobDropConfigData loaded = MobDropConfigManager.loadOrCreate();
-                broadcastSync(player.server);
+                broadcastSync(server);
                 sendNotice(player, true, Component.translatable("msg.module_shop_mobdrop.reloaded", loaded.rules.size()));
             }
             case "reset" -> {
                 MobDropConfigManager.resetToDefault();
                 ANTI_FARM.clear();
                 DEATH_LOSS.clear();
-                broadcastSync(player.server);
+                broadcastSync(server);
                 sendNotice(player, true, Component.translatable("msg.module_shop_mobdrop.reset_done"));
             }
             default -> {

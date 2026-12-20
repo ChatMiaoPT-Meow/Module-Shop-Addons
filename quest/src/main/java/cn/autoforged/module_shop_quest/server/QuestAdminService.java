@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.commands.Commands;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -35,7 +36,7 @@ public final class QuestAdminService {
 
     /** 向管理员客户端下发当前完整可编辑配置 JSON。 */
     public static void handleFetchConfig(ServerPlayer player) {
-        if (!player.hasPermissions(2)) {
+        if (!Commands.LEVEL_GAMEMASTERS.check(player.permissions())) {
             QuestNetwork.sendActionResult(player, false, "msg.module_shop_quest.no_permission", "error", false);
             return;
         }
@@ -44,13 +45,13 @@ public final class QuestAdminService {
 
     /** 向管理员客户端单独下发服务端动态注册表候选（Biome / Structure / Tags）。 */
     public static void handleFetchRegistries(ServerPlayer player) {
-        if (!player.hasPermissions(2)) {
+        if (!Commands.LEVEL_GAMEMASTERS.check(player.permissions())) {
             QuestNetwork.sendActionResult(player, false, "msg.module_shop_quest.no_permission", "error", false);
             return;
         }
         CompoundTag out = new CompoundTag();
         out.putString("type", "admin_registries");
-        appendDynamicRegistryCandidates(out, player.server.registryAccess());
+        appendDynamicRegistryCandidates(out, player.level().getServer().registryAccess());
         QuestNetwork.sendToPlayer(player, out);
     }
 
@@ -60,7 +61,7 @@ public final class QuestAdminService {
         out.putString("passJson", QuestDataConfig.toCompactJson(QuestDataConfig.seasonPass()));
         out.putString("poolsJson", QuestDataConfig.toCompactJson(QuestDataConfig.questPools()));
         out.putString("onlineJson", QuestDataConfig.toCompactJson(QuestDataConfig.onlineRewards()));
-        appendDynamicRegistryCandidates(out, player.server.registryAccess());
+        appendDynamicRegistryCandidates(out, player.level().getServer().registryAccess());
         QuestNetwork.sendToPlayer(player, out);
     }
 
@@ -72,15 +73,15 @@ public final class QuestAdminService {
         List<String> entityTags = new ArrayList<>();
 
         try {
-            registries.registry(Registries.BIOME).ifPresent(reg -> {
-                reg.keySet().forEach(rl -> biomeIds.add(rl.toString()));
-                reg.getTagNames().forEach(tk -> biomeTags.add("#" + tk.location()));
+            registries.lookup(Registries.BIOME).ifPresent(reg -> {
+                reg.listElementIds().forEach(rk -> biomeIds.add(rk.identifier().toString()));
+                reg.listTagIds().forEach(tk -> biomeTags.add("#" + tk.location()));
             });
-            registries.registry(Registries.STRUCTURE).ifPresent(reg -> {
-                reg.keySet().forEach(rl -> structureIds.add(rl.toString()));
-                reg.getTagNames().forEach(tk -> structureTags.add("#" + tk.location()));
+            registries.lookup(Registries.STRUCTURE).ifPresent(reg -> {
+                reg.listElementIds().forEach(rk -> structureIds.add(rk.identifier().toString()));
+                reg.listTagIds().forEach(tk -> structureTags.add("#" + tk.location()));
             });
-            BuiltInRegistries.ENTITY_TYPE.getTagNames().forEach(tk -> entityTags.add("#" + tk.location()));
+            BuiltInRegistries.ENTITY_TYPE.listTagIds().forEach(tk -> entityTags.add("#" + tk.location()));
         } catch (Exception e) {
             QuestMod.LOGGER.warn("[{}] 收集服务端动态注册表候选失败：{}", QuestMod.MODID, e.getMessage());
         }
@@ -110,15 +111,15 @@ public final class QuestAdminService {
 
     /** 接收管理员在 GUI 内编辑后的配置，落盘保存并刷新全服玩家视图。 */
     public static void handleSaveConfig(ServerPlayer player, CompoundTag req) {
-        if (!player.hasPermissions(2)) {
+        if (!Commands.LEVEL_GAMEMASTERS.check(player.permissions())) {
             QuestNetwork.sendActionResult(player, false, "msg.module_shop_quest.no_permission", "error", false);
             return;
         }
 
-        String passJson = req.contains("passJson") ? req.getString("passJson") : null;
-        String poolsJson = req.contains("poolsJson") ? req.getString("poolsJson") : null;
-        String onlineJson = req.contains("onlineJson") ? req.getString("onlineJson") : null;
-        boolean rerollSelf = req.getBoolean("rerollSelf");
+        String passJson = req.contains("passJson") ? req.getStringOr("passJson", "") : null;
+        String poolsJson = req.contains("poolsJson") ? req.getStringOr("poolsJson", "") : null;
+        String onlineJson = req.contains("onlineJson") ? req.getStringOr("onlineJson", "") : null;
+        boolean rerollSelf = req.getBooleanOr("rerollSelf", false);
 
         List<String> warnings = new ArrayList<>();
         boolean saved = QuestDataConfig.applyAndSaveAdminConfigs(passJson, poolsJson, onlineJson, warnings);
@@ -127,7 +128,7 @@ public final class QuestAdminService {
             return;
         }
 
-        MinecraftServer server = player.server;
+        MinecraftServer server = player.level().getServer();
         QuestSavedData data = QuestSavedData.get(server);
         QuestManager.ensureSeasonInitialized(server);
 
@@ -148,7 +149,7 @@ public final class QuestAdminService {
         sendAdminConfigPacket(player);
 
         QuestMod.LOGGER.info("[{}] 管理员 {} 通过游戏内 GUI 保存了配置（rerollSelf={}，告警数={}）",
-                QuestMod.MODID, player.getGameProfile().getName(), rerollSelf, warnings.size());
+                QuestMod.MODID, player.getGameProfile().name(), rerollSelf, warnings.size());
         QuestNetwork.sendActionResult(player, true,
                 rerollSelf ? "msg.module_shop_quest.admin_saved_rerolled" : "msg.module_shop_quest.admin_saved_ok",
                 "claim", true);

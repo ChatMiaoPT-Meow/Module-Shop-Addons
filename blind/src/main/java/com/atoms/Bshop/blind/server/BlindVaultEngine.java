@@ -105,7 +105,7 @@ public final class BlindVaultEngine {
 
     public static void onLogout(ServerPlayer player) {
         int zone = leaveQueue(player.getUUID());
-        if (zone >= 0) syncQueue(player.server, zone);
+        if (zone >= 0) syncQueue(player.level().getServer(), zone);
     }
 
     // ================================================================== 备战
@@ -146,7 +146,7 @@ public final class BlindVaultEngine {
 
         // 单人 AI 模式：纯演练博弈，免门票、不限持有门槛、不结算真实货币
         if (l.single) {
-            launch(p.server, zone, List.of(id), true, true);
+            launch(p.level().getServer(), zone, List.of(id), true, true);
             return;
         }
 
@@ -166,11 +166,11 @@ public final class BlindVaultEngine {
             List<UUID> players = new ArrayList<>(new ArrayList<>(queue).subList(0, zone.seatCount));
             players.forEach(queue::remove);
             refreshQueueWait(zone, queue);
-            launch(p.server, zone, players, false, false);
+            launch(p.level().getServer(), zone, players, false, false);
         } else {
             refreshQueueWait(zone, queue);
         }
-        syncQueue(p.server, zone.id);
+        syncQueue(p.level().getServer(), zone.id);
         syncPlayer(p);
     }
 
@@ -194,7 +194,7 @@ public final class BlindVaultEngine {
 
     public static void cancelQueue(ServerPlayer p) {
         int zone = leaveQueue(p.getUUID());
-        if (zone >= 0) syncQueue(p.server, zone);
+        if (zone >= 0) syncQueue(p.level().getServer(), zone);
         syncPlayer(p);
     }
 
@@ -241,7 +241,7 @@ public final class BlindVaultEngine {
                 feePaid = entryFee;
                 data.ledgerAdd(id, room.currencyTierKey, false, feePaid);
             }
-            room.seats.add(new Seat(id, sp.getGameProfile().getName(), data.loadout(id).role, feePaid));
+            room.seats.add(new Seat(id, sp.getGameProfile().name(), data.loadout(id).role, feePaid));
         }
 
         // 真人联机若因个别玩家掉线/余额不足导致不足 2 人，立即原路退回门票并取消开局，绝不塞 AI 凑数
@@ -765,18 +765,18 @@ public final class BlindVaultEngine {
                     return;
                 }
                 seat.escrowed = amount;
-                BlindAuctionSavedData.get(p.server).ledgerAdd(p.getUUID(), room.currencyTierKey, true, delta);
+                BlindAuctionSavedData.get(p.level().getServer()).ledgerAdd(p.getUUID(), room.currencyTierKey, true, delta);
             }
         }
         seat.bid = amount;
         seat.submitted = true;
         seat.submitOrder = ++room.submitCounter;
-        if (allHumansDone(p.server, room)) {
-            endRound(p.server, room);
+        if (allHumansDone(p.level().getServer(), room)) {
+            endRound(p.level().getServer(), room);
         } else {
             BlindAuctionNetwork.sendToast(p, amount == 0 ? "本轮观望放弃（报价 0）" : "报价已锁定，等待其他席位");
         }
-        syncRoom(p.server, room);
+        syncRoom(p.level().getServer(), room);
     }
 
     private static boolean allHumansDone(MinecraftServer server, BlindRoom room) {
@@ -984,7 +984,7 @@ public final class BlindVaultEngine {
                         .replace("模拟净", realEconomy ? "" : "演练") + suffix;
         for (Seat s : room.seats) {
             ServerPlayer sp = s.human() ? server.getPlayerList().getPlayer(s.uuid) : null;
-            if (sp != null) sp.displayClientMessage(Component.literal(line), false);
+            if (sp != null) sp.sendSystemMessage(Component.literal(line));
         }
         syncRoom(server, room);
     }
@@ -1082,7 +1082,7 @@ public final class BlindVaultEngine {
 
     public static CompoundTag snapshot(ServerPlayer p) {
         UUID id = p.getUUID();
-        BlindAuctionSavedData data = BlindAuctionSavedData.get(p.server);
+        BlindAuctionSavedData data = BlindAuctionSavedData.get(p.level().getServer());
         BlindRoom room = PLAYER_ROOM.get(id);
         boolean inRealRoom = room != null && !room.practice && !room.hasAi();
         CurrencyUnit snapUnit = inRealRoom ? resolveCurrency(room.currencyTierKey) : activeCurrency();
@@ -1235,11 +1235,11 @@ public final class BlindVaultEngine {
     }
 
     private static BlindAuctionSavedData.Loadout loadout(ServerPlayer p) {
-        return BlindAuctionSavedData.get(p.server).loadout(p.getUUID());
+        return BlindAuctionSavedData.get(p.level().getServer()).loadout(p.getUUID());
     }
 
     private static void saveAndSync(ServerPlayer p) {
-        BlindAuctionSavedData.get(p.server).setDirty();
+        BlindAuctionSavedData.get(p.level().getServer()).setDirty();
         syncPlayer(p);
     }
 

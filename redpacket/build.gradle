@@ -1,20 +1,16 @@
 plugins {
     id 'java-library'
-    id 'net.neoforged.moddev' version '2.0.144'
+    id 'net.neoforged.moddev' version '2.0.150'
 }
 
 version = mod_version
 group = 'cn.autoforged.module_shop_redpacket'
 base { archivesName = "module_shop_redpacket" }
 
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
 neoForge {
     version = project.neo_version
-    parchment {
-        mappingsVersion = project.parchment_mappings_version
-        minecraftVersion = project.parchment_minecraft_version
-    }
     runs {
         client { client() }
         server { server(); programArgument '--nogui' }
@@ -28,14 +24,14 @@ neoForge {
 // 本仓库独立于模块商店主仓库。附属只对模块商店的**公共 API jar**（含 UI 套件）编译，按优先级找：
 //   1. -Pmodule_shop_api_jar=<文件>（以及运行用的 -Pmodule_shop_jar=<文件>）
 //   2. -Pmodule_shop_root=<模块商店主仓库目录>：用它构建出来的 build/libs/module_shop-<版本>[-api].jar
-//   3. 默认：本仓库 libs/ 目录下的 module_shop-<版本>-api.jar / module_shop-<版本>.jar
-// <版本> 取 gradle.properties 的 module_shop_version。AtomLib 见 gradle/atomlib.gradle（自动下载 + SHA-256 校验）。
+//   3. 默认：本仓库 libs/ 目录下的 module_shop-<版本>-api.jar / Module-Shop-<版本>-for-NeoForge-<mc>.jar
+// <版本> 取 gradle.properties 的 module_shop_version。AtomLib 见 gradle/atomlib.gradle（SHA-256 校验）。
 def shopVersion = project.module_shop_version.toString()
 def pick = { String key, String fallback -> (project.findProperty(key) ?: fallback).toString() }
 def shopRootProp = project.findProperty('module_shop_root')
 def shopLibs = shopRootProp ? new File(file(shopRootProp.toString()), 'build/libs') : file('libs')
 def shopApiJar = pick('module_shop_api_jar', new File(shopLibs, "module_shop-${shopVersion}-api.jar").path)
-def shopJar = pick('module_shop_jar', new File(shopLibs, "module_shop-${shopVersion}.jar").path)
+def shopJar = pick('module_shop_jar', new File(shopLibs, "Module-Shop-${shopVersion}-for-NeoForge-${minecraft_version}.jar").path)
 
 tasks.named('compileJava').configure {
     def apiJar = shopApiJar
@@ -59,8 +55,58 @@ apply from: 'gradle/atomlib.gradle'
 dependencies {
     // 只对模块商店的公共 API 层编译：ModuleShopApi（经济 / 邮件）+ api.client（侧栏页面 + UI 套件）。
     compileOnly files(shopApiJar)
+    testImplementation files(shopApiJar)
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
+    testCompileOnly files(sourceSets.main.compileClasspath)
     if (new File(shopJar).isFile()) {
         localRuntime files(shopJar)
+    }
+}
+
+def nonAsciiProjectPath = !projectDir.path.chars().allMatch { it < 128 }
+if (nonAsciiProjectPath) {
+    def asciiSafeRoot = new File(System.getProperty('java.io.tmpdir'), 'ms-redpacket-263-junit-safe')
+    def syncMainForTest = tasks.register('syncMainClassesForTest', Sync) {
+        from sourceSets.main.output.classesDirs
+        into new File(asciiSafeRoot, 'main-classes')
+    }
+    def syncTestClasses = tasks.register('syncTestClassesForTest', Sync) {
+        from sourceSets.test.output.classesDirs
+        into new File(asciiSafeRoot, 'test-classes')
+    }
+    def syncMcJars = tasks.register('syncMcJarsForTest', Sync) {
+        from(layout.buildDirectory.dir('moddev/artifacts')) {
+            include "minecraft-patched-${project.neo_version}-merged.jar", "minecraft-patched-${project.neo_version}.jar", "neoforge-${project.neo_version}-merged.jar", "neoforge-${project.neo_version}.jar"
+        }
+        dependsOn 'createMinecraftArtifacts'
+        into new File(asciiSafeRoot, 'mc-jars')
+    }
+    def syncExtJars = tasks.register('syncExtJarsForTest', Sync) {
+        from files(shopApiJar)
+        into new File(asciiSafeRoot, 'ext-jars')
+    }
+    def asciiRuntimeDeps = (sourceSets.test.runtimeClasspath + sourceSets.main.runtimeClasspath).filter { File f ->
+        f.isFile() && f.path.chars().allMatch { it < 128 }
+    }
+    tasks.named('test', Test).configure {
+        dependsOn syncMainForTest, syncTestClasses, syncMcJars, syncExtJars
+        useJUnitPlatform()
+        testClassesDirs = files(new File(asciiSafeRoot, 'test-classes'))
+        classpath = files(
+                new File(asciiSafeRoot, 'test-classes'),
+                new File(asciiSafeRoot, 'main-classes'),
+                asciiRuntimeDeps,
+                fileTree(new File(asciiSafeRoot, 'mc-jars')),
+                fileTree(new File(asciiSafeRoot, 'ext-jars'))
+        )
+        testLogging { events 'passed', 'failed', 'skipped' }
+    }
+} else {
+    tasks.named('test', Test).configure {
+        useJUnitPlatform()
+        classpath += sourceSets.main.runtimeClasspath
+        testLogging { events 'passed', 'failed', 'skipped' }
     }
 }
 
@@ -69,10 +115,11 @@ tasks.withType(ProcessResources).configureEach { filteringCharset = 'UTF-8' }
 
 tasks.named('processResources', ProcessResources).configure {
     def replaceProperties = [
-            minecraft_version: minecraft_version,
-            mod_id           : mod_id,
-            mod_name         : mod_name,
-            mod_version      : mod_version,
+            minecraft_version    : minecraft_version,
+            mod_id               : mod_id,
+            mod_name             : mod_name,
+            mod_version          : mod_version,
+            atomlib_version_range: atomlibVersionRange,
     ]
     inputs.properties replaceProperties
     filesMatching('META-INF/neoforge.mods.toml') {

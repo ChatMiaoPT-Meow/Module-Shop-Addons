@@ -45,7 +45,7 @@ public final class BattlePassService {
      * 处理客户端发起的「解锁标准进阶线（{@code deluxe = false}）」或「解锁/补差升级典藏奖章（{@code deluxe = true}）」请求。
      */
     public static void handleUnlockTier(ServerPlayer player, boolean deluxe) {
-        QuestSavedData data = QuestSavedData.get(player.server);
+        QuestSavedData data = QuestSavedData.get(player.level().getServer());
         QuestManager.ensurePlayerUpToDate(player, data);
         PlayerQuestProfile profile = data.profile(player.getUUID());
         SeasonPassConfig passCfg = QuestDataConfig.seasonPass();
@@ -74,7 +74,7 @@ public final class BattlePassService {
             data.setDirty();
 
             QuestMod.LOGGER.info("[{}] 玩家 {} 消耗 {} {} 解锁赛季 {} 标准进阶线（附赠积分：{}）",
-                    QuestMod.MODID, player.getGameProfile().getName(), cost, cur.displayName(), passCfg.seasonId, prem.unlockBonusPoints);
+                    QuestMod.MODID, player.getGameProfile().name(), cost, cur.displayName(), passCfg.seasonId, prem.unlockBonusPoints);
             QuestNetwork.sendActionResult(player, true, "msg.module_shop_quest.premium_unlocked_ok", "unlock", true);
             return;
         }
@@ -128,13 +128,13 @@ public final class BattlePassService {
         }
 
         QuestMod.LOGGER.info("[{}] 玩家 {} 消耗 {} {} 激活 {}（补差模式={}，直升 +{} 级）",
-                QuestMod.MODID, player.getGameProfile().getName(), cost, cur.displayName(), prem.deluxeTrackName, upgrading, prem.deluxeBonusLevels);
+                QuestMod.MODID, player.getGameProfile().name(), cost, cur.displayName(), prem.deluxeTrackName, upgrading, prem.deluxeBonusLevels);
         QuestNetwork.sendActionResult(player, true, "msg.module_shop_quest.deluxe_unlocked_ok", "unlock", true);
     }
 
     /** 处理客户端发起的「购买纪行等级」请求。 */
     public static void handleBuyLevels(ServerPlayer player, int count) {
-        QuestSavedData data = QuestSavedData.get(player.server);
+        QuestSavedData data = QuestSavedData.get(player.level().getServer());
         QuestManager.ensurePlayerUpToDate(player, data);
         PlayerQuestProfile profile = data.profile(player.getUUID());
         SeasonPassConfig passCfg = QuestDataConfig.seasonPass();
@@ -171,7 +171,7 @@ public final class BattlePassService {
         data.setDirty();
 
         QuestMod.LOGGER.info("[{}] 玩家 {} 消耗 {} {} 购买 {} 级纪行等级（Lv.{} -> Lv.{}）",
-                QuestMod.MODID, player.getGameProfile().getName(), totalCost, cur.displayName(), actualBuy, curLv, targetLv);
+                QuestMod.MODID, player.getGameProfile().name(), totalCost, cur.displayName(), actualBuy, curLv, targetLv);
         QuestNetwork.sendActionResult(player, true, "msg.module_shop_quest.buy_level_ok", "unlock", true);
     }
 
@@ -198,7 +198,7 @@ public final class BattlePassService {
 
     /** 领取单个等级的单条奖励。 */
     public static void handleClaimPassLevel(ServerPlayer player, int level, boolean premium, boolean prevSeason) {
-        QuestSavedData data = QuestSavedData.get(player.server);
+        QuestSavedData data = QuestSavedData.get(player.level().getServer());
         QuestManager.ensurePlayerUpToDate(player, data);
         PlayerQuestProfile profile = data.profile(player.getUUID());
 

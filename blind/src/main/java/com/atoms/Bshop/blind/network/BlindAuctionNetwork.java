@@ -6,7 +6,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -29,7 +29,7 @@ public final class BlindAuctionNetwork {
     private BlindAuctionNetwork() {}
 
     private static <T extends CustomPacketPayload> CustomPacketPayload.Type<T> type(String path) {
-        return new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(BlindAuctionMod.MODID, path));
+        return new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath(BlindAuctionMod.MODID, path));
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -41,11 +41,11 @@ public final class BlindAuctionNetwork {
     }
 
     public static void requestSync() {
-        PacketDistributor.sendToServer(new RequestSyncPacket());
+        net.neoforged.neoforge.client.network.ClientPacketDistributor.sendToServer(new RequestSyncPacket());
     }
 
     public static void sendAction(int action, int a, int b, long amount) {
-        PacketDistributor.sendToServer(new ActionPacket(action, a, b, amount));
+        net.neoforged.neoforge.client.network.ClientPacketDistributor.sendToServer(new ActionPacket(action, a, b, amount));
     }
 
     public static void sendSnapshot(ServerPlayer player, CompoundTag tag) {
@@ -106,7 +106,11 @@ public final class BlindAuctionNetwork {
     public record SnapshotPacket(CompoundTag tag) implements CustomPacketPayload {
         public static final Type<SnapshotPacket> TYPE = BlindAuctionNetwork.type("snapshot");
         public static final StreamCodec<FriendlyByteBuf, SnapshotPacket> CODEC = StreamCodec.of(
-                (buf, pkt) -> buf.writeNbt(pkt.tag), buf -> new SnapshotPacket(buf.readNbt()));
+                (buf, pkt) -> buf.writeNbt(pkt.tag),
+                buf -> {
+                    CompoundTag tag = buf.readNbt();
+                    return new SnapshotPacket(tag == null ? new CompoundTag() : tag);
+                });
 
         @Override
         public Type<? extends CustomPacketPayload> type() { return TYPE; }

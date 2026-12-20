@@ -1,9 +1,12 @@
 package cn.autoforged.module_shop_redpacket.client;
 
 import cn.autoforged.module_shop_redpacket.network.RedPacketNetwork;
+import com.google.gson.JsonParser;
+import com.mojang.serialization.JsonOps;
 import net.minecraft.client.Minecraft;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
 
 /**
  * 发红包表单的客户端状态：内容区页面（AtomLib）和回退界面（原版）共用一份，
@@ -58,18 +61,18 @@ public final class RedPacketState {
     }
 
     static void applyStatus(CompoundTag tag) {
-        balance = tag.getLong("balance");
-        currency = tag.getString("currency");
-        maxCount = tag.getInt("maxCount");
-        minTotal = tag.getLong("minTotal");
-        maxTotal = tag.getLong("maxTotal");
-        expireMinutes = tag.getInt("expireMinutes");
+        balance = tag.getLongOr("balance", -1L);
+        currency = tag.getStringOr("currency", "");
+        maxCount = tag.getIntOr("maxCount", 100);
+        minTotal = tag.getLongOr("minTotal", 1L);
+        maxTotal = tag.getLongOr("maxTotal", Long.MAX_VALUE);
+        expireMinutes = tag.getIntOr("expireMinutes", 1440);
     }
 
     /** 返回是否成功。 */
     static boolean applyResult(CompoundTag tag) {
         waiting = false;
-        if (tag.getBoolean("ok")) {
+        if (tag.getBooleanOr("ok", false)) {
             count = "";
             total = "";
             password = "";
@@ -82,8 +85,19 @@ public final class RedPacketState {
         }
         Component error = null;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level != null && tag.contains("error")) {
-            error = Component.Serializer.fromJson(tag.getString("error"), mc.level.registryAccess());
+        String raw = tag.getStringOr("error", "");
+        if (!raw.isEmpty()) {
+            if (mc.level != null) {
+                try {
+                    error = ComponentSerialization.CODEC.parse(
+                            mc.level.registryAccess().createSerializationContext(JsonOps.INSTANCE),
+                            JsonParser.parseString(raw)).getOrThrow();
+                } catch (Throwable ignored) {
+                    error = Component.literal(raw);
+                }
+            } else {
+                error = Component.literal(raw);
+            }
         }
         showError(error == null ? Component.translatable("gui.module_shop_redpacket.send_failed") : error);
         requestStatus();

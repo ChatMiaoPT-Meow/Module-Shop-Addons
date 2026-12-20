@@ -55,10 +55,10 @@ public final class QuestCommands {
                 .then(Commands.literal("status")
                         .executes(ctx -> showSelfStatus(ctx.getSource())))
                 .then(Commands.literal("reload")
-                        .requires(src -> src.hasPermission(2))
+                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                         .executes(ctx -> executeReload(ctx.getSource())))
                 .then(Commands.literal("admin")
-                        .requires(src -> src.hasPermission(2))
+                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                         .then(Commands.literal("status")
                                 .then(Commands.argument("player", EntityArgument.player())
                                         .executes(ctx -> showTargetStatus(
@@ -142,7 +142,7 @@ public final class QuestCommands {
     }
 
     private static int showTargetStatus(CommandSourceStack source, ServerPlayer target) {
-        QuestSavedData data = QuestSavedData.get(target.server);
+        QuestSavedData data = QuestSavedData.get(target.level().getServer());
         QuestManager.ensurePlayerUpToDate(target, data);
         PlayerQuestProfile p = data.profile(target.getUUID());
         SeasonPassConfig pass = QuestDataConfig.seasonPass();
@@ -150,7 +150,7 @@ public final class QuestCommands {
 
         source.sendSuccess(() -> Component.literal(String.format(
                 "[星途纪行] 玩家 %s | 赛季：%s | 等级：Lv.%d/%d（%d 积分）| 进阶线：%s | 今日活跃：%d 分钟 | 本周活跃：%d 分钟",
-                target.getGameProfile().getName(),
+                target.getGameProfile().name(),
                 pass.seasonName,
                 lv,
                 pass.resolvedLevels().size(),
@@ -188,7 +188,7 @@ public final class QuestCommands {
     }
 
     private static int modifyPoints(CommandSourceStack source, ServerPlayer target, long amount, boolean add) {
-        QuestSavedData data = QuestSavedData.get(target.server);
+        QuestSavedData data = QuestSavedData.get(target.level().getServer());
         QuestManager.ensurePlayerUpToDate(target, data);
         PlayerQuestProfile p = data.profile(target.getUUID());
         p.seasonPoints = add ? RewardGrantService.safeAddPoints(p.seasonPoints, amount) : Math.max(0L, amount);
@@ -197,13 +197,13 @@ public final class QuestCommands {
         int lv = QuestDataConfig.seasonPass().computeLevel(p.seasonPoints);
         source.sendSuccess(() -> Component.literal(String.format(
                 "[星途纪行] 已更新 %s 的通行证积分为 %d（当前 Lv.%d）。",
-                target.getGameProfile().getName(), p.seasonPoints, lv
+                target.getGameProfile().name(), p.seasonPoints, lv
         )).withStyle(ChatFormatting.GREEN), true);
         return 1;
     }
 
     private static int setUnlockPass(CommandSourceStack source, ServerPlayer target, boolean unlocked) {
-        QuestSavedData data = QuestSavedData.get(target.server);
+        QuestSavedData data = QuestSavedData.get(target.level().getServer());
         QuestManager.ensurePlayerUpToDate(target, data);
         PlayerQuestProfile p = data.profile(target.getUUID());
         p.premiumUnlocked = unlocked;
@@ -212,7 +212,7 @@ public final class QuestCommands {
         QuestManager.syncFullSnapshot(target);
         source.sendSuccess(() -> Component.literal(String.format(
                 "[星途纪行] 已将 %s 的当季付费进阶线状态设为：%s。",
-                target.getGameProfile().getName(), unlocked ? "已解锁" : "未解锁"
+                target.getGameProfile().name(), unlocked ? "已解锁" : "未解锁"
         )).withStyle(ChatFormatting.GREEN), true);
         return 1;
     }
@@ -289,7 +289,7 @@ public final class QuestCommands {
     }
 
     private static int resetPlayerScope(CommandSourceStack source, ServerPlayer target, String scope) {
-        QuestSavedData data = QuestSavedData.get(target.server);
+        QuestSavedData data = QuestSavedData.get(target.level().getServer());
         PlayerQuestProfile p = data.profile(target.getUUID());
         if ("daily".equalsIgnoreCase(scope)) {
             p.dayKey = "";
@@ -307,7 +307,7 @@ public final class QuestCommands {
         QuestManager.syncFullSnapshot(target);
         source.sendSuccess(() -> Component.literal(String.format(
                 "[星途纪行] 已重置玩家 %s 的 [%s] 数据并重新下发快照。",
-                target.getGameProfile().getName(), scope
+                target.getGameProfile().name(), scope
         )).withStyle(ChatFormatting.GREEN), true);
         return 1;
     }

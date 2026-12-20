@@ -262,7 +262,7 @@ public final class TradeService {
         data.addOrder(order);
         MarketMakerEngine.rebuildOrderBook(data, def, quote);
         // 挂单后若价格已穿过做市商最优档位，立即触发撮合
-        matchSymbol(player.server, data, def, quote);
+        matchSymbol(player.level().getServer(), data, def, quote);
         data.revision++;
         data.markDirty();
         String msgKey = switch (action) {
@@ -628,7 +628,7 @@ public final class TradeService {
     static void notify(MinecraftServer server, UUID target, Component message) {
         ServerPlayer player = server.getPlayerList().getPlayer(target);
         if (player != null) {
-            player.displayClientMessage(message, false);
+            player.sendSystemMessage(message);
         }
     }
 

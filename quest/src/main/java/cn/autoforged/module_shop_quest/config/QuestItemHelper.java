@@ -12,10 +12,9 @@ import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -24,7 +23,7 @@ import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 
 /**
- * 物品子类型鉴别（TACZ 枪械/配件/弹药/工作台、药水、附魔书等）与富文本防乱码统一工具类（NeoForge 1.21.1）。
+ * 物品子类型鉴别（TACZ 枪械/配件/弹药/工作台、药水、附魔书等）与富文本防乱码统一工具类（NeoForge 26.3）。
  */
 public final class QuestItemHelper {
     private static final String[] SUBTYPE_KEYS = {
@@ -44,22 +43,22 @@ public final class QuestItemHelper {
         if (cd != null && !cd.isEmpty()) {
             CompoundTag tag = cd.copyTag();
             for (String key : SUBTYPE_KEYS) {
-                if (tag.contains(key, Tag.TAG_STRING)) {
-                    String val = tag.getString(key);
-                    if (val != null && !val.isBlank()) {
+                tag.getString(key).ifPresent(val -> {
+                    if (!val.isBlank()) {
                         props.put(key, val.trim());
                     }
-                }
+                });
             }
         }
         // 兼容将 GunId / AmmoId / AttachmentId / BlockId 注册为独立 DataComponentType 的 1.21.1 TACZ 分支
         DataComponentPatch patch = stack.getComponentsPatch();
         if (patch != null && !patch.isEmpty()) {
-            for (var entry : patch.entrySet()) {
-                if (entry.getValue().isEmpty()) {
+            for (var compType : patch.keySet()) {
+                Object compVal = stack.get(compType);
+                if (compVal == null) {
                     continue;
                 }
-                ResourceLocation compKey = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(entry.getKey());
+                Identifier compKey = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(compType);
                 if (compKey == null) {
                     continue;
                 }
@@ -75,7 +74,7 @@ public final class QuestItemHelper {
                     mappedKey = "BlockId";
                 }
                 if (mappedKey != null && !props.containsKey(mappedKey)) {
-                    String val = extractComponentStringValue(entry.getValue().get());
+                    String val = extractComponentStringValue(compVal);
                     if (val != null && !val.isBlank()) {
                         props.put(mappedKey, val.trim());
                     }
@@ -84,13 +83,13 @@ public final class QuestItemHelper {
         }
         PotionContents pc = stack.get(DataComponents.POTION_CONTENTS);
         if (pc != null && pc.potion().isPresent()) {
-            pc.potion().get().unwrapKey().ifPresent(rk -> props.putIfAbsent("Potion", rk.location().toString()));
+            pc.potion().get().unwrapKey().ifPresent(rk -> props.putIfAbsent("Potion", rk.identifier().toString()));
         }
         ItemEnchantments storedEnch = stack.get(DataComponents.STORED_ENCHANTMENTS);
         if (storedEnch != null && !storedEnch.isEmpty()) {
             List<String> enchIds = new ArrayList<>();
             for (var entry : storedEnch.entrySet()) {
-                entry.getKey().unwrapKey().ifPresent(rk -> enchIds.add(rk.location().toString()));
+                entry.getKey().unwrapKey().ifPresent(rk -> enchIds.add(rk.identifier().toString()));
             }
             if (!enchIds.isEmpty()) {
                 Collections.sort(enchIds);
@@ -107,7 +106,7 @@ public final class QuestItemHelper {
         if (raw instanceof String s) {
             return s;
         }
-        if (raw instanceof ResourceLocation rl) {
+        if (raw instanceof Identifier rl) {
             return rl.toString();
         }
         String s = String.valueOf(raw).trim();
@@ -122,7 +121,7 @@ public final class QuestItemHelper {
         if (stack == null || stack.isEmpty()) {
             return "";
         }
-        ResourceLocation rl = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        Identifier rl = BuiltInRegistries.ITEM.getKey(stack.getItem());
         String baseId = rl.toString();
         Map<String, String> props = extractSubtypeProps(stack);
         return ConfigModels.formatTargetId(baseId, props);
@@ -137,7 +136,7 @@ public final class QuestItemHelper {
         if (stack == null || stack.isEmpty()) {
             return "";
         }
-        ResourceLocation rl = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        Identifier rl = BuiltInRegistries.ITEM.getKey(stack.getItem());
         String baseId = rl.toString().toLowerCase(Locale.ROOT);
         Map<String, String> props = extractSubtypeProps(stack);
         if (!props.isEmpty()) {
@@ -160,7 +159,7 @@ public final class QuestItemHelper {
             return ItemStack.EMPTY;
         }
         String baseId = ConfigModels.extractBaseTargetId(rawTargetId);
-        ResourceLocation rl = ResourceLocation.tryParse(baseId.toLowerCase(Locale.ROOT));
+        Identifier rl = Identifier.tryParse(baseId.toLowerCase(Locale.ROOT));
         if (rl == null) {
             return ItemStack.EMPTY;
         }
@@ -179,9 +178,9 @@ public final class QuestItemHelper {
                     continue;
                 }
                 if ("Potion".equalsIgnoreCase(k)) {
-                    ResourceLocation potRl = ResourceLocation.tryParse(v.trim().toLowerCase(Locale.ROOT));
+                    Identifier potRl = Identifier.tryParse(v.trim().toLowerCase(Locale.ROOT));
                     if (potRl != null) {
-                        BuiltInRegistries.POTION.getHolder(potRl).ifPresent(h ->
+                        BuiltInRegistries.POTION.get(potRl).ifPresent(h ->
                                 stack.set(DataComponents.POTION_CONTENTS, new PotionContents(h)));
                     }
                 } else if (!"StoredEnchant".equalsIgnoreCase(k)) {

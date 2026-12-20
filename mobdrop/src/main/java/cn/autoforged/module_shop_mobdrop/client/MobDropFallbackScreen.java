@@ -6,13 +6,13 @@ import cn.autoforged.module_shop_mobdrop.config.MobDropConfigData.DeathLossConfi
 import cn.autoforged.module_shop_mobdrop.config.MobDropConfigData.MobDropRule;
 import cn.autoforged.module_shop_mobdrop.server.DeathLossEngine;
 import java.util.List;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /**
- * 纯原版 {@link GuiGraphics} 回退界面（无任何 AtomLib / Skija 引用）：
+ * 纯原版 {@link GuiGraphicsExtractor} 回退界面（无任何 AtomLib / Skija 引用）：
  * 在非 Windows 或 AtomLib 降级时自动启用，支持查看统计、掉落规则与死亡掉星币规则，OP 可快捷切换开关与热重载。
  */
 public final class MobDropFallbackScreen extends Screen {
@@ -96,13 +96,12 @@ public final class MobDropFallbackScreen extends Screen {
     }
 
     @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        renderBackground(g, mouseX, mouseY, partialTick);
+    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         int panelW = Math.min(460, this.width - 24);
         int left = (this.width - panelW) / 2;
 
         g.fill(left - 6, 12, left + panelW + 6, this.height - 8, 0xCC181B24);
-        g.drawCenteredString(this.font, this.title, this.width / 2, 8, 0xFFF2C15A);
+        g.centeredText(this.font, this.title, this.width / 2, 8, 0xFFF2C15A);
 
         var s = MobDropClientState.stats;
         String cur = MobDropClientState.currencyName;
@@ -112,11 +111,11 @@ public final class MobDropFallbackScreen extends Screen {
                 + s.totalEarned + " " + cur + "  |  "
                 + Component.translatable("gui.module_shop_mobdrop.stat_max_drop").getString() + ": "
                 + s.maxSingleDrop + " " + cur;
-        g.drawString(this.font, statLine, left, 46, 0xFFE6E8EE, false);
+        g.text(this.font, statLine, left, 46, 0xFFE6E8EE, false);
 
         DeathLossConfig dl = MobDropClientState.config.deathLoss;
         String deathSummary = formatDeathSummary(dl, MobDropClientState.starCurrencyName);
-        g.drawString(this.font, deathSummary, left, 58, dl.enabled ? 0xFFFF9A8B : 0xFF9AA3B2, false);
+        g.text(this.font, deathSummary, left, 58, dl.enabled ? 0xFFFF9A8B : 0xFF9AA3B2, false);
 
         List<MobDropRule> rules = MobDropClientState.rules();
         int start = this.page * PAGE_SIZE;
@@ -128,20 +127,20 @@ public final class MobDropFallbackScreen extends Screen {
             g.fill(left, y, left + panelW, y + 16, bg);
             String label = (r.displayName != null && !r.displayName.isBlank()) ? r.displayName : r.target;
             String info = r.minAmount + "~" + r.maxAmount + " " + cur + "  (" + Math.round(r.chance * 100.0D) + "%)";
-            g.drawString(this.font, label, left + 4, y + 4, r.enabled ? 0xFFFFFFFF : 0xFF888E99, false);
+            g.text(this.font, label, left + 4, y + 4, r.enabled ? 0xFFFFFFFF : 0xFF888E99, false);
             int infoW = this.font.width(info);
-            g.drawString(this.font, info, left + panelW - infoW - 4, y + 4, r.enabled ? 0xFFF2C15A : 0xFF777C86, false);
+            g.text(this.font, info, left + panelW - infoW - 4, y + 4, r.enabled ? 0xFFF2C15A : 0xFF777C86, false);
             y += 18;
         }
 
         String notice = MobDropClientState.activeNotice();
         if (!notice.isEmpty()) {
             int nw = this.font.width(notice);
-            g.drawString(this.font, notice, left + panelW - nw, this.height - 23,
+            g.text(this.font, notice, left + panelW - nw, this.height - 23,
                     MobDropClientState.noticeOk ? 0xFF7BE0A8 : 0xFFFF8080, false);
         }
 
-        super.render(g, mouseX, mouseY, partialTick);
+        super.extractRenderState(g, mouseX, mouseY, partialTick);
     }
 
     private static String formatDeathSummary(DeathLossConfig dl, String star) {

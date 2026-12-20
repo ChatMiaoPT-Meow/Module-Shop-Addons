@@ -16,6 +16,7 @@ import cn.autoforged.module_shop_mobdrop.server.DeathLossEngine;
 import cn.autoforged.module_shop_mobdrop.server.DeathLossEngine.LossMode;
 import cn.autoforged.module_shop_mobdrop.server.DropRuleMatcher;
 import cn.autoforged.module_shop_mobdrop.server.DropRuleMatcher.MatcherKind;
+import com.mojang.blaze3d.platform.InputConstants;
 import io.github.humbleui.skija.Canvas;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -24,8 +25,7 @@ import java.util.Locale;
 import java.util.function.Consumer;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
-import org.lwjgl.glfw.GLFW;
+import net.minecraft.resources.Identifier;
 
 /**
  * 「打怪掉钱 & 死亡掉星币」商店侧栏页面（UI v2 全皮肤自适应）：
@@ -138,9 +138,9 @@ public final class MobDropPage implements AddonPage {
                 .fontSize(V2.FS_S)
                 .clearable(clearable);
         if (filterMode == 1) {
-            f.editBox().setFilter(s -> s.chars().allMatch(Character::isDigit));
+            f.filteredBox().setFilter(s -> s.chars().allMatch(Character::isDigit));
         } else if (filterMode == 2) {
-            f.editBox().setFilter(s -> s.matches("[0-9]*\\.?[0-9]*"));
+            f.filteredBox().setFilter(s -> s.matches("[0-9]*\\.?[0-9]*"));
         }
         f.setValue(initial == null ? "" : initial);
         f.onChange(onChange);
@@ -1073,7 +1073,7 @@ public final class MobDropPage implements AddonPage {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+        if (keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) {
             if (isFocused(this.ruleTargetField) || isFocused(this.ruleMinField)
                     || isFocused(this.ruleMaxField) || isFocused(this.ruleChanceField)) {
                 submitRuleForm();
@@ -1092,7 +1092,7 @@ public final class MobDropPage implements AddonPage {
                 }
             }
         }
-        if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+        if (keyCode == InputConstants.KEY_ESCAPE) {
             for (SkiaTextField field : allFields()) {
                 if (field.isVisible() && field.handleEscapeKey()) {
                     return true;
@@ -1195,9 +1195,9 @@ public final class MobDropPage implements AddonPage {
             case "@all" -> tr("gui.module_shop_mobdrop.cat_all");
             default -> {
                 if (!t.startsWith("#") && !t.endsWith(":*")) {
-                    ResourceLocation rl = ResourceLocation.tryParse(t);
+                    Identifier rl = Identifier.tryParse(t);
                     if (rl != null && BuiltInRegistries.ENTITY_TYPE.containsKey(rl)) {
-                        yield BuiltInRegistries.ENTITY_TYPE.get(rl).getDescription().getString();
+                        yield BuiltInRegistries.ENTITY_TYPE.getValue(rl).getDescription().getString();
                     }
                 }
                 yield t;

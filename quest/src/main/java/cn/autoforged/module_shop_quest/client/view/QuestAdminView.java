@@ -26,6 +26,7 @@ import cn.autoforged.module_shop_quest.config.ConfigModels.SeasonPassConfig;
 import cn.autoforged.module_shop_quest.config.ConfigModels.TaskTarget;
 import cn.autoforged.module_shop_quest.config.QuestDataConfig;
 import cn.autoforged.module_shop_quest.config.QuestItemHelper;
+import com.mojang.blaze3d.platform.InputConstants;
 import io.github.humbleui.skija.Canvas;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -35,12 +36,13 @@ import java.util.Optional;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * 通行证与任务 OP 可视化配置工作台（v3）：
@@ -229,11 +231,11 @@ public final class QuestAdminView {
         if (tf == null) {
             return false;
         }
-        if (keyCode == GLFW.GLFW_KEY_ESCAPE || keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+        if (keyCode == InputConstants.KEY_ESCAPE || keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) {
             tf.blur();
             return true;
         }
-        tf.editBox().keyPressed(keyCode, scanCode, modifiers);
+        tf.editBox().keyPressed(new KeyEvent(keyCode, scanCode, modifiers));
         // 聚焦输入框时消费全部按键（含 1~9、退格、方向键、Ctrl+A/C/V），绝不穿透触发商城切页或关闭界面
         return true;
     }
@@ -247,7 +249,7 @@ public final class QuestAdminView {
         if (tf == null) {
             return false;
         }
-        tf.editBox().charTyped(codePoint, modifiers);
+        tf.editBox().charTyped(new CharacterEvent(codePoint));
         return true;
     }
 
@@ -2022,7 +2024,7 @@ public final class QuestAdminView {
             renderPlayerInventoryGrid(c, items, invStacks, ix, cy, iw, listH, mx, my, dt, picked -> {
                 String id = QuestItemHelper.buildTargetId(picked);
                 boolean hasSubtype = !QuestItemHelper.extractSubtypeProps(picked).isEmpty();
-                Component labelComp = hasSubtype ? picked.getHoverName() : picked.getItem().getDescription();
+                Component labelComp = hasSubtype ? picked.getHoverName() : picked.getItem().getName(new ItemStack(picked.getItem()));
                 String name = QuestItemHelper.cleanDisplayText(labelComp);
                 applyPickedTarget(q, id, name);
             });

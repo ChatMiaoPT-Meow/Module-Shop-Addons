@@ -43,12 +43,12 @@ public final class ChartService {
     }
 
     public static void handle(ServerPlayer player, StockMarketSavedData data, CompoundTag tag) {
-        String symbol = tag.getString("symbol");
+        String symbol = tag.getStringOr("symbol", "");
         StockDef def = data.def(symbol);
         if (def == null) {
             return;
         }
-        BarPeriod period = BarPeriod.parse(tag.getString("period"));
+        BarPeriod period = BarPeriod.parse(tag.getStringOr("period", ""));
         long now = System.currentTimeMillis();
         View view = VIEWS.computeIfAbsent(player.getUUID(), ignored -> new View());
         boolean changed = !symbol.equals(view.symbol) || period != view.period;

@@ -37,7 +37,7 @@ public final class StockSeeder {
                 return;
             }
             CompoundTag tag = NbtIo.readCompressed(data, NbtAccounter.unlimitedHeap());
-            String format = tag.getString("format");
+            String format = tag.getStringOr("format", "");
             if (StockMarketSavedData.FORMAT.equals(format)) {
                 return;
             }

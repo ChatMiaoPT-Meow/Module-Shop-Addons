@@ -3,6 +3,7 @@
   "module_shop_blind.nav.tip": "MC Relic Vault 5-Round Skill Blind Auction",
   "key.module_shop_blind.open": "Open Relic Vault Blind Auction",
   "key.categories.module_shop_blind": "Relic Blind Vault",
+  "key.category.module_shop_blind.blind": "Relic Blind Vault",
   "module_shop_blind.connecting": "Connecting to the vaults...",
   "module_shop_blind.step.0": "Prepare",
   "module_shop_blind.step.1": "Queue",

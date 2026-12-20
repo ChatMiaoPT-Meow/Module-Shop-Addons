@@ -16,7 +16,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -101,7 +101,7 @@ public final class MobDropEventHandler {
         boolean fakePlayer = killer instanceof FakePlayer;
 
         // 收集实体 ID、标签、Boss 标识与分类
-        ResourceLocation key = BuiltInRegistries.ENTITY_TYPE.getKey(victim.getType());
+        Identifier key = BuiltInRegistries.ENTITY_TYPE.getKey(victim.getType());
         if (key == null) {
             return;
         }
@@ -116,8 +116,8 @@ public final class MobDropEventHandler {
         }
 
         // 多层防刷怪塔校验（防刷总开关关闭或规则单独豁免时直接放行）
-        String spawnType = victim.getPersistentData().getString(TAG_SPAWN_TYPE);
-        String dimId = victim.level().dimension().location().toString();
+        String spawnType = victim.getPersistentData().getStringOr(TAG_SPAWN_TYPE, "");
+        String dimId = victim.level().dimension().identifier().toString();
         int chunkX = victim.blockPosition().getX() >> 4;
         int chunkZ = victim.blockPosition().getZ() >> 4;
         long nowMs = System.currentTimeMillis();
@@ -135,11 +135,11 @@ public final class MobDropEventHandler {
         Verdict verdict = MobDropManager.antiFarmTracker().evaluate(killCtx, cfg.antiFarm, nowMs);
         if (!verdict.allowed()) {
             if (!fakePlayer) {
-                MobDropSavedData.get(killer.server).recordAntiFarmBlocked(killer.getUUID());
+                MobDropSavedData.get(killer.level().getServer()).recordAntiFarmBlocked(killer.getUUID());
                 if (verdict.reason() == BlockReason.CHUNK_LIMIT
                         && cfg.showActionBar
                         && MobDropManager.shouldSendChunkCapNotice(killer.getUUID(), nowMs)) {
-                    killer.displayClientMessage(
+                    killer.sendSystemMessage(
                             Component.translatable("msg.module_shop_mobdrop.actionbar_chunk_capped")
                                     .withStyle(ChatFormatting.YELLOW),
                             true
@@ -181,7 +181,7 @@ public final class MobDropEventHandler {
                 barMsg = Component.translatable("msg.module_shop_mobdrop.actionbar_single",
                         formatMoney(drop), currency).withStyle(ChatFormatting.GOLD);
             }
-            killer.displayClientMessage(barMsg, true);
+            killer.sendSystemMessage(barMsg, true);
         }
     }
 
@@ -245,7 +245,7 @@ public final class MobDropEventHandler {
 
     private static int lootingLevelOf(ServerPlayer player) {
         try {
-            return player.server.registryAccess()
+            return player.level().registryAccess()
                     .lookup(Registries.ENCHANTMENT)
                     .flatMap(reg -> reg.get(Enchantments.LOOTING))
                     .map(holder -> EnchantmentHelper.getItemEnchantmentLevel(holder, player.getMainHandItem()))

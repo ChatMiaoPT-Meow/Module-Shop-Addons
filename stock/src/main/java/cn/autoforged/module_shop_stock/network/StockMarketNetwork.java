@@ -8,7 +8,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -23,7 +23,7 @@ public final class StockMarketNetwork {
 
     public record Request(CompoundTag tag) implements CustomPacketPayload {
         public static final Type<Request> TYPE =
-                new Type<>(ResourceLocation.fromNamespaceAndPath(StockMarketMod.MODID, "request"));
+                new Type<>(Identifier.fromNamespaceAndPath(StockMarketMod.MODID, "request"));
         public static final StreamCodec<FriendlyByteBuf, Request> CODEC =
                 ByteBufCodecs.COMPOUND_TAG.map(Request::new, Request::tag).cast();
 
@@ -35,7 +35,7 @@ public final class StockMarketNetwork {
 
     public record Response(CompoundTag tag) implements CustomPacketPayload {
         public static final Type<Response> TYPE =
-                new Type<>(ResourceLocation.fromNamespaceAndPath(StockMarketMod.MODID, "response"));
+                new Type<>(Identifier.fromNamespaceAndPath(StockMarketMod.MODID, "response"));
         public static final StreamCodec<FriendlyByteBuf, Response> CODEC =
                 ByteBufCodecs.COMPOUND_TAG.map(Response::new, Response::tag).cast();
 
@@ -68,6 +68,12 @@ public final class StockMarketNetwork {
     }
 
     public static void sendToServer(CompoundTag tag) {
-        PacketDistributor.sendToServer(new Request(tag));
+        ClientSender.send(new Request(tag));
+    }
+
+    private static final class ClientSender {
+        static void send(Request payload) {
+            net.neoforged.neoforge.client.network.ClientPacketDistributor.sendToServer(payload);
+        }
     }
 }

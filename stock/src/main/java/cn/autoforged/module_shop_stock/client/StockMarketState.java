@@ -14,7 +14,6 @@ import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 
 /** 客户端缓存：24+ 股票定义、五档买卖盘口、多空双向持仓、委托、自动快讯与 K 线滚轮缩放状态。 */
@@ -756,7 +755,7 @@ public final class StockMarketState {
     }
 
     public static void apply(CompoundTag tag) {
-        switch (tag.getString("type")) {
+        switch (tag.getStringOr("type", "")) {
             case "snapshot" -> applySnapshot(tag);
             case "market" -> applyMarket(tag);
             case "chart" -> applyChart(tag);
@@ -771,72 +770,72 @@ public final class StockMarketState {
     private static void applySnapshot(CompoundTag tag) {
         applyMarket(tag);
         hasSnapshot = true;
-        admin = tag.getBoolean("admin");
-        balance = tag.getLong("balance");
-        currency = tag.getString("currency");
-        fund = tag.getLong("fund");
-        maxTradeQuantity = Math.max(1, tag.getInt("maxTradeQuantity"));
-        maxOpenOrders = Math.max(1, tag.getInt("maxOpenOrders"));
-        maxPosition = Math.max(1L, tag.getLong("maxPosition"));
-        feeBps = Math.max(0, tag.getInt("feeBps"));
-        barSeconds = Math.max(1, tag.getInt("barSeconds"));
-        minFee = Math.max(0L, tag.getLong("minFee"));
+        admin = tag.getBooleanOr("admin", false);
+        balance = tag.getLongOr("balance", 0L);
+        currency = tag.getStringOr("currency", "");
+        fund = tag.getLongOr("fund", 0L);
+        maxTradeQuantity = Math.max(1, tag.getIntOr("maxTradeQuantity", 1));
+        maxOpenOrders = Math.max(1, tag.getIntOr("maxOpenOrders", 1));
+        maxPosition = Math.max(1L, tag.getLongOr("maxPosition", 1L));
+        feeBps = Math.max(0, tag.getIntOr("feeBps", 0));
+        barSeconds = Math.max(1, tag.getIntOr("barSeconds", 60));
+        minFee = Math.max(0L, tag.getLongOr("minFee", 0L));
 
         DEFS.clear();
-        ListTag defs = tag.getList("defs", Tag.TAG_COMPOUND);
+        ListTag defs = tag.getListOrEmpty("defs");
         for (int i = 0; i < defs.size(); i++) {
-            CompoundTag entry = defs.getCompound(i);
+            CompoundTag entry = defs.getCompoundOrEmpty(i);
             Def def = new Def();
-            def.symbol = entry.getString("symbol");
-            def.name = entry.getString("name");
-            def.nameKey = entry.getString("nameKey");
-            def.sector = entry.getString("sector");
-            def.base = entry.getLong("base");
-            def.volatility = entry.getDouble("vol");
-            def.depth = entry.getLong("depth");
-            def.enabled = entry.getBoolean("enabled");
-            def.halted = entry.getBoolean("halted");
+            def.symbol = entry.getStringOr("symbol", "");
+            def.name = entry.getStringOr("name", "");
+            def.nameKey = entry.getStringOr("nameKey", "");
+            def.sector = entry.getStringOr("sector", "");
+            def.base = entry.getLongOr("base", 0L);
+            def.volatility = entry.getDoubleOr("vol", 0.0D);
+            def.depth = entry.getLongOr("depth", 0L);
+            def.enabled = entry.getBooleanOr("enabled", false);
+            def.halted = entry.getBooleanOr("halted", false);
             DEFS.add(def);
         }
 
         POSITIONS.clear();
-        ListTag positions = tag.getList("positions", Tag.TAG_COMPOUND);
+        ListTag positions = tag.getListOrEmpty("positions");
         for (int i = 0; i < positions.size(); i++) {
-            CompoundTag entry = positions.getCompound(i);
+            CompoundTag entry = positions.getCompoundOrEmpty(i);
             Position position = new Position();
-            position.quantity = entry.getLong("quantity");
-            position.locked = entry.getLong("locked");
-            position.cost = entry.getLong("cost");
-            position.shortQuantity = entry.getLong("shortQuantity");
-            position.shortLocked = entry.getLong("shortLocked");
-            position.shortProceeds = entry.getLong("shortProceeds");
-            position.shortMargin = entry.getLong("shortMargin");
-            POSITIONS.put(entry.getString("symbol"), position);
+            position.quantity = entry.getLongOr("quantity", 0L);
+            position.locked = entry.getLongOr("locked", 0L);
+            position.cost = entry.getLongOr("cost", 0L);
+            position.shortQuantity = entry.getLongOr("shortQuantity", 0L);
+            position.shortLocked = entry.getLongOr("shortLocked", 0L);
+            position.shortProceeds = entry.getLongOr("shortProceeds", 0L);
+            position.shortMargin = entry.getLongOr("shortMargin", 0L);
+            POSITIONS.put(entry.getStringOr("symbol", ""), position);
         }
 
         ORDERS.clear();
-        ListTag orders = tag.getList("orders", Tag.TAG_COMPOUND);
+        ListTag orders = tag.getListOrEmpty("orders");
         for (int i = 0; i < orders.size(); i++) {
-            CompoundTag entry = orders.getCompound(i);
+            CompoundTag entry = orders.getCompoundOrEmpty(i);
             OrderView order = new OrderView();
-            order.id = entry.getLong("id");
-            order.symbol = entry.getString("symbol");
-            order.buy = entry.getBoolean("buy");
-            order.action = entry.contains("action") ? entry.getString("action") : (order.buy ? "BUY" : "SELL");
-            order.market = entry.getBoolean("market");
-            order.price = entry.getLong("price");
-            order.quantity = entry.getLong("quantity");
-            order.filled = entry.getLong("filled");
-            order.state = entry.getString("state");
-            order.expireAt = entry.getLong("expireAt");
-            order.createdAt = entry.getLong("createdAt");
+            order.id = entry.getLongOr("id", 0L);
+            order.symbol = entry.getStringOr("symbol", "");
+            order.buy = entry.getBooleanOr("buy", false);
+            order.action = entry.contains("action") ? entry.getStringOr("action", "") : (order.buy ? "BUY" : "SELL");
+            order.market = entry.getBooleanOr("market", false);
+            order.price = entry.getLongOr("price", 0L);
+            order.quantity = entry.getLongOr("quantity", 0L);
+            order.filled = entry.getLongOr("filled", 0L);
+            order.state = entry.getStringOr("state", "");
+            order.expireAt = entry.getLongOr("expireAt", 0L);
+            order.createdAt = entry.getLongOr("createdAt", 0L);
             ORDERS.add(order);
         }
 
         WATCH.clear();
-        ListTag watch = tag.getList("watch", Tag.TAG_STRING);
+        ListTag watch = tag.getListOrEmpty("watch");
         for (int i = 0; i < watch.size(); i++) {
-            WATCH.add(watch.getString(i));
+            WATCH.add(watch.getStringOr(i, ""));
         }
 
         if (selected.isEmpty() || def(selected) == null) {
@@ -849,58 +848,59 @@ public final class StockMarketState {
     }
 
     private static void applyMarket(CompoundTag tag) {
-        long next = tag.getLong("revision");
+        long next = tag.getLongOr("revision", 0L);
         if (next != 0L && next < revision) {
             return;
         }
         revision = next;
-        enabled = tag.getBoolean("enabled");
-        session = tag.getBoolean("session");
-        index = tag.getLong("index");
-        indexPrev = tag.getLong("indexPrev");
+        enabled = tag.getBooleanOr("enabled", false);
+        session = tag.getBooleanOr("session", false);
+        index = tag.getLongOr("index", 1000L);
+        indexPrev = tag.getLongOr("indexPrev", 1000L);
         if (tag.contains("newsText")) {
-            newsSymbol = tag.getString("newsSymbol");
-            newsImpact = tag.getInt("newsImpact");
-            newsText = tag.getString("newsText");
-            newsAt = tag.getLong("newsAt");
+            newsSymbol = tag.getStringOr("newsSymbol", "");
+            newsImpact = tag.getIntOr("newsImpact", 0);
+            newsText = tag.getStringOr("newsText", "");
+            newsAt = tag.getLongOr("newsAt", 0L);
         }
         if (tag.contains("newsFeed")) {
             NEWS_FEED.clear();
-            ListTag feed = tag.getList("newsFeed", Tag.TAG_COMPOUND);
+            ListTag feed = tag.getListOrEmpty("newsFeed");
             for (int i = 0; i < feed.size(); i++) {
-                CompoundTag n = feed.getCompound(i);
-                NEWS_FEED.add(new News(n.getString("symbol"), n.getInt("impact"), n.getString("text"), n.getLong("at")));
+                CompoundTag n = feed.getCompoundOrEmpty(i);
+                NEWS_FEED.add(new News(n.getStringOr("symbol", ""), n.getIntOr("impact", 0),
+                        n.getStringOr("text", ""), n.getLongOr("at", 0L)));
             }
         }
-        ListTag quotes = tag.getList("quotes", Tag.TAG_COMPOUND);
+        ListTag quotes = tag.getListOrEmpty("quotes");
         for (int i = 0; i < quotes.size(); i++) {
-            CompoundTag entry = quotes.getCompound(i);
-            String symbol = entry.getString("symbol");
+            CompoundTag entry = quotes.getCompoundOrEmpty(i);
+            String symbol = entry.getStringOr("symbol", "");
             Quote quote = QUOTES.get(symbol);
             if (quote == null) {
                 quote = new Quote();
                 quote.symbol = symbol;
                 QUOTES.put(symbol, quote);
             }
-            quote.price = entry.getLong("price");
-            quote.previous = entry.getLong("prev");
-            quote.volume = entry.getLong("volume");
-            copyBookArray(entry.getLongArray("bp"), quote.bidPrices);
-            copyBookArray(entry.getLongArray("bv"), quote.bidVolumes);
-            copyBookArray(entry.getLongArray("ap"), quote.askPrices);
-            copyBookArray(entry.getLongArray("av"), quote.askVolumes);
+            quote.price = entry.getLongOr("price", 0L);
+            quote.previous = entry.getLongOr("prev", 0L);
+            quote.volume = entry.getLongOr("volume", 0L);
+            copyBookArray(entry.getLongArray("bp").orElse(new long[0]), quote.bidPrices);
+            copyBookArray(entry.getLongArray("bv").orElse(new long[0]), quote.bidVolumes);
+            copyBookArray(entry.getLongArray("ap").orElse(new long[0]), quote.askPrices);
+            copyBookArray(entry.getLongArray("av").orElse(new long[0]), quote.askVolumes);
             if (entry.contains("prevClose")) {
-                quote.prevClose = entry.getLong("prevClose");
-                quote.dayOpen = entry.getLong("dayOpen");
-                quote.dayHigh = entry.getLong("dayHigh");
-                quote.dayLow = entry.getLong("dayLow");
+                quote.prevClose = entry.getLongOr("prevClose", 0L);
+                quote.dayOpen = entry.getLongOr("dayOpen", 0L);
+                quote.dayHigh = entry.getLongOr("dayHigh", 0L);
+                quote.dayLow = entry.getLongOr("dayLow", 0L);
             }
             if (quote.prevClose <= 0L) {
                 quote.prevClose = quote.previous;
             }
         }
-        if (tag.contains("cd", Tag.TAG_COMPOUND)) {
-            applyChartDelta(tag.getCompound("cd"));
+        if (tag.getCompound("cd").isPresent()) {
+            applyChartDelta(tag.getCompoundOrEmpty("cd"));
         }
         if (def(selected) == null) {
             selected = DEFS.isEmpty() ? "" : DEFS.get(0).symbol;
@@ -912,7 +912,7 @@ public final class StockMarketState {
             return ZoneId.systemDefault();
         }
         try {
-            return ZoneOffset.ofTotalSeconds(Math.max(-64_800, Math.min(64_800, tag.getInt("tz"))));
+            return ZoneOffset.ofTotalSeconds(Math.max(-64_800, Math.min(64_800, tag.getIntOr("tz", 0))));
         } catch (RuntimeException ex) {
             return ZoneId.systemDefault();
         }
@@ -920,8 +920,8 @@ public final class StockMarketState {
 
     private static boolean[] seededOf(CompoundTag tag, int n) {
         boolean[] out = new boolean[n];
-        if (tag.contains("sd")) {
-            byte[] flags = tag.getByteArray("sd");
+        byte[] flags = tag.getByteArray("sd").orElse(null);
+        if (flags != null) {
             for (int i = 0; i < n && i < flags.length; i++) {
                 out[i] = flags[i] != 0;
             }
@@ -931,16 +931,21 @@ public final class StockMarketState {
 
     /** 行情广播附带的当前看图周期最近柱：只在 symbol + period 与已加载图表一致时合并。 */
     private static void applyChartDelta(CompoundTag delta) {
-        if (!delta.getString("symbol").equals(chart.symbol)
-                || BarPeriod.parse(delta.getString("period")) != chart.period || chart.isEmpty()) {
+        if (!delta.getStringOr("symbol", "").equals(chart.symbol)
+                || BarPeriod.parse(delta.getStringOr("period", "")) != chart.period || chart.isEmpty()) {
             return;
         }
         if (delta.contains("limit")) {
-            chart.limit = Math.max(2, delta.getInt("limit"));
+            chart.limit = Math.max(2, delta.getIntOr("limit", chart.limit));
         }
-        int appended = chart.mergeDelta(delta.getLongArray("t"), delta.getLongArray("o"), delta.getLongArray("h"),
-                delta.getLongArray("l"), delta.getLongArray("c"), delta.getLongArray("v"),
-                delta.contains("sd") ? delta.getByteArray("sd") : null);
+        int appended = chart.mergeDelta(
+                delta.getLongArray("t").orElse(new long[0]),
+                delta.getLongArray("o").orElse(new long[0]),
+                delta.getLongArray("h").orElse(new long[0]),
+                delta.getLongArray("l").orElse(new long[0]),
+                delta.getLongArray("c").orElse(new long[0]),
+                delta.getLongArray("v").orElse(new long[0]),
+                delta.getByteArray("sd").orElse(null));
         if (appended > 0 && panBars > 0) {
             panBars += appended; // 正在回看历史时，新柱不把视野顶走
         }
@@ -956,23 +961,23 @@ public final class StockMarketState {
 
     private static void applyChart(CompoundTag tag) {
         Chart next = new Chart();
-        next.symbol = tag.getString("symbol");
+        next.symbol = tag.getStringOr("symbol", "");
         legacyServer = !tag.contains("period");
-        next.period = BarPeriod.parse(tag.getString("period"));
+        next.period = BarPeriod.parse(tag.getStringOr("period", ""));
         if (legacyServer) {
             period = BarPeriod.M1;
         }
-        next.barSeconds = Math.max(1, tag.getInt("barSeconds"));
+        next.barSeconds = Math.max(1, tag.getIntOr("barSeconds", 60));
         if (tag.contains("limit")) {
-            next.limit = Math.max(2, tag.getInt("limit"));
+            next.limit = Math.max(2, tag.getIntOr("limit", next.limit));
         }
         next.zone = zoneOf(tag);
-        long[] time = tag.getLongArray("t");
-        long[] open = tag.getLongArray("o");
-        long[] high = tag.getLongArray("h");
-        long[] low = tag.getLongArray("l");
-        long[] close = tag.getLongArray("c");
-        long[] volume = tag.getLongArray("v");
+        long[] time = tag.getLongArray("t").orElse(new long[0]);
+        long[] open = tag.getLongArray("o").orElse(new long[0]);
+        long[] high = tag.getLongArray("h").orElse(new long[0]);
+        long[] low = tag.getLongArray("l").orElse(new long[0]);
+        long[] close = tag.getLongArray("c").orElse(new long[0]);
+        long[] volume = tag.getLongArray("v").orElse(new long[0]);
         int n = Math.min(time.length, Math.min(open.length, Math.min(high.length, Math.min(low.length,
                 Math.min(close.length, volume.length)))));
         next.time = java.util.Arrays.copyOf(time, n);
@@ -997,72 +1002,72 @@ public final class StockMarketState {
         }
         Quote q = QUOTES.get(next.symbol);
         if (q != null && tag.contains("bp")) {
-            copyBookArray(tag.getLongArray("bp"), q.bidPrices);
-            copyBookArray(tag.getLongArray("bv"), q.bidVolumes);
-            copyBookArray(tag.getLongArray("ap"), q.askPrices);
-            copyBookArray(tag.getLongArray("av"), q.askVolumes);
+            copyBookArray(tag.getLongArray("bp").orElse(new long[0]), q.bidPrices);
+            copyBookArray(tag.getLongArray("bv").orElse(new long[0]), q.bidVolumes);
+            copyBookArray(tag.getLongArray("ap").orElse(new long[0]), q.askPrices);
+            copyBookArray(tag.getLongArray("av").orElse(new long[0]), q.askVolumes);
         }
     }
 
     private static void applyResult(CompoundTag tag) {
-        long nonce = tag.getLong("nonce");
+        long nonce = tag.getLongOr("nonce", 0L);
         if (pending && nonce != pendingNonce) {
             return;
         }
         pending = false;
-        boolean ok = tag.getBoolean("ok");
-        ListTag args = tag.getList("args", Tag.TAG_STRING);
+        boolean ok = tag.getBooleanOr("ok", false);
+        ListTag args = tag.getListOrEmpty("args");
         Object[] values = new Object[args.size()];
         for (int i = 0; i < args.size(); i++) {
-            values[i] = args.getString(i);
+            values[i] = args.getStringOr(i, "");
         }
-        setMessage(tag.getString("message"), !ok, values);
+        setMessage(tag.getStringOr("message", ""), !ok, values);
     }
 
     private static void applyBoard(CompoundTag tag) {
         BOARD.clear();
-        ListTag rows = tag.getList("rows", Tag.TAG_COMPOUND);
+        ListTag rows = tag.getListOrEmpty("rows");
         for (int i = 0; i < rows.size(); i++) {
-            CompoundTag entry = rows.getCompound(i);
+            CompoundTag entry = rows.getCompoundOrEmpty(i);
             BoardRow row = new BoardRow();
-            row.name = entry.getString("name");
-            row.value = entry.getLong("value");
-            row.cost = entry.getLong("cost");
-            row.pct = entry.getLong("pct");
-            row.me = entry.getBoolean("me");
+            row.name = entry.getStringOr("name", "");
+            row.value = entry.getLongOr("value", 0L);
+            row.cost = entry.getLongOr("cost", 0L);
+            row.pct = entry.getLongOr("pct", 0L);
+            row.me = entry.getBooleanOr("me", false);
             BOARD.add(row);
         }
-        fund = tag.getLong("fund");
+        fund = tag.getLongOr("fund", 0L);
     }
 
     private static void applyAdmin(CompoundTag tag) {
         ADMIN_STOCKS.clear();
-        ListTag stocks = tag.getList("stocks", Tag.TAG_COMPOUND);
+        ListTag stocks = tag.getListOrEmpty("stocks");
         for (int i = 0; i < stocks.size(); i++) {
-            CompoundTag entry = stocks.getCompound(i);
+            CompoundTag entry = stocks.getCompoundOrEmpty(i);
             AdminStock stock = new AdminStock();
-            stock.symbol = entry.getString("symbol");
-            stock.name = entry.getString("name");
-            stock.sector = entry.getString("sector");
-            stock.base = entry.getLong("base");
-            stock.volatility = entry.getDouble("vol");
-            stock.depth = entry.getLong("depth");
-            stock.enabled = entry.getBoolean("enabled");
-            stock.halted = entry.getBoolean("halted");
-            stock.holders = entry.getInt("holders");
-            stock.orders = entry.getInt("orders");
-            stock.price = entry.getLong("price");
+            stock.symbol = entry.getStringOr("symbol", "");
+            stock.name = entry.getStringOr("name", "");
+            stock.sector = entry.getStringOr("sector", "");
+            stock.base = entry.getLongOr("base", 0L);
+            stock.volatility = entry.getDoubleOr("vol", 0.0D);
+            stock.depth = entry.getLongOr("depth", 0L);
+            stock.enabled = entry.getBooleanOr("enabled", false);
+            stock.halted = entry.getBooleanOr("halted", false);
+            stock.holders = entry.getIntOr("holders", 0);
+            stock.orders = entry.getIntOr("orders", 0);
+            stock.price = entry.getLongOr("price", 0L);
             ADMIN_STOCKS.add(stock);
         }
         AUDIT.clear();
-        ListTag audit = tag.getList("audit", Tag.TAG_COMPOUND);
+        ListTag audit = tag.getListOrEmpty("audit");
         for (int i = 0; i < audit.size(); i++) {
-            CompoundTag entry = audit.getCompound(i);
+            CompoundTag entry = audit.getCompoundOrEmpty(i);
             AuditRow row = new AuditRow();
-            row.time = entry.getLong("time");
-            row.actor = entry.getString("actor");
-            row.action = entry.getString("action");
-            row.detail = entry.getString("detail");
+            row.time = entry.getLongOr("time", 0L);
+            row.actor = entry.getStringOr("actor", "");
+            row.action = entry.getStringOr("action", "");
+            row.detail = entry.getStringOr("detail", "");
             AUDIT.add(row);
         }
     }

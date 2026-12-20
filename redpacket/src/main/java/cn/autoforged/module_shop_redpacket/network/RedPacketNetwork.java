@@ -2,12 +2,15 @@ package cn.autoforged.module_shop_redpacket.network;
 
 import cn.autoforged.module_shop_redpacket.RedPacketManager;
 import cn.autoforged.module_shop_redpacket.RedPacketMod;
+import com.mojang.serialization.JsonOps;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -27,7 +30,7 @@ public final class RedPacketNetwork {
 
     public record Request(CompoundTag tag) implements CustomPacketPayload {
         public static final Type<Request> TYPE =
-                new Type<>(ResourceLocation.fromNamespaceAndPath(RedPacketMod.MODID, "request"));
+                new Type<>(Identifier.fromNamespaceAndPath(RedPacketMod.MODID, "request"));
         public static final StreamCodec<FriendlyByteBuf, Request> CODEC =
                 ByteBufCodecs.COMPOUND_TAG.map(Request::new, Request::tag).cast();
 
@@ -39,7 +42,7 @@ public final class RedPacketNetwork {
 
     public record Response(CompoundTag tag) implements CustomPacketPayload {
         public static final Type<Response> TYPE =
-                new Type<>(ResourceLocation.fromNamespaceAndPath(RedPacketMod.MODID, "response"));
+                new Type<>(Identifier.fromNamespaceAndPath(RedPacketMod.MODID, "response"));
         public static final StreamCodec<FriendlyByteBuf, Response> CODEC =
                 ByteBufCodecs.COMPOUND_TAG.map(Response::new, Response::tag).cast();
 
@@ -61,17 +64,25 @@ public final class RedPacketNetwork {
                 return;
             }
             CompoundTag tag = payload.tag();
-            switch (tag.getString("type")) {
+            switch (tag.getStringOr("type", "")) {
                 case "status" -> RedPacketManager.sendStatus(player);
                 case "send" -> {
-                    var error = RedPacketManager.send(player, tag.getInt("count"), tag.getLong("total"),
-                            tag.getBoolean("lucky"), tag.getString("password"), tag.getString("greeting"));
+                    Component error = RedPacketManager.send(player, tag.getIntOr("count", 0),
+                            tag.getLongOr("total", 0L), tag.getBooleanOr("lucky", false),
+                            tag.getStringOr("password", ""), tag.getStringOr("greeting", ""));
                     CompoundTag result = new CompoundTag();
                     result.putString("type", "send_result");
                     result.putBoolean("ok", error == null);
                     if (error != null) {
-                        result.putString("error", net.minecraft.network.chat.Component.Serializer.toJson(
-                                error, player.registryAccess()));
+                        String encoded;
+                        try {
+                            encoded = ComponentSerialization.CODEC.encodeStart(
+                                    player.registryAccess().createSerializationContext(JsonOps.INSTANCE), error)
+                                    .getOrThrow().toString();
+                        } catch (Throwable ignored) {
+                            encoded = error.getString();
+                        }
+                        result.putString("error", encoded);
                     }
                     sendToPlayer(player, result);
                 }
@@ -91,6 +102,6 @@ public final class RedPacketNetwork {
     }
 
     public static void sendToServer(CompoundTag tag) {
-        PacketDistributor.sendToServer(new Request(tag));
+        net.neoforged.neoforge.client.network.ClientPacketDistributor.sendToServer(new Request(tag));
     }
 }

@@ -29,13 +29,13 @@ public class RedPacketMod {
 
     public RedPacketMod(IEventBus modBus, ModContainer container) {
         checkApiVersion();
-        container.registerConfig(ModConfig.Type.SERVER, RedPacketConfig.SPEC);
+        container.registerConfig(ModConfig.Type.LOCAL, RedPacketConfig.SPEC, MODID + "-server.toml");
         modBus.addListener(RedPacketNetwork::register);
         NeoForge.EVENT_BUS.addListener(RedPacketMod::onCommands);
         NeoForge.EVENT_BUS.addListener(RedPacketMod::onChat);
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post e) -> RedPacketManager.tick(e.getServer()));
         NeoForge.EVENT_BUS.addListener((ServerStoppedEvent e) -> RedPacketManager.reset());
-        if (FMLEnvironment.dist == Dist.CLIENT) {
+        if (FMLEnvironment.getDist() == Dist.CLIENT) {
             cn.autoforged.module_shop_redpacket.client.RedPacketClient.init(modBus);
         }
     }

@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import net.minecraft.commands.Commands;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
@@ -46,9 +47,9 @@ public final class StockServer {
     }
 
     public static void handleRequest(ServerPlayer player, CompoundTag tag) {
-        MinecraftServer server = player.server;
+        MinecraftServer server = player.level().getServer();
         StockMarketSavedData data = StockMarketSavedData.get(server);
-        switch (tag.getString("type")) {
+        switch (tag.getStringOr("type", "")) {
             case "snapshot" -> {
                 subscribe(player);
                 if (!throttled(LAST_SNAPSHOT, player.getUUID(), 300L)) {
@@ -60,11 +61,11 @@ public final class StockServer {
             }
             case "trade" -> trade(player, data, tag);
             case "cancel" -> {
-                TradeService.cancel(player, data, tag.getLong("orderId"), tag.getLong("nonce"));
+                TradeService.cancel(player, data, tag.getLongOr("orderId", 0L), tag.getLongOr("nonce", 0L));
                 sendSnapshot(player);
             }
             case "watch" -> {
-                String symbol = tag.getString("symbol");
+                String symbol = tag.getStringOr("symbol", "");
                 if (data.def(symbol) != null) {
                     data.toggleWatch(player.getUUID(), symbol);
                     data.revision++;
@@ -74,13 +75,13 @@ public final class StockServer {
             }
             case "board" -> sendBoard(player, data, server);
             case "admin" -> {
-                if (player.hasPermissions(2)) {
+                if (Commands.LEVEL_GAMEMASTERS.check(player.permissions())) {
                     sendAdminData(player, data);
                 } else {
                     reply(player, 0L, false, "msg.stock.no_permission");
                 }
             }
-            case "adminAction" -> AdminService.handle(player, server, data, tag, tag.getLong("nonce"));
+            case "adminAction" -> AdminService.handle(player, server, data, tag, tag.getLongOr("nonce", 0L));
             case "heartbeat" -> subscribe(player);
             default -> {
             }
@@ -88,26 +89,26 @@ public final class StockServer {
     }
 
     private static void trade(ServerPlayer player, StockMarketSavedData data, CompoundTag tag) {
-        String symbol = tag.getString("symbol");
+        String symbol = tag.getStringOr("symbol", "");
         StockDef def = data.def(symbol);
-        long nonce = tag.getLong("nonce");
+        long nonce = tag.getLongOr("nonce", 0L);
         if (def == null) {
             reply(player, nonce, false, "msg.stock.unknown_symbol", symbol);
             sendSnapshot(player);
             return;
         }
         Quote quote = MarketEngine.quoteOf(data, def);
-        Order.Action action = switch (tag.getString("side")) {
+        Order.Action action = switch (tag.getStringOr("side", "")) {
             case "sell" -> Order.Action.SELL;
             case "short" -> Order.Action.SHORT;
             case "cover" -> Order.Action.COVER;
             default -> Order.Action.BUY;
         };
-        long quantity = tag.getLong("quantity");
-        if ("limit".equals(tag.getString("kind"))) {
-            TradeService.limit(player, data, def, quote, action, quantity, tag.getLong("price"), nonce);
+        long quantity = tag.getLongOr("quantity", 0L);
+        if ("limit".equals(tag.getStringOr("kind", ""))) {
+            TradeService.limit(player, data, def, quote, action, quantity, tag.getLongOr("price", 0L), nonce);
         } else {
-            if (tag.getLong("expectedPrice") != quote.price) {
+            if (tag.getLongOr("expectedPrice", 0L) != quote.price) {
                 reply(player, nonce, false, "msg.stock.price_changed");
                 sendSnapshot(player);
                 return;
@@ -118,10 +119,10 @@ public final class StockServer {
     }
 
     public static void sendSnapshot(ServerPlayer player) {
-        MinecraftServer server = player.server;
+        MinecraftServer server = player.level().getServer();
         StockMarketSavedData data = StockMarketSavedData.get(server);
         CompoundTag out = baseTag("snapshot", data);
-        out.putBoolean("admin", player.hasPermissions(2));
+        out.putBoolean("admin", Commands.LEVEL_GAMEMASTERS.check(player.permissions()));
         out.putInt("maxTradeQuantity", StockMarketConfig.MAX_TRADE_QUANTITY.get());
         out.putInt("maxOpenOrders", StockMarketConfig.MAX_OPEN_ORDERS.get());
         out.putLong("maxPosition", StockMarketConfig.MAX_POSITION.get());
@@ -279,11 +280,16 @@ public final class StockServer {
     private static String nameOf(MinecraftServer server, UUID uuid) {
         ServerPlayer online = server.getPlayerList().getPlayer(uuid);
         if (online != null) {
-            return online.getGameProfile().getName();
+            return online.getGameProfile().name();
         }
-        return server.getProfileCache().get(uuid)
-                .map(profile -> profile.getName())
-                .orElse(uuid.toString().substring(0, 8));
+        var cache = server.services().nameToIdCache();
+        if (cache != null) {
+            var resolved = cache.get(uuid);
+            if (resolved.isPresent()) {
+                return resolved.get().name();
+            }
+        }
+        return uuid.toString().substring(0, 8);
     }
 
     private static CompoundTag baseTag(String type, StockMarketSavedData data) {

@@ -19,12 +19,13 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -38,7 +39,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.ItemFishedEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
-import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
 
 /**
  * 跨模组与原版事件监听桥接器（已合入盲仓净门票去重、股市限价真实成交防刷过滤、64条批量流水窗口、
@@ -79,7 +80,7 @@ public final class QuestEventBridge {
             return Set.of();
         }
         Set<String> tags = new HashSet<>();
-        stack.getTags().forEach(tk -> tags.add(tk.location().toString()));
+        stack.typeHolder().tags().forEach(tk -> tags.add(tk.location().toString()));
         return tags;
     }
 
@@ -194,18 +195,17 @@ public final class QuestEventBridge {
     // ================================================================ 2. NeoForge 原版生存任务监听
 
     public static void registerNeoForgeListeners(IEventBus gameBus) {
-        gameBus.addListener((BlockEvent.BreakEvent e) -> {
+        gameBus.addListener((BreakBlockEvent e) -> {
             if (!(e.getPlayer() instanceof ServerPlayer player) || player.isCreative()) {
                 return;
             }
             OnlineTimeService.recordRealAction(player.getUUID());
-            if (!QuestManager.hasActiveUnfinishedType(player.server, player.getUUID(), QuestTaskType.VANILLA_BREAK_BLOCK)) {
+            if (!QuestManager.hasActiveUnfinishedType(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_BREAK_BLOCK)) {
                 return;
             }
             String blockKey = BuiltInRegistries.BLOCK.getKey(e.getState().getBlock()).toString();
-            Set<String> blockTags = new HashSet<>();
-            e.getState().getTags().forEach(tk -> blockTags.add(tk.location().toString()));
-            QuestManager.recordProgress(player.server, player.getUUID(), QuestTaskType.VANILLA_BREAK_BLOCK,
+            Set<String> blockTags = extractHolderTags(BuiltInRegistries.BLOCK.wrapAsHolder(e.getState().getBlock()));
+            QuestManager.recordProgress(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_BREAK_BLOCK,
                     blockKey, blockTags, 1, true);
         });
 
@@ -217,13 +217,13 @@ public final class QuestEventBridge {
                 return;
             }
             OnlineTimeService.recordRealAction(player.getUUID());
-            if (!QuestManager.hasActiveUnfinishedType(player.server, player.getUUID(), QuestTaskType.VANILLA_KILL_MOB)) {
+            if (!QuestManager.hasActiveUnfinishedType(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_KILL_MOB)) {
                 return;
             }
             boolean isEnemy = e.getEntity() instanceof Enemy;
             String entityKey = BuiltInRegistries.ENTITY_TYPE.getKey(e.getEntity().getType()).toString();
-            Set<String> entityTags = extractHolderTags(e.getEntity().getType().builtInRegistryHolder());
-            QuestManager.recordProgress(player.server, player.getUUID(), QuestTaskType.VANILLA_KILL_MOB,
+            Set<String> entityTags = extractHolderTags(BuiltInRegistries.ENTITY_TYPE.wrapAsHolder(e.getEntity().getType()));
+            QuestManager.recordProgress(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_KILL_MOB,
                     entityKey, entityTags, 1, isEnemy);
         });
 
@@ -233,12 +233,12 @@ public final class QuestEventBridge {
             }
             OnlineTimeService.recordRealAction(player.getUUID());
             if (e.getCrafting().isEmpty()
-                    || !QuestManager.hasActiveUnfinishedType(player.server, player.getUUID(), QuestTaskType.VANILLA_CRAFT_ITEM)) {
+                    || !QuestManager.hasActiveUnfinishedType(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_CRAFT_ITEM)) {
                 return;
             }
             String itemKey = QuestItemHelper.buildTargetId(e.getCrafting());
             int craftedCount = Math.max(1, e.getCrafting().getCount());
-            QuestManager.recordProgress(player.server, player.getUUID(), QuestTaskType.VANILLA_CRAFT_ITEM,
+            QuestManager.recordProgress(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_CRAFT_ITEM,
                     itemKey, extractItemTags(e.getCrafting()), craftedCount, true);
         });
 
@@ -247,12 +247,12 @@ public final class QuestEventBridge {
                 return;
             }
             OnlineTimeService.recordRealAction(player.getUUID());
-            if (!QuestManager.hasActiveUnfinishedType(player.server, player.getUUID(), QuestTaskType.VANILLA_FISH)) {
+            if (!QuestManager.hasActiveUnfinishedType(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_FISH)) {
                 return;
             }
             ItemStack primary = e.getDrops().get(0);
             String fishKey = QuestItemHelper.buildTargetId(primary);
-            QuestManager.recordProgress(player.server, player.getUUID(), QuestTaskType.VANILLA_FISH,
+            QuestManager.recordProgress(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_FISH,
                     fishKey, extractItemTags(primary), 1, true);
         });
     }
@@ -437,7 +437,7 @@ public final class QuestEventBridge {
             return;
         }
         for (ServerPlayer player : players) {
-            if (player.isSpectator() && !player.hasPermissions(2)) {
+            if (player.isSpectator() && !Commands.LEVEL_GAMEMASTERS.check(player.permissions())) {
                 continue;
             }
             UUID uuid = player.getUUID();
@@ -446,12 +446,12 @@ public final class QuestEventBridge {
             if (!needBiome && !needStructure) {
                 continue;
             }
-            ServerLevel level = player.serverLevel();
+            ServerLevel level = player.level();
             BlockPos pos = player.blockPosition();
             if (needBiome) {
                 try {
                     Holder<Biome> biomeHolder = level.getBiome(pos);
-                    String biomeId = biomeHolder.unwrapKey().map(k -> k.location().toString()).orElse("");
+                    String biomeId = biomeHolder.unwrapKey().map(k -> k.identifier().toString()).orElse("");
                     if (!biomeId.isEmpty()) {
                         Set<String> biomeTags = extractHolderTags(biomeHolder);
                         QuestManager.recordProgress(server, uuid, QuestTaskType.VISIT_BIOME, biomeId, biomeTags, 1, true);
@@ -465,15 +465,13 @@ public final class QuestEventBridge {
                     StructureManager sm = level.structureManager();
                     var allAtPos = sm.getAllStructuresAt(pos);
                     if (allAtPos != null && !allAtPos.isEmpty()) {
-                        Registry<Structure> structReg = level.registryAccess().registryOrThrow(Registries.STRUCTURE);
+                        Registry<Structure> structReg = level.registryAccess().lookupOrThrow(Registries.STRUCTURE);
                         for (Structure structure : allAtPos.keySet()) {
-                            StructureStart start = sm.getStructureWithPieceAt(pos, structure);
+                            StructureStart start = sm.getStructureWithPieceAt(pos, h -> h.value() == structure);
                             if (start != null && start.isValid()) {
-                                ResourceLocation rl = structReg.getKey(structure);
+                                Identifier rl = structReg.getKey(structure);
                                 if (rl != null) {
-                                    Set<String> structTags = structReg.getHolder(structReg.getId(structure))
-                                            .map(QuestEventBridge::extractHolderTags)
-                                            .orElse(Set.of());
+                                    Set<String> structTags = extractHolderTags(structReg.wrapAsHolder(structure));
                                     QuestManager.recordProgress(server, uuid, QuestTaskType.VISIT_STRUCTURE,
                                             rl.toString(), structTags, 1, true);
                                 }

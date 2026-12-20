@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.Tag;
 
 /** 客户端缓存：服务端为本玩家下发的快照（阶段、备战、匹配、本人视野下的对局、成交记录）。 */
 public final class BlindAuctionState {
@@ -29,17 +28,37 @@ public final class BlindAuctionState {
                          long at, List<SeatResult> seats) {
         static Result of(CompoundTag t) {
             List<SeatResult> seats = new ArrayList<>();
-            ListTag l = t.getList("seats", Tag.TAG_COMPOUND);
+            ListTag l = t.getListOrEmpty("seats");
             for (int i = 0; i < l.size(); i++) {
-                CompoundTag s = l.getCompound(i);
-                seats.add(new SeatResult(s.getString("n"), s.getBoolean("h"), s.getBoolean("w"), s.getLongArray("bids"),
-                        s.getLong("div")));
+                CompoundTag s = l.getCompoundOrEmpty(i);
+                seats.add(new SeatResult(
+                        s.getStringOr("n", ""),
+                        s.getBooleanOr("h", false),
+                        s.getBooleanOr("w", false),
+                        s.getLongArray("bids").orElseGet(() -> new long[0]),
+                        s.getLongOr("div", 0L)));
             }
-            return new Result(t.getString("zone"), t.getString("currency"), t.getBoolean("practice"), t.getInt("theme"),
-                    t.getInt("comboSet"), t.getLong("comboBonus"), t.getBoolean("flop"),
-                    t.getString("winner"), t.getBoolean("human"), t.getLong("bid"), t.getLong("truth"),
-                    t.getLong("tax"), t.getLong("profit"), t.getBoolean("instant"), t.getBoolean("defaulted"),
-                    t.getInt("rounds"), t.getString("topItem"), t.getLong("topValue"), t.getLong("at"), seats);
+            return new Result(
+                    t.getStringOr("zone", ""),
+                    t.getStringOr("currency", ""),
+                    t.getBooleanOr("practice", false),
+                    t.getIntOr("theme", 0),
+                    t.getIntOr("comboSet", 0),
+                    t.getLongOr("comboBonus", 0L),
+                    t.getBooleanOr("flop", false),
+                    t.getStringOr("winner", ""),
+                    t.getBooleanOr("human", false),
+                    t.getLongOr("bid", 0L),
+                    t.getLongOr("truth", 0L),
+                    t.getLongOr("tax", 0L),
+                    t.getLongOr("profit", 0L),
+                    t.getBooleanOr("instant", false),
+                    t.getBooleanOr("defaulted", false),
+                    t.getIntOr("rounds", 0),
+                    t.getStringOr("topItem", ""),
+                    t.getLongOr("topValue", 0L),
+                    t.getLongOr("at", 0L),
+                    seats);
         }
     }
 
@@ -99,7 +118,7 @@ public final class BlindAuctionState {
         received = true;
         Phase next;
         try {
-            next = Phase.valueOf(t.getString("phase"));
+            next = Phase.valueOf(t.getStringOr("phase", "LOADOUT"));
         } catch (IllegalArgumentException e) {
             next = Phase.LOADOUT;
         }
@@ -108,84 +127,99 @@ public final class BlindAuctionState {
             armedTool = -1;
         }
         phase = next;
-        balance = t.getLong("balance");
-        String cur = t.getString("currency");
+        balance = t.getLongOr("balance", 0L);
+        String cur = t.getStringOr("currency", "");
         if (!cur.isEmpty()) currency = cur;
-        unitScale = Math.max(1L, t.getLong("unitScale"));
-        tax = t.getDouble("tax");
-        dividend = t.getDouble("dividend");
+        unitScale = Math.max(1L, t.getLongOr("unitScale", 1L));
+        tax = t.getDoubleOr("tax", 0.05D);
+        dividend = t.getDoubleOr("dividend", 0.3D);
 
-        CompoundTag lo = t.getCompound("loadout");
-        zone = lo.getInt("zone");
-        role = lo.getInt("role");
-        single = lo.getBoolean("single");
+        CompoundTag lo = t.getCompoundOrEmpty("loadout");
+        zone = lo.getIntOr("zone", 0);
+        role = lo.getIntOr("role", 0);
+        single = lo.getBooleanOr("single", false);
 
         HISTORY.clear();
-        ListTag hist = t.getList("history", Tag.TAG_COMPOUND);
-        for (int i = 0; i < hist.size(); i++) HISTORY.add(Result.of(hist.getCompound(i)));
+        ListTag hist = t.getListOrEmpty("history");
+        for (int i = 0; i < hist.size(); i++) HISTORY.add(Result.of(hist.getCompoundOrEmpty(i)));
 
         if (t.contains("queue")) {
-            CompoundTag q = t.getCompound("queue");
-            zone = q.getInt("zone");
-            queueCount = q.getInt("count");
-            queueSeats = q.getInt("seats");
-            queueWait = q.getInt("wait");
+            CompoundTag q = t.getCompoundOrEmpty("queue");
+            zone = q.getIntOr("zone", zone);
+            queueCount = q.getIntOr("count", 0);
+            queueSeats = q.getIntOr("seats", 4);
+            queueWait = q.getIntOr("wait", 0);
         }
 
         result = null;
         myEscrowed = 0L;
         if (t.contains("match")) {
-            CompoundTag m = t.getCompound("match");
-            int nextRound = m.getInt("round");
+            CompoundTag m = t.getCompoundOrEmpty("match");
+            int nextRound = m.getIntOr("round", 1);
             if (nextRound != round) {
                 keypadOpen = false;
                 armedTool = -1;
             }
-            zone = m.contains("zone") ? m.getInt("zone") : zone;
-            matchPractice = m.getBoolean("practice");
-            practiceCap = Math.max(1L, m.getLong("practiceCap"));
-            myEscrowed = Math.max(0L, m.getLong("escrowed"));
-            vaultTheme = m.getInt("theme");
-            comboSet = m.getInt("comboSet");
-            comboBonus = m.getLong("comboBonus");
+            zone = m.contains("zone") ? m.getIntOr("zone", zone) : zone;
+            matchPractice = m.getBooleanOr("practice", false);
+            practiceCap = Math.max(1L, m.getLongOr("practiceCap", 1L));
+            myEscrowed = Math.max(0L, m.getLongOr("escrowed", 0L));
+            vaultTheme = m.getIntOr("theme", 0);
+            comboSet = m.getIntOr("comboSet", 0);
+            comboBonus = m.getLongOr("comboBonus", 0L);
             round = nextRound;
-            seconds = m.getInt("seconds");
-            floor = m.getLong("floor");
-            myFloor = Math.max(floor, m.getLong("myFloor"));
-            itemCount = m.getInt("itemCount");
-            cellCount = m.getInt("cellCount");
-            matchRole = m.getInt("role");
-            myBid = m.getLong("myBid");
-            submitted = m.getBoolean("submitted");
-            toolThisRound = m.getBoolean("toolThisRound");
-            toolsUsed = m.getInt("toolsUsed");
+            seconds = m.getIntOr("seconds", 0);
+            floor = m.getLongOr("floor", 0L);
+            myFloor = Math.max(floor, m.getLongOr("myFloor", 0L));
+            itemCount = m.getIntOr("itemCount", 0);
+            cellCount = m.getIntOr("cellCount", 0);
+            matchRole = m.getIntOr("role", 0);
+            myBid = m.getLongOr("myBid", 0L);
+            submitted = m.getBooleanOr("submitted", false);
+            toolThisRound = m.getBooleanOr("toolThisRound", false);
+            toolsUsed = m.getIntOr("toolsUsed", 0);
             if (submitted || toolThisRound) armedTool = -1;
             ITEMS.clear();
-            ListTag items = m.getList("items", Tag.TAG_COMPOUND);
+            ListTag items = m.getListOrEmpty("items");
             for (int i = 0; i < items.size(); i++) {
-                CompoundTag c = items.getCompound(i);
-                ITEMS.add(new Item(c.getInt("x"), c.getInt("y"), c.getInt("w"), c.getInt("h"), c.getInt("lvl"),
-                        c.contains("tier") ? c.getInt("tier") : -1, c.getString("name"), c.getString("item"),
-                        c.getLong("value")));
+                CompoundTag c = items.getCompoundOrEmpty(i);
+                ITEMS.add(new Item(
+                        c.getIntOr("x", 0),
+                        c.getIntOr("y", 0),
+                        c.getIntOr("w", 1),
+                        c.getIntOr("h", 1),
+                        c.getIntOr("lvl", 0),
+                        c.contains("tier") ? c.getIntOr("tier", -1) : -1,
+                        c.getStringOr("name", ""),
+                        c.getStringOr("item", ""),
+                        c.getLongOr("value", 0L)));
             }
             java.util.Arrays.fill(EMPTY, false);
-            for (int c : m.getIntArray("empty")) {
+            for (int c : m.getIntArray("empty").orElseGet(() -> new int[0])) {
                 if (c >= 0 && c < EMPTY.length) EMPTY[c] = true;
             }
             SEATS.clear();
-            ListTag seats = m.getList("seats", Tag.TAG_COMPOUND);
+            ListTag seats = m.getListOrEmpty("seats");
             for (int i = 0; i < seats.size(); i++) {
-                CompoundTag s = seats.getCompound(i);
-                SEATS.add(new SeatView(s.getString("n"), s.getBoolean("h"), s.getBoolean("me"), s.getBoolean("s"),
-                        s.getLongArray("bids")));
+                CompoundTag s = seats.getCompoundOrEmpty(i);
+                SEATS.add(new SeatView(
+                        s.getStringOr("n", ""),
+                        s.getBooleanOr("h", false),
+                        s.getBooleanOr("me", false),
+                        s.getBooleanOr("s", false),
+                        s.getLongArray("bids").orElseGet(() -> new long[0])));
             }
             LOGS.clear();
-            ListTag logs = m.getList("logs", Tag.TAG_COMPOUND);
+            ListTag logs = m.getListOrEmpty("logs");
             for (int i = 0; i < logs.size(); i++) {
-                CompoundTag l = logs.getCompound(i);
-                LOGS.add(new Log(l.getInt("r"), l.getInt("t"), l.getString("b"), l.getString("m")));
+                CompoundTag l = logs.getCompoundOrEmpty(i);
+                LOGS.add(new Log(
+                        l.getIntOr("r", 0),
+                        l.getIntOr("t", 0),
+                        l.getStringOr("b", ""),
+                        l.getStringOr("m", "")));
             }
-            if (m.contains("result")) result = Result.of(m.getCompound("result"));
+            if (m.contains("result")) result = Result.of(m.getCompoundOrEmpty("result"));
         }
     }
 

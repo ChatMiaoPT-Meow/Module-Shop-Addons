@@ -26,24 +26,24 @@ public final class RedPacketClient {
 
     public static void handle(CompoundTag tag) {
         Minecraft mc = Minecraft.getInstance();
-        switch (tag.getString("type")) {
+        switch (tag.getStringOr("type", "")) {
             case "status" -> RedPacketState.applyStatus(tag);
             case "send_result" -> {
                 boolean ok = RedPacketState.applyResult(tag);
-                if (mc.screen instanceof RedPacketSendScreen screen) {
+                if (mc.gui.screen() instanceof RedPacketSendScreen screen) {
                     screen.onResult(ok);
                 }
             }
             case "detail" -> {
                 RedPacketState.lastDetail = tag;
-                if (mc.screen instanceof RedPacketDetailAtomScreen screen) {
+                if (mc.gui.screen() instanceof RedPacketDetailAtomScreen screen) {
                     screen.replace(tag);
-                } else if (mc.screen instanceof RedPacketDetailScreen screen) {
+                } else if (mc.gui.screen() instanceof RedPacketDetailScreen screen) {
                     screen.replace(tag);
                 } else if (ShopTheme.atomLibAvailable()) {
-                    mc.setScreen(new RedPacketDetailAtomScreen(tag, mc.screen));
+                    mc.gui.setScreen(new RedPacketDetailAtomScreen(tag, mc.gui.screen()));
                 } else {
-                    mc.setScreen(new RedPacketDetailScreen(tag, mc.screen));
+                    mc.gui.setScreen(new RedPacketDetailScreen(tag, mc.gui.screen()));
                 }
             }
             default -> {

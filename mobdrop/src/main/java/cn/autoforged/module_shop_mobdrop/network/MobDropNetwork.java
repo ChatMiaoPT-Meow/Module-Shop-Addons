@@ -2,12 +2,13 @@ package cn.autoforged.module_shop_mobdrop.network;
 
 import cn.autoforged.module_shop_mobdrop.MobDropMod;
 import cn.autoforged.module_shop_mobdrop.server.MobDropManager;
+import java.util.function.Consumer;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -16,15 +17,21 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /**
  * 两个通用 NBT 通道包（C2S {@link Request} 与 S2C {@link Response}）。
- * 客户端处理类仅在 lambda 中引用，确保专用服务器绝不加载客户端类。
+ * 客户端处理类与发送器仅在客户端侧绑定/lambda 中引用，确保专用服务器绝不加载客户端类。
  */
 public final class MobDropNetwork {
+    private static volatile Consumer<CustomPacketPayload> clientSender;
+
     private MobDropNetwork() {
+    }
+
+    public static void bindClientSender(Consumer<CustomPacketPayload> sender) {
+        clientSender = sender;
     }
 
     public record Request(CompoundTag tag) implements CustomPacketPayload {
         public static final Type<Request> TYPE =
-                new Type<>(ResourceLocation.fromNamespaceAndPath(MobDropMod.MODID, "request"));
+                new Type<>(Identifier.fromNamespaceAndPath(MobDropMod.MODID, "request"));
         public static final StreamCodec<FriendlyByteBuf, Request> CODEC =
                 ByteBufCodecs.COMPOUND_TAG.map(Request::new, Request::tag).cast();
 
@@ -36,7 +43,7 @@ public final class MobDropNetwork {
 
     public record Response(CompoundTag tag) implements CustomPacketPayload {
         public static final Type<Response> TYPE =
-                new Type<>(ResourceLocation.fromNamespaceAndPath(MobDropMod.MODID, "response"));
+                new Type<>(Identifier.fromNamespaceAndPath(MobDropMod.MODID, "response"));
         public static final StreamCodec<FriendlyByteBuf, Response> CODEC =
                 ByteBufCodecs.COMPOUND_TAG.map(Response::new, Response::tag).cast();
 
@@ -70,6 +77,9 @@ public final class MobDropNetwork {
     }
 
     public static void sendToServer(CompoundTag tag) {
-        PacketDistributor.sendToServer(new Request(tag));
+        Consumer<CustomPacketPayload> sender = clientSender;
+        if (sender != null) {
+            sender.accept(new Request(tag));
+        }
     }
 }

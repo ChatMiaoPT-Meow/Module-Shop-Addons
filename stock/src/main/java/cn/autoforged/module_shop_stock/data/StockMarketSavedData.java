@@ -2,6 +2,7 @@ package cn.autoforged.module_shop_stock.data;
 
 import cn.autoforged.module_shop_stock.StockMarket;
 import cn.autoforged.module_shop_stock.StockMarketConfig;
+import cn.autoforged.module_shop_stock.StockMarketMod;
 import cn.autoforged.module_shop_stock.market.AuditEntry;
 import cn.autoforged.module_shop_stock.market.Bar;
 import cn.autoforged.module_shop_stock.market.Order;
@@ -25,13 +26,16 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
+import com.mojang.serialization.DataResult;
 import javax.annotation.Nullable;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.Tag;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.saveddata.SavedDataType;
 
 /**
  * 全部持久化状态：24+ 股票定义、行情、多空双向持仓、委托、自选、基金、指数、最新播报新闻、审计。
@@ -74,9 +78,28 @@ public final class StockMarketSavedData extends SavedData {
     /** 最近的新闻（最新在前，最多 20 条），供底栏滚动播报。 */
     public final java.util.ArrayDeque<CompoundTag> newsFeed = new java.util.ArrayDeque<>();
 
+    private static final SavedDataType<StockMarketSavedData> TYPE = new SavedDataType<>(
+            Identifier.fromNamespaceAndPath(StockMarketMod.MODID, NAME),
+            level -> new StockMarketSavedData(),
+            level -> {
+                HolderLookup.Provider regs = level == null ? null : level.registryAccess();
+                return CompoundTag.CODEC.flatXmap(tag -> {
+                    try {
+                        return DataResult.success(load(tag, regs));
+                    } catch (RuntimeException ex) {
+                        return DataResult.error(() -> "Invalid stock market data: " + ex);
+                    }
+                }, data -> {
+                    try {
+                        return DataResult.success(data.save(new CompoundTag(), regs));
+                    } catch (RuntimeException ex) {
+                        return DataResult.error(() -> "Cannot encode stock market data: " + ex);
+                    }
+                });
+            });
+
     public static StockMarketSavedData get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(
-                new SavedData.Factory<>(StockMarketSavedData::new, StockMarketSavedData::load, null), NAME);
+        return server.overworld().getDataStorage().computeIfAbsent(TYPE);
     }
 
     public void setLastNews(String symbol, int impact, String text, long timestamp) {
@@ -258,16 +281,16 @@ public final class StockMarketSavedData extends SavedData {
 
     private static void loadKline(CompoundTag kline, Quote quote) {
         for (BarPeriod period : BarPeriod.all()) {
-            if (!kline.contains(period.id(), Tag.TAG_COMPOUND)) {
+            if (kline.getCompound(period.id()).isEmpty()) {
                 continue;
             }
-            CompoundTag in = kline.getCompound(period.id());
+            CompoundTag in = kline.getCompoundOrEmpty(period.id());
             BarCodec.Packed packed = new BarCodec.Packed();
-            packed.t0 = in.getLong("t0");
-            packed.dt = in.getIntArray("dt");
-            packed.ohlc = in.getIntArray("p");
-            packed.vol = in.getLongArray("v");
-            packed.flags = in.contains("f", Tag.TAG_BYTE_ARRAY) ? in.getByteArray("f") : null;
+            packed.t0 = in.getLongOr("t0", 0L);
+            packed.dt = in.getIntArray("dt").orElse(new int[0]);
+            packed.ohlc = in.getIntArray("p").orElse(new int[0]);
+            packed.vol = in.getLongArray("v").orElse(new long[0]);
+            packed.flags = in.getByteArray("f").orElse(null);
             BarSeries series = quote.book.series(period);
             series.clear();
             BarCodec.unpack(packed, series);
@@ -516,22 +539,22 @@ public final class StockMarketSavedData extends SavedData {
 
     private static StockMarketSavedData load(CompoundTag tag, HolderLookup.Provider registries) {
         StockMarketSavedData data = new StockMarketSavedData();
-        int version = tag.getInt("dataVersion");
+        int version = tag.getIntOr("dataVersion", 0);
         // 非 zip-2.3 的存档：个股 volatility 还是旧口径，读取时迁移一次；保存后 format 变成 zip-2.3，不会再迁。
-        boolean migrateVol = !FORMAT.equals(tag.getString("format"));
-        data.revision = tag.getLong("revision");
-        data.dayKey = tag.getLong("dayKey");
-        data.fund = Math.max(0L, tag.getLong("fund"));
-        data.index = tag.contains("index") ? Math.max(1L, tag.getLong("index")) : 1000L;
-        data.nextOrderId = Math.max(1L, tag.getLong("nextOrderId"));
-        data.nextAutoNewsTick = tag.getLong("nextAutoNewsTick");
-        data.lastNewsSymbol = tag.getString("lastNewsSymbol");
-        data.lastNewsImpact = tag.getInt("lastNewsImpact");
-        data.lastNewsText = tag.getString("lastNewsText");
-        data.lastNewsAt = tag.getLong("lastNewsAt");
-        ListTag feed = tag.getList("newsFeed", Tag.TAG_COMPOUND);
+        boolean migrateVol = !FORMAT.equals(tag.getStringOr("format", ""));
+        data.revision = tag.getLongOr("revision", 0L);
+        data.dayKey = tag.getLongOr("dayKey", 0L);
+        data.fund = Math.max(0L, tag.getLongOr("fund", 0L));
+        data.index = tag.contains("index") ? Math.max(1L, tag.getLongOr("index", 1000L)) : 1000L;
+        data.nextOrderId = Math.max(1L, tag.getLongOr("nextOrderId", 1L));
+        data.nextAutoNewsTick = tag.getLongOr("nextAutoNewsTick", 0L);
+        data.lastNewsSymbol = tag.getStringOr("lastNewsSymbol", "");
+        data.lastNewsImpact = tag.getIntOr("lastNewsImpact", 0);
+        data.lastNewsText = tag.getStringOr("lastNewsText", "");
+        data.lastNewsAt = tag.getLongOr("lastNewsAt", 0L);
+        ListTag feed = tag.getListOrEmpty("newsFeed");
         for (int i = 0; i < feed.size() && i < 20; i++) {
-            data.newsFeed.addLast(feed.getCompound(i).copy());
+            data.newsFeed.addLast(feed.getCompoundOrEmpty(i).copy());
         }
         if (data.newsFeed.isEmpty() && data.lastNewsText != null && !data.lastNewsText.isEmpty()) {
             CompoundTag item = new CompoundTag();
@@ -551,7 +574,7 @@ public final class StockMarketSavedData extends SavedData {
         data.loadWatchlist(tag);
         data.loadAudit(tag);
         data.loadPendingPayouts(tag);
-        for (long value : tag.getLongArray("indexHistory")) {
+        for (long value : tag.getLongArray("indexHistory").orElse(new long[0])) {
             if (value > 0L) {
                 data.indexHistory.add(value);
             }
@@ -567,65 +590,65 @@ public final class StockMarketSavedData extends SavedData {
     }
 
     private void loadDefs(CompoundTag tag, boolean migrateVol) {
-        ListTag list = tag.getList("defs", Tag.TAG_COMPOUND);
+        ListTag list = tag.getListOrEmpty("defs");
         for (int i = 0; i < list.size(); i++) {
-            CompoundTag entry = list.getCompound(i);
-            String symbol = entry.getString("symbol");
+            CompoundTag entry = list.getCompoundOrEmpty(i);
+            String symbol = entry.getStringOr("symbol", "");
             if (!StockMarket.isValidSymbol(symbol) || this.defs.containsKey(symbol)) {
                 continue;
             }
-            StockDef def = new StockDef(symbol, entry.getString("name"),
-                    entry.contains("nameKey") ? entry.getString("nameKey") : null,
-                    entry.getString("sector"),
-                    Math.max(1L, entry.getLong("base")),
-                    migrateVol ? VolatilityMigration.migrate(clampVolatility(entry.getDouble("vol")))
-                            : clampVolatility(entry.getDouble("vol")),
+            StockDef def = new StockDef(symbol, entry.getStringOr("name", ""),
+                    entry.contains("nameKey") ? entry.getStringOr("nameKey", "") : null,
+                    entry.getStringOr("sector", ""),
+                    Math.max(1L, entry.getLongOr("base", 1L)),
+                    migrateVol ? VolatilityMigration.migrate(clampVolatility(entry.getDoubleOr("vol", 0.0D)))
+                            : clampVolatility(entry.getDoubleOr("vol", 0.0D)),
                     loadDepth(entry));
-            def.enabled = !entry.contains("enabled") || entry.getBoolean("enabled");
-            def.halted = entry.getBoolean("halted");
+            def.enabled = !entry.contains("enabled") || entry.getBooleanOr("enabled", true);
+            def.halted = entry.getBooleanOr("halted", false);
             this.defs.put(symbol, def);
         }
     }
 
     private void loadQuotes(CompoundTag tag, boolean migrateVol) {
-        ListTag list = tag.getList("quotes", Tag.TAG_COMPOUND);
+        ListTag list = tag.getListOrEmpty("quotes");
         for (int i = 0; i < list.size(); i++) {
-            CompoundTag entry = list.getCompound(i);
-            String symbol = entry.getString("symbol");
+            CompoundTag entry = list.getCompoundOrEmpty(i);
+            String symbol = entry.getStringOr("symbol", "");
             if (!this.defs.containsKey(symbol)) {
                 continue;
             }
-            Quote quote = new Quote(Math.max(1L, entry.getLong("price")));
-            quote.prevPrice = Math.max(1L, entry.getLong("prev"));
-            quote.prevClose = Math.max(1L, entry.contains("prevClose") ? entry.getLong("prevClose") : quote.price);
-            quote.dayOpen = Math.max(1L, entry.contains("dayOpen") ? entry.getLong("dayOpen") : quote.price);
-            quote.dayHigh = Math.max(quote.price, entry.getLong("dayHigh"));
-            quote.dayLow = Math.max(1L, entry.contains("dayLow") ? entry.getLong("dayLow") : quote.price);
-            quote.volume = Math.max(0L, entry.getLong("volume"));
-            quote.newsBoost = migrateVol ? 0.0D : entry.getDouble("newsBoost");
-            quote.trend = entry.getDouble("trend");
-            quote.volCluster = entry.getDouble("volCluster");
+            Quote quote = new Quote(Math.max(1L, entry.getLongOr("price", 1L)));
+            quote.prevPrice = Math.max(1L, entry.getLongOr("prev", 1L));
+            quote.prevClose = Math.max(1L, entry.contains("prevClose") ? entry.getLongOr("prevClose", quote.price) : quote.price);
+            quote.dayOpen = Math.max(1L, entry.contains("dayOpen") ? entry.getLongOr("dayOpen", quote.price) : quote.price);
+            quote.dayHigh = Math.max(quote.price, entry.getLongOr("dayHigh", quote.price));
+            quote.dayLow = Math.max(1L, entry.contains("dayLow") ? entry.getLongOr("dayLow", quote.price) : quote.price);
+            quote.volume = Math.max(0L, entry.getLongOr("volume", 0L));
+            quote.newsBoost = migrateVol ? 0.0D : entry.getDoubleOr("newsBoost", 0.0D);
+            quote.trend = entry.getDoubleOr("trend", 0.0D);
+            quote.volCluster = entry.getDoubleOr("volCluster", 0.0D);
             // v3 字段：旧档缺失时 fair=price、exact=price、sigma=按标定后的个股波动、mu=0
-            quote.exact = entry.contains("exact") ? Math.max(1.0D, entry.getDouble("exact")) : quote.price;
-            quote.fairPrice = entry.contains("fair") ? Math.max(1.0D, entry.getDouble("fair")) : quote.price;
+            quote.exact = entry.contains("exact") ? Math.max(1.0D, entry.getDoubleOr("exact", quote.price)) : quote.price;
+            quote.fairPrice = entry.contains("fair") ? Math.max(1.0D, entry.getDoubleOr("fair", quote.price)) : quote.price;
             StockDef quoteDef = this.defs.get(symbol);
-            quote.sigma = entry.contains("sigma") ? Math.max(0.0D, entry.getDouble("sigma"))
+            quote.sigma = entry.contains("sigma") ? Math.max(0.0D, entry.getDoubleOr("sigma", 0.0D))
                     : (quoteDef == null ? 0.0D : quoteDef.volatility);
-            quote.mu = entry.contains("mu") ? entry.getDouble("mu") : 0.0D;
+            quote.mu = entry.contains("mu") ? entry.getDoubleOr("mu", 0.0D) : 0.0D;
             StockDef def = quoteDef;
-            boolean hasKline = entry.contains(KLINE_KEY, Tag.TAG_COMPOUND);
+            boolean hasKline = entry.getCompound(KLINE_KEY).isPresent();
             if (hasKline) {
-                loadKline(entry.getCompound(KLINE_KEY), quote);
+                loadKline(entry.getCompoundOrEmpty(KLINE_KEY), quote);
             } else {
                 // 2.2 及更早：单一 bars 列表，视为 1m；粗周期稍后从 1m 回填
-                ListTag bars = entry.getList("bars", Tag.TAG_COMPOUND);
+                ListTag bars = entry.getListOrEmpty("bars");
                 for (int j = 0; j < bars.size(); j++) {
-                    CompoundTag barTag = bars.getCompound(j);
-                    Bar bar = new Bar(barTag.getLong("t"), Math.max(1L, barTag.getLong("o")));
-                    bar.high = Math.max(bar.open, barTag.getLong("h"));
-                    bar.low = Math.max(1L, barTag.contains("l") ? barTag.getLong("l") : bar.open);
-                    bar.close = Math.max(1L, barTag.getLong("c"));
-                    bar.volume = Math.max(0L, barTag.getLong("v"));
+                    CompoundTag barTag = bars.getCompoundOrEmpty(j);
+                    Bar bar = new Bar(barTag.getLongOr("t", 0L), Math.max(1L, barTag.getLongOr("o", 1L)));
+                    bar.high = Math.max(bar.open, barTag.getLongOr("h", bar.open));
+                    bar.low = Math.max(1L, barTag.contains("l") ? barTag.getLongOr("l", bar.open) : bar.open);
+                    bar.close = Math.max(1L, barTag.getLongOr("c", bar.open));
+                    bar.volume = Math.max(0L, barTag.getLongOr("v", 0L));
                     quote.bars.add(bar);
                 }
             }
@@ -640,52 +663,54 @@ public final class StockMarketSavedData extends SavedData {
     }
 
     private void loadPositions(CompoundTag tag) {
-        ListTag list = tag.getList("positions", Tag.TAG_COMPOUND);
+        ListTag list = tag.getListOrEmpty("positions");
         for (int i = 0; i < list.size(); i++) {
-            CompoundTag entry = list.getCompound(i);
-            if (!entry.hasUUID("owner")) {
+            CompoundTag entry = list.getCompoundOrEmpty(i);
+            UUID owner = entry.read("owner", UUIDUtil.CODEC).orElse(null);
+            if (owner == null) {
                 continue;
             }
-            String symbol = entry.getString("symbol");
-            long quantity = Math.max(0L, entry.getLong("quantity"));
-            long shortQuantity = Math.max(0L, entry.getLong(entry.contains("shortQuantity") ? "shortQuantity" : "shortQty"));
+            String symbol = entry.getStringOr("symbol", "");
+            long quantity = Math.max(0L, entry.getLongOr("quantity", 0L));
+            long shortQuantity = Math.max(0L, entry.getLongOr(entry.contains("shortQuantity") ? "shortQuantity" : "shortQty", 0L));
             if (quantity <= 0L && shortQuantity <= 0L) {
                 continue;
             }
-            Position position = this.positions.computeIfAbsent(entry.getUUID("owner"), ignored -> new LinkedHashMap<>())
+            Position position = this.positions.computeIfAbsent(owner, ignored -> new LinkedHashMap<>())
                     .computeIfAbsent(symbol, ignored -> new Position());
             position.quantity = quantity;
-            position.locked = Math.max(0L, Math.min(quantity, entry.getLong("locked")));
-            position.cost = Math.max(0L, entry.getLong("cost"));
+            position.locked = Math.max(0L, Math.min(quantity, entry.getLongOr("locked", 0L)));
+            position.cost = Math.max(0L, entry.getLongOr("cost", 0L));
             position.shortQuantity = shortQuantity;
-            position.shortLocked = Math.max(0L, Math.min(shortQuantity, entry.getLong("shortLocked")));
-            position.shortProceeds = Math.max(0L, entry.getLong(entry.contains("shortProceeds") ? "shortProceeds" : "shortCost"));
-            position.shortMargin = Math.max(0L, entry.getLong("shortMargin"));
+            position.shortLocked = Math.max(0L, Math.min(shortQuantity, entry.getLongOr("shortLocked", 0L)));
+            position.shortProceeds = Math.max(0L, entry.getLongOr(entry.contains("shortProceeds") ? "shortProceeds" : "shortCost", 0L));
+            position.shortMargin = Math.max(0L, entry.getLongOr("shortMargin", 0L));
         }
     }
 
     private void loadOrders(CompoundTag tag) {
-        ListTag list = tag.getList("orders", Tag.TAG_COMPOUND);
+        ListTag list = tag.getListOrEmpty("orders");
         for (int i = 0; i < list.size(); i++) {
-            CompoundTag entry = list.getCompound(i);
-            if (!entry.hasUUID("owner")) {
+            CompoundTag entry = list.getCompoundOrEmpty(i);
+            UUID owner = entry.read("owner", UUIDUtil.CODEC).orElse(null);
+            if (owner == null) {
                 continue;
             }
             Order order = new Order();
-            order.id = entry.getLong("id");
-            order.owner = entry.getUUID("owner");
-            order.symbol = entry.getString("symbol");
-            order.buy = entry.getBoolean("buy");
-            order.action = parseAction(entry.getString("action"), order.buy, entry.getBoolean("short"));
-            order.price = Math.max(1L, entry.getLong("price"));
-            order.quantity = Math.max(0L, entry.getLong("quantity"));
-            order.filled = Math.max(0L, entry.getLong("filled"));
-            order.escrow = Math.max(0L, entry.getLong("escrow"));
-            order.traded = Math.max(0L, entry.getLong("traded"));
-            order.createdAt = entry.getLong("createdAt");
-            order.expireAt = entry.getLong("expireAt");
-            order.market = entry.getBoolean("market");
-            String rawState = entry.getString("state");
+            order.id = entry.getLongOr("id", 0L);
+            order.owner = owner;
+            order.symbol = entry.getStringOr("symbol", "");
+            order.buy = entry.getBooleanOr("buy", false);
+            order.action = parseAction(entry.getStringOr("action", ""), order.buy, entry.getBooleanOr("short", false));
+            order.price = Math.max(1L, entry.getLongOr("price", 1L));
+            order.quantity = Math.max(0L, entry.getLongOr("quantity", 0L));
+            order.filled = Math.max(0L, entry.getLongOr("filled", 0L));
+            order.escrow = Math.max(0L, entry.getLongOr("escrow", 0L));
+            order.traded = Math.max(0L, entry.getLongOr("traded", 0L));
+            order.createdAt = entry.getLongOr("createdAt", 0L);
+            order.expireAt = entry.getLongOr("expireAt", 0L);
+            order.market = entry.getBooleanOr("market", false);
+            String rawState = entry.getStringOr("state", "");
             if ("REFUND_PENDING".equals(rawState)) {
                 // 本地 2.0.1：退款失败待重试的单。现金类转入待补发；股数类直接解锁。
                 if (order.action == Order.Action.BUY || order.action == Order.Action.SHORT) {
@@ -699,7 +724,7 @@ public final class StockMarketSavedData extends SavedData {
                     }
                 }
                 order.escrow = 0L;
-                order.state = "EXPIRED".equals(entry.getString("refundTarget")) ? Order.State.EXPIRED : Order.State.CANCELLED;
+                order.state = "EXPIRED".equals(entry.getStringOr("refundTarget", "")) ? Order.State.EXPIRED : Order.State.CANCELLED;
             } else {
                 order.state = parseState(rawState);
             }
@@ -710,23 +735,24 @@ public final class StockMarketSavedData extends SavedData {
     }
 
     private void loadWatchlist(CompoundTag tag) {
-        ListTag list = tag.getList("watchlist", Tag.TAG_COMPOUND);
+        ListTag list = tag.getListOrEmpty("watchlist");
         for (int i = 0; i < list.size(); i++) {
-            CompoundTag entry = list.getCompound(i);
-            if (!entry.hasUUID("owner")) {
+            CompoundTag entry = list.getCompoundOrEmpty(i);
+            UUID owner = entry.read("owner", UUIDUtil.CODEC).orElse(null);
+            if (owner == null) {
                 continue;
             }
-            this.watchlist.computeIfAbsent(entry.getUUID("owner"), ignored -> new LinkedHashSet<>())
-                    .add(entry.getString("symbol"));
+            this.watchlist.computeIfAbsent(owner, ignored -> new LinkedHashSet<>())
+                    .add(entry.getStringOr("symbol", ""));
         }
     }
 
     private void loadAudit(CompoundTag tag) {
-        ListTag list = tag.getList("audit", Tag.TAG_COMPOUND);
+        ListTag list = tag.getListOrEmpty("audit");
         for (int i = 0; i < list.size(); i++) {
-            CompoundTag entry = list.getCompound(i);
-            this.audit.add(new AuditEntry(entry.getLong("time"), entry.getString("actor"),
-                    entry.getString("action"), entry.getString("detail")));
+            CompoundTag entry = list.getCompoundOrEmpty(i);
+            this.audit.add(new AuditEntry(entry.getLongOr("time", 0L), entry.getStringOr("actor", ""),
+                    entry.getStringOr("action", ""), entry.getStringOr("detail", "")));
         }
     }
 
@@ -734,27 +760,27 @@ public final class StockMarketSavedData extends SavedData {
         for (StockDef seed : StockMarket.SEED) {
             this.defs.computeIfAbsent(seed.symbol, ignored -> seed.copy());
         }
-        ListTag quoteList = tag.getList("quotes", Tag.TAG_COMPOUND);
+        ListTag quoteList = tag.getListOrEmpty("quotes");
         long now = System.currentTimeMillis() / 1000L;
         for (int i = 0; i < quoteList.size(); i++) {
-            CompoundTag entry = quoteList.getCompound(i);
-            String symbol = entry.getString("symbol");
+            CompoundTag entry = quoteList.getCompoundOrEmpty(i);
+            String symbol = entry.getStringOr("symbol", "");
             StockDef def = this.defs.get(symbol);
             if (def == null) {
                 continue;
             }
             Quote quote = this.quotes.get(symbol);
             if (quote == null) {
-                quote = new Quote(Math.max(1L, entry.getLong("price")));
+                quote = new Quote(Math.max(1L, entry.getLongOr("price", 1L)));
                 this.quotes.put(symbol, quote);
             }
-            quote.price = Math.max(1L, entry.getLong("price"));
-            quote.prevPrice = Math.max(1L, entry.getLong("previous"));
+            quote.price = Math.max(1L, entry.getLongOr("price", 1L));
+            quote.prevPrice = Math.max(1L, entry.getLongOr("previous", 1L));
             quote.prevClose = quote.prevPrice;
             quote.dayOpen = quote.price;
             quote.dayHigh = Math.max(quote.price, quote.prevPrice);
             quote.dayLow = Math.min(quote.price, quote.prevPrice);
-            long[] history = entry.getLongArray("history");
+            long[] history = entry.getLongArray("history").orElse(new long[0]);
             if (history.length > 0) {
                 quote.bars.clear();
                 for (int j = 0; j < history.length; j++) {
@@ -793,11 +819,12 @@ public final class StockMarketSavedData extends SavedData {
     }
 
     private void loadPendingPayouts(CompoundTag tag) {
-        ListTag list = tag.getList("pendingPayouts", Tag.TAG_COMPOUND);
+        ListTag list = tag.getListOrEmpty("pendingPayouts");
         for (int i = 0; i < list.size(); i++) {
-            CompoundTag entry = list.getCompound(i);
-            if (entry.hasUUID("owner")) {
-                addPendingPayout(entry.getUUID("owner"), entry.getLong("amount"));
+            CompoundTag entry = list.getCompoundOrEmpty(i);
+            UUID owner = entry.read("owner", UUIDUtil.CODEC).orElse(null);
+            if (owner != null) {
+                addPendingPayout(owner, entry.getLongOr("amount", 0L));
             }
         }
     }
@@ -805,9 +832,9 @@ public final class StockMarketSavedData extends SavedData {
     /** zip 2.2 存 depth；本地 2.0.x 存 float（流通盘 = depth × 200）。 */
     private static long loadDepth(CompoundTag entry) {
         if (entry.contains("depth")) {
-            return Math.max(1L, entry.getLong("depth"));
+            return Math.max(1L, entry.getLongOr("depth", 1L));
         }
-        return Math.max(1L, entry.getLong("float") / 200L);
+        return Math.max(1L, entry.getLongOr("float", 200L) / 200L);
     }
 
     private static Order.Action parseAction(String raw, boolean fallbackBuy, boolean legacyShort) {
@@ -830,7 +857,6 @@ public final class StockMarketSavedData extends SavedData {
         return Math.max(0.002D, Math.min(0.35D, value));
     }
 
-    @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         tag.putInt("dataVersion", DATA_VERSION);
         tag.putString("format", FORMAT);
@@ -838,7 +864,7 @@ public final class StockMarketSavedData extends SavedData {
         for (Map.Entry<UUID, Long> payout : this.pendingPayouts.entrySet()) {
             if (payout.getValue() > 0L) {
                 CompoundTag out = new CompoundTag();
-                out.putUUID("owner", payout.getKey());
+                out.store("owner", UUIDUtil.CODEC, payout.getKey());
                 out.putLong("amount", payout.getValue());
                 payoutList.add(out);
             }
@@ -911,7 +937,7 @@ public final class StockMarketSavedData extends SavedData {
                     continue;
                 }
                 CompoundTag out = new CompoundTag();
-                out.putUUID("owner", owner.getKey());
+                out.store("owner", UUIDUtil.CODEC, owner.getKey());
                 out.putString("symbol", entry.getKey());
                 out.putLong("quantity", position.quantity);
                 out.putLong("locked", Math.min(position.locked, position.quantity));
@@ -929,7 +955,7 @@ public final class StockMarketSavedData extends SavedData {
         for (Order order : this.orders) {
             CompoundTag out = new CompoundTag();
             out.putLong("id", order.id);
-            out.putUUID("owner", order.owner);
+            out.store("owner", UUIDUtil.CODEC, order.owner);
             out.putString("symbol", order.symbol);
             out.putBoolean("buy", order.buy);
             out.putString("action", order.action.name());
@@ -950,7 +976,7 @@ public final class StockMarketSavedData extends SavedData {
         for (Map.Entry<UUID, LinkedHashSet<String>> entry : this.watchlist.entrySet()) {
             for (String symbol : entry.getValue()) {
                 CompoundTag out = new CompoundTag();
-                out.putUUID("owner", entry.getKey());
+                out.store("owner", UUIDUtil.CODEC, entry.getKey());
                 out.putString("symbol", symbol);
                 watchList.add(out);
             }

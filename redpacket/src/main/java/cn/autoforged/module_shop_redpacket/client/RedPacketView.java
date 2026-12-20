@@ -2,7 +2,6 @@ package cn.autoforged.module_shop_redpacket.client;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 
 /** 详情回包（CompoundTag）的只读小工具：状态、已领合计、时长文字。页面右栏的小卡与详情弹窗共用。 */
@@ -13,35 +12,35 @@ final class RedPacketView {
     }
 
     static Status status(CompoundTag t) {
-        if (t.getLong("refunded") > 0L) {
+        if (t.getLongOr("refunded", 0L) > 0L) {
             return Status.EXPIRED;
         }
-        if (t.getBoolean("finished")) {
+        if (t.getBooleanOr("finished", false)) {
             return Status.DONE;
         }
-        return t.getLong("expiresAt") <= t.getLong("now") ? Status.EXPIRED : Status.ACTIVE;
+        return t.getLongOr("expiresAt", 0L) <= t.getLongOr("now", 0L) ? Status.EXPIRED : Status.ACTIVE;
     }
 
     static long claimed(CompoundTag t) {
-        ListTag list = t.getList("claims", Tag.TAG_COMPOUND);
+        ListTag list = t.getListOrEmpty("claims");
         long sum = 0L;
         for (int i = 0; i < list.size(); i++) {
-            sum += list.getCompound(i).getLong("amount");
+            sum += list.getCompoundOrEmpty(i).getLongOr("amount", 0L);
         }
         return sum;
     }
 
     static int claimCount(CompoundTag t) {
-        return t.getList("claims", Tag.TAG_COMPOUND).size();
+        return t.getListOrEmpty("claims").size();
     }
 
     static String greeting(CompoundTag t) {
-        String g = t.getString("greeting");
+        String g = t.getStringOr("greeting", "");
         return g.isEmpty() ? Component.translatable("msg.module_shop_redpacket.default_greeting").getString() : g;
     }
 
     static String modeName(CompoundTag t) {
-        return Component.translatable(t.getBoolean("lucky")
+        return Component.translatable(t.getBooleanOr("lucky", false)
                 ? "gui.module_shop_redpacket.mode_lucky_short" : "gui.module_shop_redpacket.mode_even_short").getString();
     }
 

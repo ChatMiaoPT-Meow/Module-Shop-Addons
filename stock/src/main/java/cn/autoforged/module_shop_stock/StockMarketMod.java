@@ -24,7 +24,7 @@ public class StockMarketMod {
 
     public StockMarketMod(IEventBus modBus, ModContainer container) {
         checkApiVersion();
-        container.registerConfig(ModConfig.Type.SERVER, StockMarketConfig.SPEC);
+        container.registerConfig(ModConfig.Type.SYNCED, StockMarketConfig.SPEC, MODID + "-server.toml");
         modBus.addListener(StockMarketNetwork::register);
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> MarketEngine.tick(event.getServer()));
         NeoForge.EVENT_BUS.addListener((ServerAboutToStartEvent event) -> StockSeeder.backupLegacy(event.getServer()));
@@ -34,7 +34,7 @@ public class StockMarketMod {
             NewsEngine.reset();
             StockServer.clearSubscribers();
         });
-        if (FMLEnvironment.dist == Dist.CLIENT) {
+        if (FMLEnvironment.getDist() == Dist.CLIENT) {
             cn.autoforged.module_shop_stock.client.StockMarketClient.init(modBus);
         }
     }

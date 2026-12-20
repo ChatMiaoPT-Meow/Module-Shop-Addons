@@ -74,7 +74,7 @@ public final class AdminView implements StockView {
         SkiaTextField field = new SkiaTextField(host.screen(), host.font(), maxLength)
                 .placeholder(placeholder).fontSize(V2.FS_S);
         if (digits) {
-            field.editBox().setFilter(text -> text.chars().allMatch(Character::isDigit));
+            field.filteredBox().setFilter(text -> text.chars().allMatch(Character::isDigit));
         }
         host.registerInput(field.editBox());
         return field;
@@ -501,12 +501,22 @@ public final class AdminView implements StockView {
 
     @Override
     public boolean mouseScrolled(AddonFrame f, double mx, double my, double amount) {
-        boolean page = net.minecraft.client.gui.screens.Screen.hasShiftDown();
+        boolean page = net.minecraft.client.Minecraft.getInstance().hasShiftDown();
         if (this.mode == Mode.LIST) {
             return STOCKS.wheel(mx, my, amount, page);
         }
         if (this.mode == Mode.AUDIT) {
             return AUDIT.wheel(mx, my, amount, page);
+        }
+        return false;
+    }
+
+    @Override
+    public boolean isInputFocused() {
+        for (SkiaTextField field : visibleFields()) {
+            if (field != null && field.isFocused()) {
+                return true;
+            }
         }
         return false;
     }
