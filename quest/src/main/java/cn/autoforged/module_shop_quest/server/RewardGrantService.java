@@ -70,7 +70,7 @@ public final class RewardGrantService {
             List<ItemStack> stacks = QuestDataConfig.materializeItems(reward, player.registryAccess());
 
             if (money > 0L || !stacks.isEmpty()) {
-                ApiResult<Void> apiRes = ModuleShopApi.reward().grantOnce(
+                ApiResult<Void> apiRes = ModuleShopApi.reward().grantOnceActive(
                         player.getUUID(),
                         requestId,
                         stacks,
@@ -88,19 +88,19 @@ public final class RewardGrantService {
                 }
 
                 if (apiRes.code() == ApiErrorCode.DUPLICATE_REQUEST) {
-                    // §13.3：商店已发过该单据但本附属上次未落盘，补记积分与已领标记，绝不再发星币
+                    // §13.3：商店已发过该单据但本附属上次未落盘，补记积分与已领标记，绝不再发货币
                     if (points > 0L) {
                         profile.seasonPoints = safeAddPoints(profile.seasonPoints, points);
                     }
                     profile.markClaimed(requestId);
                     data.setDirty();
-                    QuestMod.LOGGER.warn("[{}] 检测到 grantOnce DUPLICATE_REQUEST，已按 §13.3 补记积分({})并对齐已领表：{}",
+                    QuestMod.LOGGER.warn("[{}] 检测到 grantOnceActive DUPLICATE_REQUEST，已按 §13.3 补记积分({})并对齐已领表：{}",
                             QuestMod.MODID, points, requestId);
                     return Outcome.success(0L, points, 0);
                 }
 
                 profile.releaseInFlight(requestId);
-                QuestMod.LOGGER.warn("[{}] grantOnce 失败 code={} msg={} key={}",
+                QuestMod.LOGGER.warn("[{}] grantOnceActive 失败 code={} msg={} key={}",
                         QuestMod.MODID, apiRes.code(), apiRes.message(), requestId);
                 return Outcome.fail(mapApiError(apiRes.code()));
             }

@@ -1,5 +1,6 @@
 package cn.autoforged.module_shop_quest.server;
 
+import cn.autoforged.module_shop.api.ModuleShopApi;
 import cn.autoforged.module_shop_quest.config.ConfigModels.SeasonPassConfig;
 import cn.autoforged.module_shop_quest.config.QuestDataConfig;
 import cn.autoforged.module_shop_quest.data.QuestSavedData;
@@ -34,6 +35,8 @@ import net.minecraft.world.item.ItemStack;
  *     <li>{@code /quest admin setreward <level> <free|premium> <starcoins> <useHeldItem>} — 手持物品一键写入指定等级奖励并热生效</li>
  *     <li>{@code /quest admin setcurve <maxLevel> <basePoints> <stepEvery> <stepIncrement>} — 游戏内一键调整满级上限与积分梯度公式</li>
  *     <li>{@code /quest admin setunlockcost <starcoins> <bonusPoints>} — 游戏内一键调整星币解锁付费线价格与附赠积分</li>
+ *     <li>{@code /quest admin setduration <weeks>} — 调整当前赛季持续周数（1..52）并即时重算剩余时间</li>
+ *     <li>{@code /quest admin setgracedays <days>} — 调整赛季结束后的领奖宽限天数（0..30）</li>
  *     <li>{@code /quest admin points <add|set> <player> <amount>} — 增设玩家通行证积分</li>
  *     <li>{@code /quest admin unlockpass <player> <unlocked>} — 为指定玩家解锁/重置进阶线</li>
  *     <li>{@code /quest admin reset <player> <daily|weekly|online>} — 重置玩家当日/当周任务或在线时长</li>
@@ -115,6 +118,16 @@ public final class QuestCommands {
                                                         ctx.getSource(),
                                                         LongArgumentType.getLong(ctx, "starcoins"),
                                                         LongArgumentType.getLong(ctx, "bonusPoints"))))))
+                        .then(Commands.literal("setduration")
+                                .then(Commands.argument("weeks", IntegerArgumentType.integer(1, 52))
+                                        .executes(ctx -> updateSeasonDurationInGame(
+                                                ctx.getSource(),
+                                                IntegerArgumentType.getInteger(ctx, "weeks")))))
+                        .then(Commands.literal("setgracedays")
+                                .then(Commands.argument("days", IntegerArgumentType.integer(0, 30))
+                                        .executes(ctx -> updateGraceDaysInGame(
+                                                ctx.getSource(),
+                                                IntegerArgumentType.getInteger(ctx, "days")))))
                         .then(Commands.literal("reset")
                                 .then(Commands.argument("player", EntityArgument.player())
                                         .then(Commands.argument("scope", StringArgumentType.word())
@@ -161,15 +174,22 @@ public final class QuestCommands {
         return 1;
     }
 
+    private static String activeCurrencyName() {
+        String name = ModuleShopApi.economy().activeCurrency().displayName();
+        return (name == null || name.isBlank()) ? "星币" : name;
+    }
+
     private static int executeReload(CommandSourceStack source) {
         List<String> warnings = new ArrayList<>();
         QuestManager.reloadAllConfigs(source.getServer(), warnings);
         SeasonPassConfig pass = QuestDataConfig.seasonPass();
+        String curName = activeCurrencyName();
         source.sendSuccess(() -> Component.literal(String.format(
-                "[星途纪行] 配置热重载成功！赛季=%s（共 %d 级，进阶解锁=%d 星币），每日池=%d 条，每周池=%d 条。",
+                "[星途纪行] 配置热重载成功！赛季=%s（共 %d 级，进阶解锁=%d %s），每日池=%d 条，每周池=%d 条。",
                 pass.seasonId,
                 pass.resolvedLevels().size(),
                 pass.premiumTrack != null ? pass.premiumTrack.unlockStarCoinCost : 0L,
+                curName,
                 QuestDataConfig.questPools().dailyPool.size(),
                 QuestDataConfig.questPools().weeklyPool.size()
         )).withStyle(ChatFormatting.GREEN), true);
@@ -225,9 +245,10 @@ public final class QuestCommands {
             QuestDataConfig.updatePassLevelRewardAndSave(
                     level, premium, starcoins, held, source.getServer().registryAccess());
             QuestManager.reloadAllConfigs(source.getServer(), new ArrayList<>());
+            String curName = activeCurrencyName();
             source.sendSuccess(() -> Component.literal(String.format(
-                    "[星途纪行] 已写入并热生效通行证 Lv.%d [%s] 奖励：%d 星币%s。",
-                    level, premium ? "星币进阶线" : "免费基础线", starcoins,
+                    "[星途纪行] 已写入并热生效通行证 Lv.%d [%s] 奖励：%d %s%s。",
+                    level, premium ? "付费进阶线" : "免费基础线", starcoins, curName,
                     useHeldItem ? " + 主手物品模板" : ""
             )).withStyle(ChatFormatting.GREEN), true);
             return 1;
@@ -267,13 +288,56 @@ public final class QuestCommands {
             cfg.premiumTrack.unlockBonusPoints = bonusPoints;
             saveSeasonPassJson(cfg);
             QuestManager.reloadAllConfigs(source.getServer(), new ArrayList<>());
+            String curName = activeCurrencyName();
             source.sendSuccess(() -> Component.literal(String.format(
-                    "[星途纪行] 付费积分线解锁规则已热更新：消耗 %d 星币，解锁立得 +%d 积分。",
-                    starcoins, bonusPoints
+                    "[星途纪行] 付费积分线解锁规则已热更新：消耗 %d %s，解锁立得 +%d 积分。",
+                    starcoins, curName, bonusPoints
             )).withStyle(ChatFormatting.GREEN), true);
             return 1;
         } catch (Exception e) {
             source.sendFailure(Component.literal("保存解锁价格失败：" + e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int updateSeasonDurationInGame(CommandSourceStack source, int weeks) {
+        int clamped = Math.max(1, Math.min(52, weeks));
+        try {
+            SeasonPassConfig cfg = QuestDataConfig.seasonPass();
+            cfg.durationWeeks = clamped;
+            saveSeasonPassJson(cfg);
+            QuestManager.reloadAllConfigs(source.getServer(), new ArrayList<>());
+            QuestSavedData data = QuestSavedData.get(source.getServer());
+            long remainSec = Math.max(0L, data.seasonEndEpochSec() - Instant.now().getEpochSecond());
+            long remainDays = remainSec / 86400L;
+            long remainHours = (remainSec % 86400L) / 3600L;
+            source.sendSuccess(() -> Component.translatable(
+                    "msg.module_shop_quest.set_duration_ok",
+                    clamped, clamped * 7, remainDays, remainHours
+            ).withStyle(ChatFormatting.GREEN), true);
+            return 1;
+        } catch (Exception e) {
+            source.sendFailure(Component.translatable("msg.module_shop_quest.save_season_failed",
+                    e.getMessage() != null ? e.getMessage() : e.toString()));
+            return 0;
+        }
+    }
+
+    private static int updateGraceDaysInGame(CommandSourceStack source, int days) {
+        int clamped = Math.max(0, Math.min(30, days));
+        try {
+            SeasonPassConfig cfg = QuestDataConfig.seasonPass();
+            cfg.graceClaimDaysAfterEnd = clamped;
+            saveSeasonPassJson(cfg);
+            QuestManager.reloadAllConfigs(source.getServer(), new ArrayList<>());
+            source.sendSuccess(() -> Component.translatable(
+                    "msg.module_shop_quest.set_grace_days_ok",
+                    clamped
+            ).withStyle(ChatFormatting.GREEN), true);
+            return 1;
+        } catch (Exception e) {
+            source.sendFailure(Component.translatable("msg.module_shop_quest.save_season_failed",
+                    e.getMessage() != null ? e.getMessage() : e.toString()));
             return 0;
         }
     }
