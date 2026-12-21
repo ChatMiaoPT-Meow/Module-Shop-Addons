@@ -116,5 +116,15 @@
   "msg.module_shop_quest.submit_completed": "物品提交成功，任务已完成！",
   "msg.module_shop_quest.not_submit_quest": "该任务不是提交物品类型",
   "msg.module_shop_quest.already_completed": "该任务已完成",
-  "msg.module_shop_quest.network_error": "网络数据包解析失败，请稍后重试"
+  "msg.module_shop_quest.network_error": "网络数据包解析失败，请稍后重试",
+  "gui.module_shop_quest.admin_duration_weeks": "赛季持续周数",
+  "gui.module_shop_quest.admin_grace_days": "领奖宽限天数",
+  "gui.module_shop_quest.unit_weeks": "周",
+  "gui.module_shop_quest.unit_days": "天",
+  "gui.module_shop_quest.admin_season_duration_hint": "→ 本季共 %s 天 · 换季后补领宽限 %s 天",
+  "gui.module_shop_quest.admin_apply_season_cycle": "保存并应用赛季周期（实时同步全服）",
+  "gui.module_shop_quest.admin_apply_season_cycle_short": "保存赛季周期",
+  "msg.module_shop_quest.set_duration_ok": "[星途纪行] 已更新赛季持续周数为 %s 周（共 %s 天），当前剩余 %s 天 %s 小时，已同步全服！",
+  "msg.module_shop_quest.set_grace_days_ok": "[星途纪行] 已更新赛季结束领奖宽限期为 %s 天并热生效！",
+  "msg.module_shop_quest.save_season_failed": "保存赛季周期配置失败：%s"
 }

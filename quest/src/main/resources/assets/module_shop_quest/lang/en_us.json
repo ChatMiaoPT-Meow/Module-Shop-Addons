@@ -116,5 +116,15 @@
   "msg.module_shop_quest.submit_completed": "All required items submitted! Quest complete!",
   "msg.module_shop_quest.not_submit_quest": "This quest does not accept item submissions",
   "msg.module_shop_quest.already_completed": "This quest is already completed",
-  "msg.module_shop_quest.network_error": "Network packet error, please retry"
+  "msg.module_shop_quest.network_error": "Network packet error, please retry",
+  "gui.module_shop_quest.admin_duration_weeks": "Season Duration",
+  "gui.module_shop_quest.admin_grace_days": "Grace Claim Days",
+  "gui.module_shop_quest.unit_weeks": "wk",
+  "gui.module_shop_quest.unit_days": "d",
+  "gui.module_shop_quest.admin_season_duration_hint": "-> %s days total · %s day grace claim after end",
+  "gui.module_shop_quest.admin_apply_season_cycle": "Save & Apply Season Cycle (Sync All)",
+  "gui.module_shop_quest.admin_apply_season_cycle_short": "Apply Cycle",
+  "msg.module_shop_quest.set_duration_ok": "[Quest] Season duration updated to %s weeks (%s days), %sd %sh remaining, synced!",
+  "msg.module_shop_quest.set_grace_days_ok": "[Quest] Season end grace claim period updated to %s days!",
+  "msg.module_shop_quest.save_season_failed": "Failed to save season cycle config: %s"
 }

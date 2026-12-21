@@ -54,7 +54,9 @@ public final class QuestAdminView {
     private static final int MAX_TARGET_ROWS = 10;
     private static final int TARGET_ID_BASE = 10;
     private static final int TARGET_CNT_BASE = 20;
-    private static final int FIELD_POOL_SIZE = 30;
+    private static final int DURATION_WEEKS_IDX = 30;
+    private static final int GRACE_DAYS_IDX = 31;
+    private static final int FIELD_POOL_SIZE = 32;
 
     private static final QuestTaskType[] SHOP_ACTIONS = {
             QuestTaskType.SHOP_SIGN_IN, QuestTaskType.SHOP_BUY_ANY, QuestTaskType.SHOP_BUY_DAILY,
@@ -817,6 +819,10 @@ public final class QuestAdminView {
                     prem.deluxeOriginalStarCoinCost = parseLongBlankZero(v, prem.deluxeOriginalStarCoinCost, 0L, 99999999L));
             setFieldSilently(8, String.valueOf(prem.deluxeExtraReward.money), "680", v ->
                     prem.deluxeExtraReward.money = parseLongBlankZero(v, prem.deluxeExtraReward.money, 0L, 99999999L));
+            setFieldSilently(DURATION_WEEKS_IDX, String.valueOf(pass.durationWeeks), "8", v ->
+                    pass.durationWeeks = parseIntClamp(v, pass.durationWeeks, 1, 52));
+            setFieldSilently(GRACE_DAYS_IDX, String.valueOf(pass.graceClaimDaysAfterEnd), "7", v ->
+                    pass.graceClaimDaysAfterEnd = parseIntClamp(v, pass.graceClaimDaysAfterEnd, 0, 30));
         }
 
         String curName = activeCurrencyName(f);
@@ -866,6 +872,62 @@ public final class QuestAdminView {
         ly += renderDirectInputRow(c, used, "买 1 级价格", 3, curName, x + 10.0F, ly, leftInnerW, leftClipMin, leftClipMax, mx, my, dt,
                 () -> { rule.buyLevelStarCoinCost = Math.max(1L, rule.buyLevelStarCoinCost - 25L); updateFieldValueAndModel(3, String.valueOf(rule.buyLevelStarCoinCost)); },
                 () -> { rule.buyLevelStarCoinCost += 25L; updateFieldValueAndModel(3, String.valueOf(rule.buyLevelStarCoinCost)); }) + 4.0F;
+
+        Draw.hairline(c, x + 10.0F, ly, leftInnerW, ShopTheme.borderDim());
+        ly += 7.0F;
+
+        ly += renderDirectInputRow(c, used,
+                Component.translatable("gui.module_shop_quest.admin_duration_weeks").getString(),
+                DURATION_WEEKS_IDX,
+                Component.translatable("gui.module_shop_quest.unit_weeks").getString(),
+                x + 10.0F, ly, leftInnerW, leftClipMin, leftClipMax, mx, my, dt,
+                () -> {
+                    pass.durationWeeks = Math.max(1, pass.durationWeeks - 1);
+                    updateFieldValueAndModel(DURATION_WEEKS_IDX, String.valueOf(pass.durationWeeks));
+                },
+                () -> {
+                    pass.durationWeeks = Math.min(52, pass.durationWeeks + 1);
+                    updateFieldValueAndModel(DURATION_WEEKS_IDX, String.valueOf(pass.durationWeeks));
+                }) + 1.0F;
+
+        ly += renderDirectInputRow(c, used,
+                Component.translatable("gui.module_shop_quest.admin_grace_days").getString(),
+                GRACE_DAYS_IDX,
+                Component.translatable("gui.module_shop_quest.unit_days").getString(),
+                x + 10.0F, ly, leftInnerW, leftClipMin, leftClipMax, mx, my, dt,
+                () -> {
+                    pass.graceClaimDaysAfterEnd = Math.max(0, pass.graceClaimDaysAfterEnd - 1);
+                    updateFieldValueAndModel(GRACE_DAYS_IDX, String.valueOf(pass.graceClaimDaysAfterEnd));
+                },
+                () -> {
+                    pass.graceClaimDaysAfterEnd = Math.min(30, pass.graceClaimDaysAfterEnd + 1);
+                    updateFieldValueAndModel(GRACE_DAYS_IDX, String.valueOf(pass.graceClaimDaysAfterEnd));
+                }) + 1.0F;
+
+        V2.text(c, Component.translatable("gui.module_shop_quest.admin_season_duration_hint",
+                        pass.durationWeeks * 7, pass.graceClaimDaysAfterEnd).getString(),
+                5.5F, ShopTheme.accent(), x + 10.0F, ly + 5.0F, leftInnerW, Text.Align.LEFT);
+        ly += 15.0F;
+
+        String applyCycleLbl = Component.translatable(leftInnerW < 150.0F
+                ? "gui.module_shop_quest.admin_apply_season_cycle_short"
+                : "gui.module_shop_quest.admin_apply_season_cycle").getString();
+        boolean overApplyCycle = my >= leftClipMin && my < leftClipMax && inRect(mx, my, x + 10.0F, ly, leftInnerW, 18.0F);
+        drawChip(c, applyCycleLbl, x + 10.0F, ly, leftInnerW, 18.0F, false, overApplyCycle);
+        hitClipped(x + 10.0F, ly, leftInnerW, 18.0F, leftClipMin, leftClipMax, () -> {
+            pass.durationWeeks = Math.max(1, Math.min(52, pass.durationWeeks));
+            pass.graceClaimDaysAfterEnd = Math.max(0, Math.min(30, pass.graceClaimDaysAfterEnd));
+            syncAllQuestLegacyFields();
+            dirty = false;
+            QuestClient.sendSaveAdminConfig(
+                    QuestClientState.editPass(),
+                    QuestClientState.editPools(),
+                    QuestClientState.editOnline(),
+                    false
+            );
+            QuestClient.playClickSound(1.12F);
+        });
+        ly += 23.0F;
 
         Draw.hairline(c, x + 10.0F, ly, leftInnerW, ShopTheme.borderDim());
         ly += 8.0F;
@@ -2602,7 +2664,7 @@ public final class QuestAdminView {
         if (focusedIdx >= 0) {
             if (focusedIdx >= TARGET_ID_BASE && focusedIdx < TARGET_CNT_BASE) {
                 editingTargetRowIdx = focusedIdx - TARGET_ID_BASE;
-            } else if (focusedIdx >= TARGET_CNT_BASE && focusedIdx < FIELD_POOL_SIZE) {
+            } else if (focusedIdx >= TARGET_CNT_BASE && focusedIdx < TARGET_CNT_BASE + MAX_TARGET_ROWS) {
                 editingTargetRowIdx = focusedIdx - TARGET_CNT_BASE;
             }
             return true;

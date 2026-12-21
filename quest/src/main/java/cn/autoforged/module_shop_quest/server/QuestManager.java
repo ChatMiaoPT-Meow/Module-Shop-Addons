@@ -76,9 +76,9 @@ public final class QuestManager {
 
         data.updateCurrentSeasonSnapshot(passCfg);
 
-        // 若赛季持续周数在热重载中被延长，同步更新结束时间（§6.3 允许延长当前赛季）
+        // 若赛季持续周数在热重载或管理后台中被调整（延长或缩短），即时重算并同步结束时间
         long configuredEnd = data.seasonStartEpochSec() + (long) passCfg.durationWeeks * 7L * 86400L;
-        if (configuredEnd > data.seasonEndEpochSec()) {
+        if (configuredEnd != data.seasonEndEpochSec()) {
             data.updateSeasonWindow(passCfg.seasonId, data.seasonStartEpochSec(), configuredEnd);
         }
     }
