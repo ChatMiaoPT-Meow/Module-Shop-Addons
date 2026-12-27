@@ -74,6 +74,24 @@ public final class MobDropClientState {
     private MobDropClientState() {
     }
 
+    /** 退出世界/切服时清理全部客户端缓存与草稿，防止串显上一台服务器数据。 */
+    public static void reset() {
+        received = false;
+        isAdmin = false;
+        currencyName = "星币";
+        starCurrencyName = "星币";
+        config = MobDropConfigData.createDefault();
+        stats = new PlayerDropStats();
+        activeTab = 0;
+        searchQuery = "";
+        noticeText = "";
+        noticeOk = true;
+        noticeTimeMs = 0L;
+        clearRuleForm();
+        loadDraftFromConfig();
+        loadDeathDraftFromConfig();
+    }
+
     public static void applySnapshot(CompoundTag tag) {
         if (tag == null) {
             return;

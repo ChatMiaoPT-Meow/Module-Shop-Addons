@@ -125,5 +125,14 @@
   "msg.module_shop_mobdrop.death_pvp_gain": "你击败了 %s，缴获战利品 %s %s！",
   "msg.module_shop_mobdrop.cmd_stats": "【讨伐战绩】今日赏金：%s %s（%s 杀）｜累计赏金：%s %s（%s 杀）｜单次最高：%s %s",
   "msg.module_shop_mobdrop.cmd_status": "【讨伐悬赏】总开关：%s｜防刷：%s（刷怪笼:%s 假人:%s 直杀:%s 区域递减:%s）｜合批：%ss｜悬赏数：%s",
-  "msg.module_shop_mobdrop.cmd_death_status": "【阵亡掉落】开关：%s｜规则：%s｜保护底线：%s %s｜跟随死亡不掉落：%s｜仅PvP：%s｜战利品归属：%s｜连死保护：%ss"
+  "msg.module_shop_mobdrop.cmd_death_status": "【阵亡掉落】开关：%s｜规则：%s｜保护底线：%s %s｜跟随死亡不掉落：%s｜仅PvP：%s｜战利品归属：%s｜连死保护：%ss",
+  "widget.module_shop_mobdrop.bounty": "讨伐悬赏",
+  "widget.module_shop_mobdrop.bounty.tip": "今日赏金：%s（%s 杀）｜累计：%s｜点击打开悬赏图鉴",
+  "widget.module_shop_mobdrop.bounty.tip_sync": "正在同步讨伐战绩...",
+  "widget.module_shop_mobdrop.syncing": "同步中",
+  "widget.module_shop_mobdrop.today_kills_fmt": "今日讨伐 %s 只",
+  "widget.module_shop_mobdrop.death_drop_short": "阵亡 %s",
+  "widget.module_shop_mobdrop.rule_count_label": "悬赏条目",
+  "widget.module_shop_mobdrop.action_open": "打开讨伐悬赏",
+  "widget.module_shop_mobdrop.action_refresh": "刷新战绩"
 }

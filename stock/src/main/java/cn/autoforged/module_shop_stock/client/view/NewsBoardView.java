@@ -65,7 +65,7 @@ public final class NewsBoardView implements StockView {
 
     @Override
     public void toolbar(Canvas c, AddonFrame f, float x, float y, float w) {
-        float cy = y + V2.BAR / 2.0F;
+        float cy = y + V2.CTRL * 0.5F;
         int good = 0;
         int bad = 0;
         for (StockMarketState.News n : StockMarketState.NEWS_FEED) {
@@ -77,10 +77,9 @@ public final class NewsBoardView implements StockView {
         }
         String[] labels = {tr("gui.stock.v2.scope.all") + " " + StockMarketState.NEWS_FEED.size(),
                 tr("gui.stock.v2.news.good") + " " + good, tr("gui.stock.v2.news.bad") + " " + bad};
-        this.scopeY = cy - V2.CTRL / 2.0F;
+        this.scopeY = y;
         this.scopeRects = V2.segmented(c, labels, scope, x, this.scopeY, null);
-        float[] last = this.scopeRects[this.scopeRects.length - 1];
-        float rx = last[0] + last[1] + 10.0F;
+        float rx = V2.segmentedRight(this.scopeRects) + ShopTheme.GAP;
         if (x + w - rx > 80.0F) {
             V2.text(c, tr("gui.stock.v2.news.note"), V2.FS_XS, ShopTheme.text3(), rx, cy, x + w - rx,
                     Text.Align.RIGHT);
@@ -95,10 +94,11 @@ public final class NewsBoardView implements StockView {
             StockMarketState.requestBoard();
         }
         this.shown = filtered();
+        float gap = ShopTheme.STAGE_PAD;
         float bw = b.w() >= 640.0F ? 250.0F : 180.0F;
-        float nw = b.w() - bw;
+        float nw = Math.max(40.0F, b.w() - bw - gap);
         drawNews(c, b, b.x(), b.y(), nw, b.h());
-        drawBoard(c, b, b.x() + nw, b.y(), bw, b.h());
+        drawBoard(c, b, b.x() + nw + gap, b.y(), bw, b.h());
     }
 
     @Override
@@ -114,6 +114,7 @@ public final class NewsBoardView implements StockView {
     // ------------------------------------------------------------------ 新闻
 
     private void drawNews(Canvas c, AddonFrame f, float x, float y, float w, float h) {
+        Ui.card(c, x, y, w, h);
         boolean withToday = w >= 380.0F;
         List<String> ids = new ArrayList<>();
         List<String> heads = new ArrayList<>();
@@ -159,7 +160,8 @@ public final class NewsBoardView implements StockView {
             StockMarketState.Def def = StockMarketState.def(n.symbol());
             StockMarketState.Quote q = StockMarketState.quote(n.symbol());
             float cy = ry + V2.ROW / 2.0F;
-            int trend = n.impact() > 0 ? ShopTheme.red() : n.impact() < 0 ? ShopTheme.green() : ShopTheme.text3();
+            int trend = n.impact() > 0 ? Ui.accent(ShopTheme.red())
+                    : n.impact() < 0 ? Ui.accent(ShopTheme.green()) : ShopTheme.text3();
             for (int i = 0; i < ids.size(); i++) {
                 float cx = pos[i][0];
                 float cw = pos[i][1];
@@ -167,21 +169,21 @@ public final class NewsBoardView implements StockView {
                     case "time" -> V2.text(cv, timeText(n.at()), V2.FS_S, ShopTheme.text2(), cx, cy, cw,
                             Text.Align.LEFT);
                     case "stock" -> {
-                        float sw = V2.text(cv, def == null ? n.symbol() : def.label(), V2.FS, ShopTheme.text(), cx,
+                        float sw = V2.medium(cv, def == null ? n.symbol() : def.label(), V2.FS, ShopTheme.text(), cx,
                                 cy, cw, Text.Align.LEFT);
                         if (cw - sw > 26.0F) {
                             V2.text(cv, n.symbol(), V2.FS_S, ShopTheme.text3(), cx + sw + 4.0F, cy, cw - sw - 4.0F,
                                     Text.Align.LEFT);
                         }
                     }
-                    case "impact" -> V2.bold(cv, (n.impact() > 0 ? "+" : n.impact() < 0 ? "−" : "")
+                    case "impact" -> V2.semibold(cv, (n.impact() > 0 ? "+" : n.impact() < 0 ? "−" : "")
                             + Math.abs(n.impact()) + "%", V2.FS, trend, cx, cy, cw, Text.Align.RIGHT);
                     case "today" -> {
                         if (q == null) {
                             V2.text(cv, "—", V2.FS_S, ShopTheme.text3(), cx, cy, cw, Text.Align.RIGHT);
                         } else {
                             long bps = q.changeBps();
-                            V2.text(cv, Ui.pct(bps), V2.FS_S, Ui.trend(bps), cx, cy, cw, Text.Align.RIGHT);
+                            V2.medium(cv, Ui.pct(bps), V2.FS_S, Ui.trend(bps), cx, cy, cw, Text.Align.RIGHT);
                         }
                     }
                     case "text" -> V2.text(cv, n.text(), V2.FS, ShopTheme.text(), cx, cy, cw, Text.Align.LEFT);
@@ -203,15 +205,15 @@ public final class NewsBoardView implements StockView {
     // ------------------------------------------------------------------ 榜单
 
     private void drawBoard(Canvas c, AddonFrame f, float x, float y, float w, float h) {
-        Draw.fill(c, x, y, 0.5F, h, 0, ShopTheme.borderDim());
+        Ui.card(c, x, y, w, h);
         String currency = StockMarketState.currency(f.host().currencyName());
         float px = x + 8.0F;
         float pw = w - 16.0F;
         float cy = y + 8.0F;
         V2.section(c, tr("gui.stock.v2.board.fund"), px, cy, pw);
         cy += 10.0F;
-        float vw = V2.bold(c, V2.money(StockMarketState.fund), V2.FS_T + 2.0F, ShopTheme.gold(), px, cy + 2.0F, pw,
-                Text.Align.LEFT);
+        float vw = V2.bold(c, V2.money(StockMarketState.fund), V2.FS_T + 2.0F, Ui.accent(ShopTheme.gold()),
+                px, cy + 2.0F, pw, Text.Align.LEFT);
         V2.text(c, currency, V2.FS_S, ShopTheme.text2(), px + vw + 4.0F, cy + 3.5F, pw - vw - 4.0F, Text.Align.LEFT);
         cy += 13.0F;
         V2.text(c, tr("gui.stock.v2.board.fund_note", String.format(Locale.ROOT, "%.2f%%",
@@ -230,11 +232,14 @@ public final class NewsBoardView implements StockView {
         }
         if (me >= 0) {
             StockMarketState.BoardRow r = list.get(me);
-            Draw.fill(c, px, cy, pw, 16.0F, V2.R, ShopTheme.accentTint());
-            Draw.stroke(c, px, cy, pw, 16.0F, V2.R, 0.75F, ShopTheme.accent());
-            V2.bold(c, tr("gui.stock.v2.board.me", me + 1), V2.FS_S, ShopTheme.text(), px + 5.0F, cy + 8.0F, pw * 0.6F,
-                    Text.Align.LEFT);
-            V2.bold(c, Ui.pct(r.pct), V2.FS_S, Ui.trend(r.pct), px, cy + 8.0F, pw - 4.0F, Text.Align.RIGHT);
+            float cardR = ShopTheme.STAGE_CARD_R;
+            Draw.fill(c, px, cy, pw, 16.0F, cardR,
+                    Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.22F : 0.14F));
+            Draw.stroke(c, px, cy, pw, 16.0F, cardR, 0.75F,
+                    Draw.alpha(Ui.accent(ShopTheme.accent()), 0.55F));
+            V2.semibold(c, tr("gui.stock.v2.board.me", me + 1), V2.FS_S, ShopTheme.text(), px + 6.0F, cy + 8.0F,
+                    pw * 0.6F, Text.Align.LEFT);
+            V2.semibold(c, Ui.pct(r.pct), V2.FS_S, Ui.trend(r.pct), px, cy + 8.0F, pw - 6.0F, Text.Align.RIGHT);
             cy += 20.0F;
         } else {
             cy += 2.0F;
@@ -273,7 +278,7 @@ public final class NewsBoardView implements StockView {
         for (int i = 0; i < sp.length; i++) {
             sp[i] = spec.get(i);
         }
-        float[][] pos = V2.columns(x, w, 6.0F, 4.0F, sp);
+        float[][] pos = V2.columns(x, w, 8.0F, 4.0F, sp);
         String[] headArr = heads.toArray(new String[0]);
         Text.Align[] alignArr = aligns.toArray(new Text.Align[0]);
         float th = y + h - cy;
@@ -296,16 +301,16 @@ public final class NewsBoardView implements StockView {
                     case "rank" -> drawRank(cv, row + 1, cx, rowCy);
                     case "name" -> {
                         if (r.me) {
-                            V2.bold(cv, r.name, V2.FS, ShopTheme.text(), cx, rowCy, cw, Text.Align.LEFT);
+                            V2.semibold(cv, r.name, V2.FS, ShopTheme.text(), cx, rowCy, cw, Text.Align.LEFT);
                         } else {
                             V2.text(cv, r.name, V2.FS, ShopTheme.text(), cx, rowCy, cw, Text.Align.LEFT);
                         }
                     }
-                    case "value" -> V2.text(cv, V2.money(r.value), V2.FS_S, ShopTheme.text2(), cx, rowCy, cw,
+                    case "value" -> V2.medium(cv, V2.money(r.value), V2.FS_S, ShopTheme.text2(), cx, rowCy, cw,
                             Text.Align.RIGHT);
-                    case "cost" -> V2.text(cv, V2.money(r.cost), V2.FS_S, ShopTheme.text3(), cx, rowCy, cw,
+                    case "cost" -> V2.medium(cv, V2.money(r.cost), V2.FS_S, ShopTheme.text3(), cx, rowCy, cw,
                             Text.Align.RIGHT);
-                    case "pct" -> V2.bold(cv, Ui.pct(r.pct), V2.FS_S, Ui.trend(r.pct), cx, rowCy, cw,
+                    case "pct" -> V2.semibold(cv, Ui.pct(r.pct), V2.FS_S, Ui.trend(r.pct), cx, rowCy, cw,
                             Text.Align.RIGHT);
                     default -> {
                     }
@@ -314,12 +319,12 @@ public final class NewsBoardView implements StockView {
         });
     }
 
-    /** 前三名画金银铜圆章，其余直接写数字。 */
+    /** 前三名画金银铜圆章，深墨字确保高对比度。 */
     private static void drawRank(Canvas c, int rank, float x, float cy) {
         if (rank <= 3) {
             int color = rank == 1 ? ShopTheme.gold() : rank == 2 ? 0xFFB8C0CC : 0xFFC98B5A;
             Draw.fill(c, x - 1.0F, cy - 5.0F, 10.0F, 10.0F, 5.0F, color);
-            V2.bold(c, String.valueOf(rank), V2.FS_S, 0xFF202020, x - 1.0F, cy, 10.0F, Text.Align.CENTER);
+            V2.bold(c, String.valueOf(rank), V2.FS_S, 0xFF111827, x - 1.0F, cy, 10.0F, Text.Align.CENTER);
         } else {
             V2.text(c, String.valueOf(rank), V2.FS_S, ShopTheme.text3(), x, cy, 14.0F, Text.Align.LEFT);
         }

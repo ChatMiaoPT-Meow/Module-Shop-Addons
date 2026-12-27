@@ -53,7 +53,7 @@ configurations {
 apply from: 'gradle/atomlib.gradle'
 
 dependencies {
-    // 只对模块商店的公共 API 层编译：ModuleShopApi（经济 / 邮件）+ api.client（侧栏页面 + UI 套件）。
+    // 只对模块商店的公共 API 层编译：ModuleShopApi（经济 / 邮件）+ api.client（侧栏页面 + 小组件 + UI 套件）。
     compileOnly files(shopApiJar)
     testImplementation files(shopApiJar)
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
@@ -115,11 +115,12 @@ tasks.withType(ProcessResources).configureEach { filteringCharset = 'UTF-8' }
 
 tasks.named('processResources', ProcessResources).configure {
     def replaceProperties = [
-            minecraft_version    : minecraft_version,
-            mod_id               : mod_id,
-            mod_name             : mod_name,
-            mod_version          : mod_version,
-            atomlib_version_range: atomlibVersionRange,
+            minecraft_version        : minecraft_version,
+            mod_id                   : mod_id,
+            mod_name                 : mod_name,
+            mod_version              : mod_version,
+            module_shop_version_range: module_shop_version_range,
+            atomlib_version_range    : atomlibVersionRange,
     ]
     inputs.properties replaceProperties
     filesMatching('META-INF/neoforge.mods.toml') {

@@ -447,5 +447,18 @@
   "gui.stock.v2.admin.foot_news": "手动发布消息事件",
   "gui.stock.v2.admin.foot_audit": "最近 %s 条管理操作",
   "gui.stock.v2.admin.status_ok": "正常",
-  "gui.stock.v2.admin.fund": "手续费基金 %s"
+  "gui.stock.v2.admin.fund": "手续费基金 %s",
+  "widget.module_shop_stock.pulse": "股市脉搏",
+  "widget.module_shop_stock.pulse.hint": "点击进入股市行情与 K 线",
+  "widget.module_shop_stock.open": "打开股市",
+  "widget.module_shop_stock.refresh": "刷新行情",
+  "widget.module_shop_stock.syncing": "同步中",
+  "widget.module_shop_stock.loading": "正在读取行情…",
+  "widget.module_shop_stock.index_label": "市场指数",
+  "widget.module_shop_stock.holdings": "持仓净值",
+  "widget.module_shop_stock.top_gainer": "领涨龙头",
+  "widget.module_shop_stock.top_loser": "领跌标的",
+  "widget.module_shop_stock.mover_line": "异动 %s %s",
+  "widget.module_shop_stock.tip_portfolio": "指数 %s（%s）· 持仓净值 %s（%s）",
+  "widget.module_shop_stock.tip_mover": "指数 %s（%s）· 异动 %s %s"
 }

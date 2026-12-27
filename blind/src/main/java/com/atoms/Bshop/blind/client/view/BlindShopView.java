@@ -43,10 +43,11 @@ public final class BlindShopView {
     private static final Text.Align L = Text.Align.LEFT;
     private static final Text.Align C = Text.Align.CENTER;
     private static final Text.Align R = Text.Align.RIGHT;
-    private static final float ACT_H = 24.0F;
+    private static final float ACT_H = 26.0F;
     private static final float METRIC_H = 30.0F;
     private static final float BID_H = 62.0F;
     private static final float LINE = 6.6F;
+    private static final float CARD_GAP = 4.0F;
     private static final int PURPLE = 0xFF9B6BFF;
     private static final String PFX = "module_shop_blind.";
     /** 服务端把成色拼进了藏品名（协议里的固定前缀），客户端据此还原成色。 */
@@ -90,6 +91,13 @@ public final class BlindShopView {
     private float y;
     private float w;
     private float h;
+    private float stageX;
+    private float stageY;
+    private float stageW;
+    private float stageH;
+    private float innerX;
+    private float innerW;
+    private float footY;
     private float mx;
     private float my;
     private double clickX;
@@ -113,6 +121,15 @@ public final class BlindShopView {
         this.y = frame.y();
         this.w = frame.w();
         this.h = frame.h();
+        this.stageX = x + ShopTheme.GAP;
+        float stageRight = x + w - ShopTheme.GAP;
+        this.stageW = Math.max(40.0F, stageRight - stageX);
+        this.stageY = y + V2.BAR;
+        float stageBottom = y + h - ShopTheme.GAP;
+        this.stageH = Math.max(40.0F, stageBottom - stageY);
+        this.innerX = stageX + ShopTheme.STAGE_PAD;
+        this.innerW = Math.max(24.0F, stageW - ShopTheme.STAGE_PAD * 2.0F);
+        this.footY = y + h - V2.FOOT;
         this.mx = frame.mouseX();
         this.my = frame.mouseY();
         zones.clear();
@@ -129,10 +146,14 @@ public final class BlindShopView {
         items = locked ? null : frame.host().items();
 
         drawToolbar(received, phase, history);
-        float top = y + V2.BAR;
-        float bottom = y + h - V2.FOOT;
+        // Tier 4 统一柔雾内容舞台（R = 12u，四边外边距 8u）
+        ShopTheme.contentStage(c, stageX, stageY, stageW, stageH);
+
+        float top = stageY + ShopTheme.STAGE_PAD;
+        float bottom = Math.max(top + 20.0F, footY - 4.0F);
         if (!received) {
-            V2.empty(c, tr("connecting"), x, top, w, bottom - top);
+            V2.empty(c, tr("connecting"), innerX, top, innerW, bottom - top);
+            V2.footInStage(c, stageX, footY, stageW, tr("connecting"), null);
         } else if (history) {
             drawHistory(top, bottom);
         } else {
@@ -149,11 +170,11 @@ public final class BlindShopView {
 
         String toast = BlindAuctionState.activeToast();
         if (!toast.isEmpty()) {
-            float tw = Math.min(w - 40, V2.width(toast, V2.FS_S, false) + 20);
-            float tx = x + (w - tw) / 2;
-            float ty = bottom - 22;
-            Draw.fill(c, tx, ty, tw, 14, 7, ShopTheme.text());
-            V2.text(c, toast, V2.FS_S, ShopTheme.content(), tx + 10, ty + 7, tw - 20, C);
+            float tw = Math.min(stageW - 24, V2.width(toast, V2.FS_S, ShopTheme.medium()) + 22);
+            float tx = stageX + (stageW - tw) / 2;
+            float ty = footY - 22;
+            ShopTheme.popupPanel(c, tx, ty, tw, 16, 8);
+            V2.medium(c, toast, V2.FS_S, ShopTheme.text(), tx + 10, ty + 8, tw - 20, C);
         }
         if (tip != null && frame.host() != null) {
             frame.host().textTooltip(Component.literal(tip));
@@ -163,13 +184,12 @@ public final class BlindShopView {
     // ================================================================== 工具条
 
     private void drawToolbar(boolean received, BlindAuctionState.Phase phase, boolean history) {
-        float cy = y + V2.BAR / 2;
-        float by = cy - V2.CTRL / 2;
-        Draw.hairline(c, x, y + V2.BAR - 0.5F, w, ShopTheme.borderDim());
-        float tw = V2.bold(c, tr("nav.title"), V2.FS_T, ShopTheme.text(), x + 8, cy, 90, L);
-        float rx = x + w - 8;
+        float by = y + ShopTheme.GAP;
+        float cy = by + V2.CTRL * 0.5F;
+        float tw = V2.bold(c, tr("nav.title"), V2.FS_T, ShopTheme.text(), stageX, cy, 90, L);
+        float rx = stageX + stageW;
 
-        // 右侧：成交记录 / 返回、（开仓时）返回备战、余额
+        // 右侧：成交记录 / 返回、（开仓时）返回备战、余额（Tier 1 悬浮玻璃胶囊）
         String hl = history ? tr("tb.back") : tr("tb.history");
         float hw = V2.buttonWidth(hl) + 6;
         rx -= hw;
@@ -178,7 +198,7 @@ public final class BlindShopView {
                     BlindSound.pageTurn();
                     BlindAuctionState.setHistoryOpen(!BlindAuctionState.historyOpen());
                 });
-        rx -= 4;
+        rx -= ShopTheme.CTRL_GAP;
         if (received && !history && phase == BlindAuctionState.Phase.RESULT) {
             String rl = tr("tb.leave");
             float rw = V2.buttonWidth(rl) + 6;
@@ -188,22 +208,22 @@ public final class BlindShopView {
                         BlindSound.clickBack();
                         BlindAuctionNetwork.sendAction(BlindAuctionNetwork.LEAVE_RESULT, 0, 0, 0);
                     });
-            rx -= 4;
+            rx -= ShopTheme.CTRL_GAP;
         }
         String cur = activeCurrency();
         String bal = fmt(BlindAuctionState.balance()) + " " + cur;
-        float bw = Math.min(Math.max(60.0F, w * 0.30F), V2.width(bal, V2.FS_S, true) + 12);
+        float bw = Math.min(Math.max(60.0F, stageW * 0.30F), V2.width(bal, V2.FS_S, ShopTheme.semibold()) + 16);
         rx -= bw;
-        Draw.fill(c, rx, by + 1, bw, V2.CTRL - 2, V2.R, BlindTheme.alpha(ShopTheme.gold(), 0.14F));
-        V2.bold(c, bal, V2.FS_S, ShopTheme.gold(), rx, cy, bw, C);
+        ShopTheme.glassPill(c, rx, by, bw, V2.CTRL, received && hit(rx, by, bw, V2.CTRL) ? 1.0F : 0.0F);
+        V2.semibold(c, bal, V2.FS_S, ShopTheme.adaptiveAccent(ShopTheme.gold()), rx, cy, bw, C);
         if (received && hit(rx, by, bw, V2.CTRL)) tip = tr("tip.balance", cur);
 
         // 阶段进度（只读分段）
         String[] steps = {tr("step.0"), tr("step.1"), tr("step.2"), tr("step.3")};
         float segW = 4;
         for (int i = 0; i < steps.length; i++) segW += V2.width(steps[i], V2.FS_S, false) + 14;
-        float sx = x + 8 + tw + 12;
-        if (sx + segW < rx - 6) {
+        float sx = stageX + tw + ShopTheme.GAP;
+        if (sx + segW < rx - ShopTheme.CTRL_GAP) {
             int current = switch (phase) {
                 case LOADOUT -> 0;
                 case QUEUE -> 1;
@@ -224,14 +244,15 @@ public final class BlindShopView {
         boolean single = BlindAuctionState.single();
         int queueZone = locked ? BlindAuctionState.zone() : -1;
 
-        // ---- 三区对比表
+        // ---- 三区对比表（舞台内轻卡片，零玻璃叠玻璃）
         float zoneRow = 17;
         float zoneH = V2.HEAD + 3 * zoneRow;
-        float[][] zc = cols(x, w, 8, 4, 72, 12, 0, 24, 50, 56, 40, 34, 34, 48, 28);
+        ShopTheme.stageCard(c, innerX, top, innerW, zoneH, ShopTheme.STAGE_CARD_R, 0.0F);
+        float[][] zc = cols(innerX, innerW, 6, 4, 72, 12, 0, 24, 50, 56, 40, 34, 34, 48, 28);
         String[] zh = {"", tr("col.zone"), tr("col.risk"), tr("col.ticket"), tr("col.minhold"), tr("col.mult"), tr("col.dud"),
                 tr("col.gem"), tr("col.seats"), tr("col.queue")};
         Text.Align[] za = {L, L, C, R, R, R, R, R, R, R};
-        ZONES.layout(x, top, w, zoneH, zc, zh, za, null).rowHeight(zoneRow);
+        ZONES.layout(innerX, top, innerW, zoneH, zc, zh, za, null).rowHeight(zoneRow);
         renderTable(ZONES, 3, (cv, row, ry, hv) -> {
             VaultZone z = VaultZone.values()[row];
             float cy = ry + zoneRow / 2;
@@ -246,7 +267,8 @@ public final class BlindShopView {
                     nx += V2.ICON + 3;
                 }
             }
-            V2.bold(cv, tr("zone." + z.id + ".name"), V2.FS_S, on ? ShopTheme.accent() : ShopTheme.text(), nx, ry + 5.5F,
+            V2.semibold(cv, tr("zone." + z.id + ".name"), V2.FS_S,
+                    on ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : ShopTheme.text(), nx, ry + 5.5F,
                     zc[1][0] + zc[1][1] - nx, L);
             V2.text(cv, tr("zone." + z.id + ".sub"), V2.FS_XS, ShopTheme.text3(), nx, ry + 12.3F, zc[1][0] + zc[1][1] - nx, L);
             int risk = z.id == 0 ? ShopTheme.red() : z.id == 1 ? ShopTheme.gold() : ShopTheme.green();
@@ -254,16 +276,18 @@ public final class BlindShopView {
                     cy);
             long fee = BlindCatalog.scaleFee(z.entryFee, unitScale);
             long minHold = BlindCatalog.scaleAmount(z.minStarCoinReq, unitScale);
-            V2.bold(cv, fmt(fee), V2.FS_S, ShopTheme.gold(), zc[3][0], cy, zc[3][1], R);
+            V2.medium(cv, fmt(fee), V2.FS_S, ShopTheme.adaptiveAccent(ShopTheme.gold()), zc[3][0], cy, zc[3][1], R);
             long need = Math.max(minHold, fee);
-            V2.text(cv, fmt(need), V2.FS_S, balance >= need ? ShopTheme.green() : ShopTheme.red(), zc[4][0], cy, zc[4][1], R);
-            V2.text(cv, "×" + z.valueScale, V2.FS_S, ShopTheme.text(), zc[5][0], cy, zc[5][1], R);
-            V2.text(cv, pct(z.dudChance), V2.FS_S, z.dudChance > 0 ? ShopTheme.red() : ShopTheme.text3(), zc[6][0], cy, zc[6][1], R);
-            V2.text(cv, pct(z.gemChance), V2.FS_S, ShopTheme.gold(), zc[7][0], cy, zc[7][1], R);
+            V2.medium(cv, fmt(need), V2.FS_S, ShopTheme.adaptiveAccent(balance >= need ? ShopTheme.green() : ShopTheme.red()),
+                    zc[4][0], cy, zc[4][1], R);
+            V2.medium(cv, "×" + z.valueScale, V2.FS_S, ShopTheme.text(), zc[5][0], cy, zc[5][1], R);
+            V2.text(cv, pct(z.dudChance), V2.FS_S,
+                    z.dudChance > 0 ? ShopTheme.adaptiveAccent(ShopTheme.red()) : ShopTheme.text3(), zc[6][0], cy, zc[6][1], R);
+            V2.text(cv, pct(z.gemChance), V2.FS_S, ShopTheme.adaptiveAccent(ShopTheme.gold()), zc[7][0], cy, zc[7][1], R);
             V2.text(cv, tr("zone.seats", z.seatCount, z.maxRounds), V2.FS_S, ShopTheme.text2(), zc[8][0], cy, zc[8][1], R);
             boolean inQ = z.id == queueZone;
-            V2.text(cv, inQ ? BlindAuctionState.queueCount() + " / " + z.seatCount : "—", V2.FS_S,
-                    inQ ? ShopTheme.accent() : ShopTheme.text3(), zc[9][0], cy, zc[9][1], R);
+            V2.medium(cv, inQ ? BlindAuctionState.queueCount() + " / " + z.seatCount : "—", V2.FS_S,
+                    inQ ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : ShopTheme.text3(), zc[9][0], cy, zc[9][1], R);
         }, hit -> {
             if (hit.row() >= 0 && hit.row() < 3) {
                 int id = hit.row();
@@ -278,22 +302,24 @@ public final class BlindShopView {
                     + "（" + tr("col.ticket") + " " + fmt(fee) + " " + activeCurrency() + "）";
         }
 
-        // ---- 下半区：鉴定师表 + 道具表 + 规则表
-        float lowTop = top + zoneH;
+        // ---- 下半区：鉴定师卡 + 道具卡 + 规则卡
+        float lowTop = top + zoneH + CARD_GAP;
         float actY = bottom - ACT_H;
-        float lowH = actY - lowTop;
-        float lw = Math.round(w * 0.55F);
-        Draw.fill(c, x + lw - 0.25F, lowTop, 0.5F, lowH, 0, ShopTheme.borderDim());
+        float lowH = Math.max(40.0F, actY - CARD_GAP - lowTop);
+        float lw = Math.round((innerW - CARD_GAP) * 0.55F);
+        float rx = innerX + lw + CARD_GAP;
+        float rw = innerW - lw - CARD_GAP;
+        ShopTheme.stageCard(c, innerX, lowTop, lw, lowH, ShopTheme.STAGE_CARD_R, 0.0F);
 
         BlindCatalog.Role[] roles = Idx.ALL;
-        float[][] rc = cols(x, lw, 8, 5, 40, 12, 66, 0);
+        float[][] rc = cols(innerX, lw, 6, 5, 40, 12, 66, 0);
         float descW = rc[2][1];
         int maxLines = 1;
         for (int i = 0; i < roles.length; i++) {
             maxLines = Math.max(maxLines, wrap(tr("role." + i + ".desc"), V2.FS_XS, descW).size());
         }
         float roleRow = Math.max(15, maxLines * LINE + 5);
-        ROLES.layout(x, lowTop, lw, lowH, rc, new String[]{"", tr("col.role"), tr("col.skill")}, new Text.Align[]{L, L, L}, null)
+        ROLES.layout(innerX, lowTop, lw, lowH, rc, new String[]{"", tr("col.role"), tr("col.skill")}, new Text.Align[]{L, L, L}, null)
                 .rowHeight(roleRow);
         renderTable(ROLES, roles.length, (cv, row, ry, hv) -> {
             boolean on = row == BlindAuctionState.role();
@@ -301,7 +327,8 @@ public final class BlindShopView {
             float cy = ry + roleRow / 2;
             radio(rc[0][0], cy, on);
             V2.tag(cv, tr("role." + row + ".glyph"), ShopTheme.gold(), rc[1][0], cy);
-            V2.bold(cv, tr("role." + row + ".name"), V2.FS_S, on ? ShopTheme.accent() : ShopTheme.text(), rc[1][0] + 14, cy,
+            V2.semibold(cv, tr("role." + row + ".name"), V2.FS_S,
+                    on ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : ShopTheme.text(), rc[1][0] + 14, cy,
                     rc[1][1] - 14, L);
             multiline(cv, wrap(tr("role." + row + ".desc"), V2.FS_XS, descW), V2.FS_XS, ShopTheme.text2(), rc[2][0], ry, roleRow,
                     descW);
@@ -316,27 +343,28 @@ public final class BlindShopView {
             tip = tr("role." + i + ".name") + "：" + tr("role." + i + ".desc");
         }
 
-        float rx = x + lw;
-        float rw = w - lw;
-        float[][] tc = cols(rx, rw, 8, 5, 40, 50, 0, 28);
+        float[][] tc = cols(rx, rw, 6, 5, 40, 50, 0, 28);
         int toolTotal = Idx.TOOLS.length;
         int toolLines = 1;
         for (int i = 0; i < toolTotal; i++) toolLines = Math.max(toolLines, wrap(tr("tool." + i + ".desc"), V2.FS_XS, tc[2][1]).size());
         float toolRow = Math.max(15, toolLines * LINE + 5);
-        float toolH = Math.min(V2.HEAD + toolTotal * toolRow, Math.max(V2.HEAD + 2 * toolRow, lowH * 0.58F));
+        float toolH = Math.min(V2.HEAD + toolTotal * toolRow, Math.max(V2.HEAD + 2 * toolRow, lowH * 0.56F));
+        ShopTheme.stageCard(c, rx, lowTop, rw, toolH, ShopTheme.STAGE_CARD_R, 0.0F);
         TOOLS_INFO.layout(rx, lowTop, rw, toolH, tc,
                 new String[]{tr("col.tool"), tr("col.desc"), tr("col.kind")}, new Text.Align[]{L, L, R}, null).rowHeight(toolRow);
         renderTable(TOOLS_INFO, toolTotal, (cv, row, ry, hv) -> {
             float cy = ry + toolRow / 2;
             V2.tag(cv, tr("tool." + row + ".glyph"), ShopTheme.gold(), tc[0][0], cy);
-            V2.bold(cv, tr("tool." + row + ".name"), V2.FS_S, ShopTheme.text(), tc[0][0] + 14, cy, tc[0][1] - 14, L);
+            V2.semibold(cv, tr("tool." + row + ".name"), V2.FS_S, ShopTheme.text(), tc[0][0] + 14, cy, tc[0][1] - 14, L);
             multiline(cv, wrap(tr("tool." + row + ".desc"), V2.FS_XS, tc[1][1]), V2.FS_XS, ShopTheme.text2(), tc[1][0], ry,
                     toolRow, tc[1][1]);
             V2.tag(cv, tr("tool." + row + ".kind"), TOOL_KIND_COLOR[row], tc[2][0] + tc[2][1] - V2.tagWidth(tr("tool." + row + ".kind")) + 3, cy);
         }, null);
 
-        float ruleTop = lowTop + toolH + 2;
-        float[][] rl = cols(rx, rw, 8, 5, 40, 62, 0);
+        float ruleTop = lowTop + toolH + CARD_GAP;
+        float ruleH = Math.max(24.0F, lowTop + lowH - ruleTop);
+        ShopTheme.stageCard(c, rx, ruleTop, rw, ruleH, ShopTheme.STAGE_CARD_R, 0.0F);
+        float[][] rl = cols(rx, rw, 6, 5, 40, 62, 0);
         String[] ruleKeys = {"tax", "div", "instant", "match"};
         List<List<String>> ruleLines = new ArrayList<>();
         int ruleMax = 1;
@@ -346,21 +374,20 @@ public final class BlindShopView {
             ruleMax = Math.max(ruleMax, ls.size());
         }
         float ruleRow = Math.max(15, ruleMax * LINE + 5);
-        RULES.layout(rx, ruleTop, rw, lowTop + lowH - ruleTop, rl, new String[]{tr("col.rule"), tr("col.desc")},
+        RULES.layout(rx, ruleTop, rw, ruleH, rl, new String[]{tr("col.rule"), tr("col.desc")},
                 new Text.Align[]{L, L}, null).rowHeight(ruleRow);
         int[] ruleColor = {ShopTheme.gold(), ShopTheme.green(), ShopTheme.accent(), ShopTheme.text2()};
         renderTable(RULES, ruleKeys.length, (cv, row, ry, hv) -> {
             float cy = ry + ruleRow / 2;
-            V2.bold(cv, ruleLabel(ruleKeys[row]), V2.FS_S, ruleColor[row], rl[0][0], cy, rl[0][1], L);
+            V2.semibold(cv, ruleLabel(ruleKeys[row]), V2.FS_S, ShopTheme.adaptiveAccent(ruleColor[row]), rl[0][0], cy, rl[0][1], L);
             multiline(cv, ruleLines.get(row), V2.FS_XS, ShopTheme.text2(), rl[1][0], ry, ruleRow, rl[1][1]);
         }, null);
 
-        // ---- 操作条
-        Draw.fill(c, x, actY, w, ACT_H, 0, BlindTheme.alpha(ShopTheme.card(), 0.6F));
-        Draw.hairline(c, x, actY, w, ShopTheme.borderDim());
+        // ---- 底部操作栏（舞台内轻卡片）
+        ShopTheme.stageCard(c, innerX, actY, innerW, ACT_H, ShopTheme.STAGE_CARD_R, 0.0F);
         float cy = actY + ACT_H / 2;
         float by = cy - V2.CTRL / 2;
-        float[][] seg = V2.segmented(c, new String[]{tr("mode.multi"), tr("mode.single")}, single ? 1 : 0, x + 8, by, null);
+        float[][] seg = V2.segmented(c, new String[]{tr("mode.multi"), tr("mode.single")}, single ? 1 : 0, innerX + 6, by, null);
         for (int i = 0; i < 2; i++) {
             int mode = i;
             region(seg[i][0], by, seg[i][1], V2.CTRL,
@@ -375,13 +402,13 @@ public final class BlindShopView {
         boolean can = (single || balance >= need) && !locked;
         String startLabel = locked ? tr("start.queued") : single ? tr("start.single") : tr("start.match");
         float sw = V2.buttonWidth(startLabel) + 24;
-        float sx = x + w - 8 - sw;
+        float sx = innerX + innerW - 6 - sw;
         button(startLabel, can ? V2.Btn.PRIMARY : V2.Btn.DISABLED, sx, by, sw, V2.CTRL,
                 () -> {
                     BlindSound.startAction();
                     BlindAuctionNetwork.sendAction(BlindAuctionNetwork.START, 0, 0, 0);
                 });
-        float ix = seg[1][0] + seg[1][1] + 16;
+        float ix = V2.segmentedRight(seg) + 12;
         String cur = activeCurrency();
         String[][] cells = single
                 ? new String[][]{
@@ -395,16 +422,18 @@ public final class BlindShopView {
                         {tr("act.minhold"), fmt(need) + " " + cur, balance >= need ? "ok" : "bad"},
                         {tr("act.after"), fmt(Math.max(0, balance - selFee)) + " " + cur, null}};
         for (String[] cell : cells) {
-            float cw = Math.max(V2.width(cell[0], V2.FS_XS, false), V2.width(cell[1], V2.FS_S, true)) + 6;
+            float cw = Math.max(V2.width(cell[0], V2.FS_XS, false), V2.width(cell[1], V2.FS_S, ShopTheme.semibold())) + 6;
             if (ix + cw > sx - 8) break;
             V2.text(c, cell[0], V2.FS_XS, ShopTheme.text3(), ix, cy - 4.5F, cw, L);
-            int col = "g".equals(cell[2]) ? ShopTheme.gold() : "ok".equals(cell[2]) ? ShopTheme.green()
-                    : "bad".equals(cell[2]) ? ShopTheme.red() : ShopTheme.text();
-            V2.bold(c, cell[1], V2.FS_S, col, ix, cy + 4.5F, cw, L);
+            int col = "g".equals(cell[2]) ? ShopTheme.adaptiveAccent(ShopTheme.gold())
+                    : "ok".equals(cell[2]) ? ShopTheme.adaptiveAccent(ShopTheme.green())
+                    : "bad".equals(cell[2]) ? ShopTheme.adaptiveAccent(ShopTheme.red())
+                    : ShopTheme.text();
+            V2.semibold(c, cell[1], V2.FS_S, col, ix, cy + 4.5F, cw, L);
             ix += cw + 12;
         }
 
-        V2.foot(c, x, bottom, w, tr("foot.rates", pctD(BlindAuctionState.tax()), pctD(BlindAuctionState.dividend())),
+        V2.footInStage(c, stageX, footY, stageW, tr("foot.rates", pctD(BlindAuctionState.tax()), pctD(BlindAuctionState.dividend())),
                 tr("foot.loadout"));
     }
 
@@ -440,44 +469,47 @@ public final class BlindShopView {
     // ================================================================== 匹配
 
     private void drawQueueOverlay(float top, float bottom) {
-        Draw.fill(c, x, top, w, bottom - top, 0, BlindTheme.alpha(ShopTheme.content(), 0.72F));
+        // 克制暗幕 + Tier 5 强隔离液态玻璃弹窗
+        Draw.fill(c, stageX, stageY, stageW, stageH, ShopTheme.CARD_R, 0x60080C16);
         int seats = Math.max(1, BlindAuctionState.queueSeats());
         int count = BlindAuctionState.queueCount();
-        float cw = Math.min(w - 20, 230);
-        float ch = 100;
-        float cx = x + (w - cw) / 2;
-        float cy = top + Math.max(6, (bottom - top - ch) / 2 - 8);
+        float cw = Math.min(stageW - 24, 240);
+        float ch = 104;
+        float cx = stageX + (stageW - cw) / 2;
+        float cy = top + Math.max(6, (bottom - top - ch) / 2 - 4);
         ShopTheme.dialogPanel(c, cx, cy, cw, ch);
         VaultZone zone = VaultZone.byId(BlindAuctionState.zone());
-        V2.bold(c, tr("queue.title"), V2.FS_T - 1, ShopTheme.text(), cx + 10, cy + 12, 80, L);
+        V2.bold(c, tr("queue.title"), V2.FS_T - 1, ShopTheme.text(), cx + 10, cy + 13, 80, L);
         V2.text(c, tr("zone." + zone.id + ".name") + " · " + (BlindAuctionState.single() ? tr("mode.single") : tr("mode.multi")),
-                V2.FS_S, ShopTheme.text2(), cx + 70, cy + 12, cw - 80, R);
-        float slotW = (cw - 20 - (seats - 1) * 4) / seats;
+                V2.FS_S, ShopTheme.text2(), cx + 70, cy + 13, cw - 80, R);
+        float slotW = (cw - 20 - (seats - 1) * ShopTheme.CTRL_GAP) / seats;
         for (int i = 0; i < seats; i++) {
-            float sx = cx + 10 + i * (slotW + 4);
+            float sx = cx + 10 + i * (slotW + ShopTheme.CTRL_GAP);
             if (i < count) {
-                Draw.fill(c, sx, cy + 24, slotW, 24, V2.R, ShopTheme.accentTint());
-                Draw.stroke(c, sx, cy + 24, slotW, 24, V2.R, 0.8F, ShopTheme.accent());
-                V2.bold(c, i == 0 ? tr("queue.you") : tr("queue.player"), V2.FS_S, ShopTheme.accent(), sx, cy + 36, slotW, C);
+                Draw.fill(c, sx, cy + 25, slotW, 24, ShopTheme.STAGE_CARD_R, ShopTheme.accentTint());
+                Draw.stroke(c, sx, cy + 25, slotW, 24, ShopTheme.STAGE_CARD_R, 0.8F, ShopTheme.accent());
+                V2.semibold(c, i == 0 ? tr("queue.you") : tr("queue.player"), V2.FS_S,
+                        ShopTheme.adaptiveAccent(ShopTheme.accent()), sx, cy + 37, slotW, C);
             } else {
-                Draw.stroke(c, sx, cy + 24, slotW, 24, V2.R, 0.6F, ShopTheme.borderDim());
-                V2.text(c, tr("queue.empty"), V2.FS_S, ShopTheme.text3(), sx, cy + 36, slotW, C);
+                Draw.fill(c, sx, cy + 25, slotW, 24, ShopTheme.STAGE_CARD_R, BlindTheme.alpha(ShopTheme.text3(), 0.08F));
+                Draw.stroke(c, sx, cy + 25, slotW, 24, ShopTheme.STAGE_CARD_R, 0.6F, BlindTheme.alpha(ShopTheme.borderDim(), 0.7F));
+                V2.text(c, tr("queue.empty"), V2.FS_S, ShopTheme.text3(), sx, cy + 37, slotW, C);
             }
         }
-        V2.bar(c, cx + 10, cy + 56, cw - 20, count / (float) seats, ShopTheme.accent());
+        V2.bar(c, cx + 10, cy + 57, cw - 20, count / (float) seats, ShopTheme.accent());
         int wait = BlindAuctionState.queueWait();
         V2.text(c, wait > 0 ? tr("queue.wait", count, seats, wait) : tr("queue.waiting", count, seats), V2.FS_S, ShopTheme.text2(),
-                cx + 10, cy + 66, cw - 20, L);
+                cx + 10, cy + 68, cw - 20, L);
         V2.text(c, tr("queue.note", tr("role." + BlindAuctionState.role() + ".name")), V2.FS_XS, ShopTheme.text3(), cx + 10,
-                cy + 76, cw - 20, L);
+                cy + 78, cw - 20, L);
         String cancel = tr("queue.cancel");
         float bw = V2.buttonWidth(cancel) + 20;
-        button(cancel, V2.Btn.NORMAL, cx + cw - 10 - bw, cy + ch - V2.CTRL - 5, bw, V2.CTRL,
+        button(cancel, V2.Btn.NORMAL, cx + cw - 10 - bw, cy + ch - V2.CTRL - 8, bw, V2.CTRL,
                 () -> {
                     BlindSound.clickBack();
                     BlindAuctionNetwork.sendAction(BlindAuctionNetwork.CANCEL_QUEUE, 0, 0, 0);
                 });
-        V2.foot(c, x, bottom, w, tr("foot.queue"), null);
+        V2.footInStage(c, stageX, footY, stageW, tr("foot.queue"), null);
     }
 
     // ================================================================== 竞拍
@@ -488,10 +520,9 @@ public final class BlindShopView {
         double mult = BlindCatalog.buyout(round);
         int secs = BlindAuctionState.seconds();
 
-        // ---- 指标条
+        // ---- 指标条（舞台内轻卡片）
         String unit = matchUnit(BlindAuctionState.matchPractice());
-        Draw.fill(c, x, top, w, METRIC_H, 0, BlindTheme.alpha(ShopTheme.card(), 0.6F));
-        Draw.hairline(c, x, top + METRIC_H - 0.5F, w, ShopTheme.borderDim());
+        ShopTheme.stageCard(c, innerX, top, innerW, METRIC_H, ShopTheme.STAGE_CARD_R, 0.0F);
         String[][] cells = {
                 {tr("zone." + zone.id + ".name"), tr("m.round", round, BlindCatalog.ROUNDS), "t"},
                 {tr("m.timer"), secs + " s", secs <= 8 ? "r" : "a"},
@@ -502,15 +533,15 @@ public final class BlindShopView {
         float[] wt = {1.15F, 0.8F, 0.85F, 1.2F, 1.2F, 1.15F};
         float wsum = 0;
         for (float v : wt) wsum += v;
-        float cxp = x;
+        float cxp = innerX;
         for (int i = 0; i < cells.length; i++) {
-            float cw = w * wt[i] / wsum;
-            if (i > 0) Draw.fill(c, cxp, top + 6, 0.5F, METRIC_H - 12, 0, ShopTheme.borderDim());
+            float cw = innerW * wt[i] / wsum;
+            if (i > 0) Draw.fill(c, cxp, top + 6, 0.5F, METRIC_H - 12, 0, BlindTheme.alpha(ShopTheme.borderDim(), 0.55F));
             V2.text(c, cells[i][0], V2.FS_XS, ShopTheme.text3(), cxp + 8, top + 9, cw - 12, L);
             int col = switch (cells[i][2]) {
-                case "r" -> ShopTheme.red();
-                case "a" -> ShopTheme.accent();
-                case "g" -> ShopTheme.gold();
+                case "r" -> ShopTheme.adaptiveAccent(ShopTheme.red());
+                case "a" -> ShopTheme.adaptiveAccent(ShopTheme.accent());
+                case "g" -> ShopTheme.adaptiveAccent(ShopTheme.gold());
                 default -> ShopTheme.text();
             };
             V2.bold(c, cells[i][1], V2.FS + 1, col, cxp + 8, top + 21, cw - 12, L);
@@ -521,17 +552,16 @@ public final class BlindShopView {
             cxp += cw;
         }
 
-        float top2 = top + METRIC_H;
-        float h2 = bottom - top2;
-        float leftW = Math.max(150, Math.round(w * 0.31F));
-        float rightW = Math.max(120, Math.round(w * 0.27F));
-        float centerW = w - leftW - rightW;
-        float cx0 = x + leftW;
-        float rx0 = cx0 + centerW;
-        Draw.fill(c, cx0 - 0.25F, top2, 0.5F, h2, 0, ShopTheme.borderDim());
-        Draw.fill(c, rx0 - 0.25F, top2, 0.5F, h2, 0, ShopTheme.borderDim());
+        float top2 = top + METRIC_H + CARD_GAP;
+        float h2 = Math.max(40.0F, bottom - top2);
+        float availW = innerW - CARD_GAP * 2.0F;
+        float leftW = Math.max(146, Math.round(availW * 0.31F));
+        float rightW = Math.max(116, Math.round(availW * 0.27F));
+        float centerW = availW - leftW - rightW;
+        float cx0 = innerX + leftW + CARD_GAP;
+        float rx0 = cx0 + centerW + CARD_GAP;
 
-        drawSeatsAndTools(x, top2, leftW, h2, round);
+        drawSeatsAndTools(innerX, top2, leftW, h2, round);
         drawCenter(cx0, top2, centerW, h2, bottom);
         drawLogs(rx0, top2, rightW, h2);
 
@@ -540,13 +570,14 @@ public final class BlindShopView {
             String modeTag = BlindAuctionState.matchPractice() ? tr("m.practice_tag") + " · " : "";
             footLeft = modeTag + "【" + themeName + "】" + tr("foot.match", BlindAuctionState.itemCount(), BlindAuctionState.cellCount());
         }
-        V2.foot(c, x, bottom, w, footLeft, tr("foot.match.hint"));
+        V2.footInStage(c, stageX, footY, stageW, footLeft, tr("foot.match.hint"));
     }
 
     private void drawSeatsAndTools(float lx, float top, float lw, float lh, int round) {
         List<SeatView> seats = BlindAuctionState.seats();
         float seatRow = 18;
         float seatH = V2.HEAD + Math.max(1, seats.size()) * seatRow;
+        ShopTheme.stageCard(c, lx, top, lw, seatH, ShopTheme.STAGE_CARD_R, 0.0F);
         boolean compactSeat = lw <= 160.0F;
         float[][] sc = compactSeat
                 ? cols(lx, lw, 5, 2, 42, 0, 18, 18, 18, 18, 18)
@@ -557,7 +588,8 @@ public final class BlindShopView {
             SeatView s = seats.get(row);
             if (s.me()) SEATS.selected(cv, ry);
             float nw = sc[0][1];
-            V2.bold(cv, s.name(), V2.FS_S, s.me() ? ShopTheme.accent() : ShopTheme.text(), sc[0][0], ry + 6, nw, L);
+            V2.semibold(cv, s.name(), V2.FS_S,
+                    s.me() ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : ShopTheme.text(), sc[0][0], ry + 6, nw, L);
             boolean shortTag = compactSeat || nw < 56.0F;
             String st = s.submitted()
                     ? tr(shortTag ? "seat.locked.short" : "seat.locked")
@@ -569,8 +601,9 @@ public final class BlindShopView {
             for (int r = 0; r < 5; r++) {
                 boolean has = r < bids.length;
                 String v = has ? (bids[r] > 0 ? fmtShort(bids[r]) : "—") : "";
-                V2.text(cv, v, V2.FS_XS + 0.25F, has && bids[r] > 0 ? ShopTheme.gold() : ShopTheme.text3(), sc[r + 1][0], ry + seatRow / 2,
-                        sc[r + 1][1], R);
+                V2.medium(cv, v, V2.FS_XS + 0.25F,
+                        has && bids[r] > 0 ? ShopTheme.adaptiveAccent(ShopTheme.gold()) : ShopTheme.text3(),
+                        sc[r + 1][0], ry + seatRow / 2, sc[r + 1][1], R);
             }
         }, null);
         if (inputOpen && SEATS.hoverRow() >= 0 && SEATS.hoverRow() < seats.size()) {
@@ -582,8 +615,9 @@ public final class BlindShopView {
         // 道具栏（5 种探查道具）
         int toolTotal = Idx.TOOLS.length;
         float toolRow = 14.5F;
-        float toolTop = top + seatH + 2;
+        float toolTop = top + seatH + CARD_GAP;
         float toolH = V2.HEAD + toolTotal * toolRow;
+        ShopTheme.stageCard(c, lx, toolTop, lw, toolH, ShopTheme.STAGE_CARD_R, 0.0F);
         float[][] tc = cols(lx, lw, 5, 3, 30, 0, 56);
         long used = 0;
         for (int i = 0; i < toolTotal; i++) if (BlindAuctionState.toolUsed(i)) used++;
@@ -597,7 +631,7 @@ public final class BlindShopView {
             if (armed) TOOLS_M.selected(cv, ry);
             float cy = ry + toolRow / 2;
             V2.tag(cv, tr("tool." + row + ".glyph"), usedT ? ShopTheme.text3() : ShopTheme.gold(), tc[0][0], cy);
-            V2.text(cv, tr("tool." + row + ".name"), V2.FS_S, usedT ? ShopTheme.text3() : ShopTheme.text(), tc[0][0] + 14, cy,
+            V2.medium(cv, tr("tool." + row + ".name"), V2.FS_S, usedT ? ShopTheme.text3() : ShopTheme.text(), tc[0][0] + 14, cy,
                     tc[0][1] - 14, L);
             float right = tc[1][0] + tc[1][1];
             if (usedT) {
@@ -632,10 +666,11 @@ public final class BlindShopView {
         }
 
         // 每轮规则（空间够才画）
-        float rTop = toolTop + toolH + 2;
+        float rTop = toolTop + toolH + CARD_GAP;
         float rRow = 12;
         float rH = V2.HEAD + 5 * rRow;
         if (top + lh - rTop >= rH) {
+            ShopTheme.stageCard(c, lx, rTop, lw, rH, ShopTheme.STAGE_CARD_R, 0.0F);
             float[][] rc = cols(lx, lw, 5, 2, 30, 18, 0, 0, 0, 0);
             ROUNDS.layout(lx, rTop, lw, rH, rc, new String[]{tr("col.round"), tr("col.mult"), tr("col.outline"), tr("col.quality"),
                     tr("col.named")}, new Text.Align[]{L, R, R, R, R}, null).rowHeight(rRow);
@@ -643,7 +678,8 @@ public final class BlindShopView {
                 float cy = ry + rRow / 2;
                 boolean now = row + 1 == round;
                 if (now) ROUNDS.selected(cv, ry);
-                V2.text(cv, "R" + (row + 1), V2.FS_XS, now ? ShopTheme.accent() : row + 1 < round ? ShopTheme.text3() : ShopTheme.text2(),
+                V2.medium(cv, "R" + (row + 1), V2.FS_XS,
+                        now ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : row + 1 < round ? ShopTheme.text3() : ShopTheme.text2(),
                         rc[0][0], cy, rc[0][1], L);
                 double m = BlindCatalog.BUYOUT[row];
                 V2.text(cv, m > 0 ? String.format("×%.1f", m) : tr("m.highest"), V2.FS_XS, ShopTheme.text(), rc[1][0], cy, rc[1][1], R);
@@ -655,13 +691,14 @@ public final class BlindShopView {
     }
 
     private void drawCenter(float cx0, float top, float cw, float ch, float bottom) {
-        float bidY = bottom - BID_H - 2;
+        ShopTheme.stageCard(c, cx0, top, cw, ch, ShopTheme.STAGE_CARD_R, 0.0F);
+        float bidY = bottom - BID_H - 4;
         float legendH = 11;
-        float cell = Math.max(10, Math.min((cw - 8) / BlindCatalog.COLS, (bidY - top - legendH - 6) / BlindCatalog.ROWS));
+        float cell = Math.max(10, Math.min((cw - 12) / BlindCatalog.COLS, (bidY - top - legendH - 10) / BlindCatalog.ROWS));
         float gw = cell * BlindCatalog.COLS;
         float gh = cell * BlindCatalog.ROWS;
         float gx = cx0 + (cw - gw) / 2;
-        float gy = top + 4;
+        float gy = top + 5;
         drawGrid(gx, gy, cell, true);
 
         // 图例
@@ -674,25 +711,25 @@ public final class BlindShopView {
             if (lx + need > gx + gw) break;
             switch (l[1]) {
                 case "o" -> {
-                    Draw.fill(c, lx, ly - 3, 6, 6, 1, BlindTheme.alpha(ShopTheme.text3(), 0.25F));
-                    Draw.stroke(c, lx, ly - 3, 6, 6, 1, 0.6F, ShopTheme.text3());
+                    Draw.fill(c, lx, ly - 3, 6, 6, 1.5F, BlindTheme.alpha(ShopTheme.text3(), 0.25F));
+                    Draw.stroke(c, lx, ly - 3, 6, 6, 1.5F, 0.6F, ShopTheme.text3());
                 }
                 case "t" -> {
-                    Draw.fill(c, lx, ly - 3, 6, 6, 1, BlindTheme.alpha(BlindCatalog.TIER_COLORS[3], 0.3F));
-                    Draw.stroke(c, lx, ly - 3, 6, 6, 1, 0.6F, BlindCatalog.TIER_COLORS[3]);
+                    Draw.fill(c, lx, ly - 3, 6, 6, 1.5F, BlindTheme.alpha(BlindCatalog.TIER_COLORS[3], 0.3F));
+                    Draw.stroke(c, lx, ly - 3, 6, 6, 1.5F, 0.6F, BlindCatalog.TIER_COLORS[3]);
                 }
                 case "n" -> {
-                    Draw.fill(c, lx, ly - 3, 6, 6, 1, BlindTheme.alpha(BlindCatalog.TIER_COLORS[4], 0.3F));
-                    Draw.stroke(c, lx, ly - 3, 6, 6, 1, 0.6F, BlindCatalog.TIER_COLORS[4]);
+                    Draw.fill(c, lx, ly - 3, 6, 6, 1.5F, BlindTheme.alpha(BlindCatalog.TIER_COLORS[4], 0.3F));
+                    Draw.stroke(c, lx, ly - 3, 6, 6, 1.5F, 0.6F, BlindCatalog.TIER_COLORS[4]);
                 }
-                case "d" -> Draw.fill(c, lx, ly - 3, 6, 6, 1, ShopTheme.red());
-                case "g" -> Draw.fill(c, lx, ly - 3, 6, 6, 1, ShopTheme.gold());
+                case "d" -> Draw.fill(c, lx, ly - 3, 6, 6, 1.5F, ShopTheme.red());
+                case "g" -> Draw.fill(c, lx, ly - 3, 6, 6, 1.5F, ShopTheme.gold());
                 default -> V2.text(c, "×", V2.FS_XS, ShopTheme.text3(), lx, ly, 6, C);
             }
             V2.text(c, text, V2.FS_XS, ShopTheme.text3(), lx + 8, ly, need, L);
             lx += need + 4;
         }
-        drawBid(cx0 + 4, bidY, cw - 8, BID_H);
+        drawBid(cx0 + 6, bidY, cw - 12, BID_H);
     }
 
     private void drawBid(float px, float py, float pw, float ph) {
@@ -701,7 +738,7 @@ public final class BlindShopView {
         boolean submitted = BlindAuctionState.submitted();
         long balance = BlindAuctionState.effectiveBidCap();
         String unit = matchUnit(BlindAuctionState.matchPractice());
-        V2.bold(c, tr("bid.title"), V2.FS_S, ShopTheme.text(), px, py + 5, pw * 0.42F, L);
+        V2.semibold(c, tr("bid.title"), V2.FS_S, ShopTheme.text(), px, py + 5, pw * 0.42F, L);
         String balLabel = BlindAuctionState.matchPractice()
                 ? tr("bid.chips", fmt(balance))
                 : tr("bid.balance", fmt(balance) + " " + unit);
@@ -711,8 +748,9 @@ public final class BlindShopView {
         float fh = 17;
         if (submitted) {
             long bid = BlindAuctionState.myBid();
-            Draw.fill(c, px, fy, pw, fh, V2.R, BlindTheme.alpha(ShopTheme.green(), 0.14F));
-            V2.bold(c, bid > 0 ? tr("bid.locked", fmt(bid), unit) : tr("bid.passed"), V2.FS_S + 1, ShopTheme.green(), px, fy + fh / 2, pw, C);
+            Draw.fill(c, px, fy, pw, fh, fh * 0.5F, BlindTheme.alpha(ShopTheme.green(), 0.14F));
+            V2.semibold(c, bid > 0 ? tr("bid.locked", fmt(bid), unit) : tr("bid.passed"), V2.FS_S + 1,
+                    ShopTheme.adaptiveAccent(ShopTheme.green()), px, fy + fh / 2, pw, C);
             V2.text(c, tr("bid.wait"), V2.FS_XS, ShopTheme.text3(), px, fy + fh + 8, pw, C);
             return;
         }
@@ -722,8 +760,10 @@ public final class BlindShopView {
         float fieldTextW = Math.max(24.0F, pw - unitW - 14.0F);
         if (open) {
             String s = fmt(v);
-            float tw = V2.bold(c, s, V2.FS + 2, ShopTheme.gold(), px + 8, fy + fh / 2, fieldTextW, L);
-            if ((System.currentTimeMillis() / 500L) % 2 == 0) Draw.fill(c, px + 9 + tw, fy + 3.5F, 0.8F, fh - 7, 0, ShopTheme.gold());
+            float tw = V2.bold(c, s, V2.FS + 2, ShopTheme.adaptiveAccent(ShopTheme.gold()), px + 8, fy + fh / 2, fieldTextW, L);
+            if ((System.currentTimeMillis() / 500L) % 2 == 0) {
+                Draw.fill(c, px + 9 + tw, fy + 3.5F, 0.8F, fh - 7, 0, ShopTheme.adaptiveAccent(ShopTheme.gold()));
+            }
         } else {
             V2.text(c, tr("bid.click"), V2.FS_S, ShopTheme.text3(), px + 8, fy + fh / 2, fieldTextW, L);
         }
@@ -746,7 +786,7 @@ public final class BlindShopView {
         }
         // 锁定 / 放弃
         float ay = qy + 15;
-        float half = (pw - 4) / 2;
+        float half = (pw - ShopTheme.CTRL_GAP) / 2;
         boolean ok = open && v > 0 && v <= balance;
         if (!open) {
             button(tr("bid.open"), V2.Btn.PRIMARY, px, ay, half, V2.CTRL, () -> {
@@ -758,7 +798,7 @@ public final class BlindShopView {
             button(v > balance ? tr("bid.nofunds") : tr("bid.lock"), ok ? V2.Btn.PRIMARY : V2.Btn.DISABLED, px, ay, half, V2.CTRL,
                     this::submitBid);
         }
-        button(tr("bid.pass"), V2.Btn.DANGER, px + half + 4, ay, half, V2.CTRL, () -> {
+        button(tr("bid.pass"), V2.Btn.DANGER, px + half + ShopTheme.CTRL_GAP, ay, half, V2.CTRL, () -> {
             BlindSound.passRound();
             BlindAuctionNetwork.sendAction(BlindAuctionNetwork.BID, 0, 0, 0);
         });
@@ -804,6 +844,7 @@ public final class BlindShopView {
     }
 
     private void drawLogs(float lx, float top, float lw, float lh) {
+        ShopTheme.stageCard(c, lx, top, lw, lh, ShopTheme.STAGE_CARD_R, 0.0F);
         List<Log> all = BlindAuctionState.logs();
         int shown = 0;
         for (Log l : all) if (logMatches(l)) shown++;
@@ -811,20 +852,20 @@ public final class BlindShopView {
         String[] fl = {tr("log.all"), tr("log.public"), tr("log.mine")};
         float segW = 4;
         for (int i = 0; i < 3; i++) segW += V2.width(fl[i], V2.FS_S, i == logFilter) + 14;
-        float titleW = V2.width(title, V2.FS_S, true);
+        float titleW = V2.width(title, V2.FS_S, ShopTheme.semibold());
         boolean singleRow = lw >= 165.0F && titleW + segW + 14.0F <= lw;
         float barH;
         float segX;
         float segY;
         String[] useFl = fl;
         if (singleRow) {
-            barH = 17.0F;
-            V2.bold(c, title, V2.FS_S, ShopTheme.text(), lx + 6, top + barH / 2, Math.max(24.0F, lw - segW - 14.0F), L);
+            barH = 20.0F;
+            V2.semibold(c, title, V2.FS_S, ShopTheme.text(), lx + 6, top + barH / 2, Math.max(24.0F, lw - segW - 14.0F), L);
             segX = lx + lw - segW - 4.0F;
             segY = top + (barH - V2.CTRL) / 2;
         } else {
-            barH = 13.0F + V2.CTRL + 3.0F;
-            V2.bold(c, title, V2.FS_S, ShopTheme.text(), lx + 6, top + 6.5F, Math.max(24.0F, lw - 12.0F), L);
+            barH = 13.0F + V2.CTRL + 4.0F;
+            V2.semibold(c, title, V2.FS_S, ShopTheme.text(), lx + 6, top + 6.5F, Math.max(24.0F, lw - 12.0F), L);
             if (segW > lw - 8.0F) {
                 useFl = new String[]{tr("log.all.short"), tr("log.public.short"), tr("log.mine.short")};
                 segW = 4;
@@ -842,7 +883,7 @@ public final class BlindShopView {
                 LOGS.scrollToTop();
             });
         }
-        float[][] lc = cols(lx, lw, 5, 3, 30, 18, 30, 0);
+        float[][] lc = cols(lx, lw, 5, 3, 30, 18, 32, 0);
         // 换行（缓存）：条数 / 过滤 / 宽度 / 末条内容变化时重算
         int key = all.size() * 31 + logFilter * 7 + Math.round(lc[2][1]) * 131 + (all.isEmpty() ? 0 : all.get(all.size() - 1).message().hashCode())
                 + (all.isEmpty() ? 0 : all.get(0).message().hashCode() * 17);
@@ -874,10 +915,7 @@ public final class BlindShopView {
             if (r.first()) {
                 V2.text(cv, "R" + r.round(), V2.FS_XS, ShopTheme.text3(), lc[0][0], cy, lc[0][1], L);
                 int col = r.type() == 0 ? ShopTheme.accent() : r.type() == 1 ? ShopTheme.gold() : PURPLE;
-                String badge = r.badge();
-                float bw = Math.min(lc[1][1], V2.width(badge, V2.FS_XS, true) + 6);
-                Draw.fill(cv, lc[1][0], cy - 4.2F, bw, 8.4F, 2, BlindTheme.alpha(col, 0.18F));
-                V2.bold(cv, badge, V2.FS_XS, col, lc[1][0], cy, bw, C);
+                V2.tag(cv, r.badge(), col, lc[1][0], cy);
             }
             V2.text(cv, r.text(), V2.FS_S, ShopTheme.text(), lc[2][0], cy, lc[2][1], L);
         }, null);
@@ -892,18 +930,18 @@ public final class BlindShopView {
     private void drawResult(float top, float bottom) {
         Result res = BlindAuctionState.result();
         if (res == null) {
-            V2.empty(c, tr("res.pending"), x, top, w, bottom - top);
+            V2.empty(c, tr("res.pending"), innerX, top, innerW, bottom - top);
+            V2.footInStage(c, stageX, footY, stageW, tr("res.pending"), null);
             return;
         }
-        // ---- 标题条
+        // ---- 标题条（舞台内轻卡片）
         float stripH = 22;
-        Draw.fill(c, x, top, w, stripH, 0, BlindTheme.alpha(ShopTheme.card(), 0.6F));
-        Draw.hairline(c, x, top + stripH - 0.5F, w, ShopTheme.borderDim());
+        ShopTheme.stageCard(c, innerX, top, innerW, stripH, ShopTheme.STAGE_CARD_R, 0.0F);
         float cy = top + stripH / 2;
-        float tw = V2.bold(c, tr("res.title"), V2.FS_T - 0.5F, ShopTheme.text(), x + 8, cy, 80, L);
+        float tw = V2.bold(c, tr("res.title"), V2.FS_T - 0.5F, ShopTheme.text(), innerX + 8, cy, 80, L);
         String head = res.flop() ? tr("res.flop") : res.defaulted() ? tr("res.defaulted")
                 : res.instant() ? tr("res.instant", res.rounds()) : tr("res.final");
-        float hx = x + 8 + tw + 8;
+        float hx = innerX + 8 + tw + 8;
         hx += V2.tag(c, head, res.flop() || res.defaulted() ? ShopTheme.text3() : ShopTheme.gold(), hx, cy);
         if (res.practice()) {
             hx += V2.tag(c, tr("res.practice_tag"), ShopTheme.accent(), hx, cy);
@@ -912,26 +950,28 @@ public final class BlindShopView {
         String zn = zid >= 0 ? tr("zone." + zid + ".name") : res.zone();
         String unit = resultUnit(res);
         V2.text(c, zn + " · " + tr("res.summary", BlindAuctionState.itemCount(), BlindAuctionState.cellCount(), BlindCatalog.CELLS),
-                V2.FS_S, ShopTheme.text2(), hx, cy, Math.max(40.0F, x + w - hx - 140.0F), L);
+                V2.FS_S, ShopTheme.text2(), hx, cy, Math.max(40.0F, innerX + innerW - hx - 140.0F), L);
         String myName = null;
         for (SeatView s : BlindAuctionState.seats()) if (s.me()) myName = s.name();
         for (SeatResult s : res.seats()) {
             if (s.name().equals(myName) && s.dividend() > 0) {
-                V2.bold(c, tr("res.mydiv", fmt(s.dividend()), unit), V2.FS_S, ShopTheme.red(), x + w - 148, cy, 140, R);
+                V2.semibold(c, tr("res.mydiv", fmt(s.dividend()), unit), V2.FS_S,
+                        ShopTheme.adaptiveAccent(ShopTheme.red()), innerX + innerW - 148, cy, 140, R);
             }
         }
 
-        float bodyTop = top + stripH;
-        float bodyH = bottom - bodyTop;
-        float lw = Math.round(w * 0.52F);
-        float rw = w - lw;
-        Draw.fill(c, x + lw - 0.25F, bodyTop, 0.5F, bodyH, 0, ShopTheme.borderDim());
+        float bodyTop = top + stripH + CARD_GAP;
+        float bodyH = Math.max(40.0F, bottom - bodyTop);
+        float lw = Math.round((innerW - CARD_GAP) * 0.52F);
+        float rx = innerX + lw + CARD_GAP;
+        float rw = innerW - lw - CARD_GAP;
 
-        // ---- 左：格网 + 藏品清单
-        float cell = Math.max(10, Math.min((lw - 8) / BlindCatalog.COLS, bodyH * 0.5F / BlindCatalog.ROWS));
-        float gx = x + (lw - cell * BlindCatalog.COLS) / 2;
-        drawGrid(gx, bodyTop + 4, cell, false);
-        float tTop = bodyTop + 4 + cell * BlindCatalog.ROWS + 5;
+        // ---- 左卡：格网 + 藏品清单
+        ShopTheme.stageCard(c, innerX, bodyTop, lw, bodyH, ShopTheme.STAGE_CARD_R, 0.0F);
+        float cell = Math.max(10, Math.min((lw - 10) / BlindCatalog.COLS, bodyH * 0.5F / BlindCatalog.ROWS));
+        float gx = innerX + (lw - cell * BlindCatalog.COLS) / 2;
+        drawGrid(gx, bodyTop + 5, cell, false);
+        float tTop = bodyTop + 5 + cell * BlindCatalog.ROWS + 5;
 
         List<Item> list = new ArrayList<>(BlindAuctionState.items());
         list.removeIf(i -> i.lvl() < 3);
@@ -939,12 +979,12 @@ public final class BlindShopView {
         long total = 0;
         for (Item i : list) total += i.value();
         boolean wide = lw >= 300;
-        float[][] ic = wide ? cols(x, lw, 6, 4, 50, 14, 0, 26, 36, 52, 34) : cols(x, lw, 6, 4, 50, 14, 0, 26, 36, 52);
+        float[][] ic = wide ? cols(innerX, lw, 6, 4, 50, 14, 0, 26, 36, 52, 34) : cols(innerX, lw, 6, 4, 50, 14, 0, 26, 36, 52);
         String[] ih = wide ? new String[]{"", tr("col.item"), tr("col.tier"), tr("col.grade"), tr("col.value"), tr("col.share")}
                 : new String[]{"", tr("col.item"), tr("col.tier"), tr("col.grade"), tr("col.value")};
         Text.Align[] ia = wide ? new Text.Align[]{L, L, L, L, R, R} : new Text.Align[]{L, L, L, L, R};
         float rowH = 14;
-        ITEMS.layout(x, tTop, lw, bottom - tTop, ic, ih, ia, null).rowHeight(rowH);
+        ITEMS.layout(innerX, tTop, lw, Math.max(20.0F, bottom - tTop), ic, ih, ia, null).rowHeight(rowH);
         final long totalF = total;
         renderTable(ITEMS, list.size(), (cv, row, ry, hv) -> {
             Item it = list.get(row);
@@ -953,44 +993,47 @@ public final class BlindShopView {
             int tc = BlindCatalog.TIER_COLORS[tier];
             ItemStack st = stack(it.itemId());
             if (items != null && !st.isEmpty()) items.add(st, ic[0][0], ry + (rowH - 11) / 2, 11, false);
-            else V2.text(cv, "·", V2.FS_S, tc, ic[0][0], cy2, ic[0][1], C);
+            else V2.text(cv, "·", V2.FS_S, ShopTheme.adaptiveAccent(tc), ic[0][0], cy2, ic[0][1], C);
             V2.text(cv, itemName(it), V2.FS_S, ShopTheme.text(), ic[1][0], cy2, ic[1][1], L);
             V2.tag(cv, tr("tier." + tier), tc, ic[2][0], cy2);
             int g = gradeOf(it.name());
             if (g == 1) V2.tag(cv, tr("grade.dud"), ShopTheme.red(), ic[3][0], cy2);
             else if (g == 2) V2.tag(cv, tr("grade.gem"), ShopTheme.gold(), ic[3][0], cy2);
             else V2.text(cv, tr("grade.std"), V2.FS_XS, ShopTheme.text3(), ic[3][0], cy2, ic[3][1], L);
-            V2.bold(cv, fmt(it.value()), V2.FS_S, ShopTheme.gold(), ic[4][0], cy2, ic[4][1], R);
+            V2.medium(cv, fmt(it.value()), V2.FS_S, ShopTheme.adaptiveAccent(ShopTheme.gold()), ic[4][0], cy2, ic[4][1], R);
             if (wide) {
                 V2.text(cv, totalF > 0 ? String.format("%.1f%%", it.value() * 100.0D / totalF) : "—", V2.FS_XS, ShopTheme.text3(),
                         ic[5][0], cy2, ic[5][1], R);
             }
         }, null);
 
-        // ---- 右：结算明细
-        float rx = x + lw;
+        // ---- 右卡：结算明细
+        ShopTheme.stageCard(c, rx, bodyTop, rw, bodyH, ShopTheme.STAGE_CARD_R, 0.0F);
         float yy = bodyTop + 5;
         if (!res.flop()) {
             yy = settle(rx, yy, rw, tr("res.winner"), res.winner() + " " + (res.human() ? tr("res.human") : tr("res.ai")),
                     ShopTheme.text(), true);
-            yy = settle(rx, yy, rw, tr("res.bid"), fmt(res.bid()) + " " + unit, ShopTheme.gold(), true);
+            yy = settle(rx, yy, rw, tr("res.bid"), fmt(res.bid()) + " " + unit, ShopTheme.adaptiveAccent(ShopTheme.gold()), true);
         }
         yy = settle(rx, yy, rw, tr("res.truth"), fmt(res.truth()) + " " + unit, ShopTheme.text(), false);
         if (res.comboBonus() > 0 && res.comboSet() > 0) {
-            yy = settle(rx, yy, rw, tr("res.combo", tr("set." + res.comboSet())), "+" + fmt(res.comboBonus()) + " " + unit, PURPLE, false);
+            yy = settle(rx, yy, rw, tr("res.combo", tr("set." + res.comboSet())), "+" + fmt(res.comboBonus()) + " " + unit,
+                    ShopTheme.adaptiveAccent(PURPLE), false);
         }
         if (!res.flop()) {
             yy = settle(rx, yy, rw, tr("res.tax", pctD(BlindAuctionState.tax())), "−" + fmt(res.tax()) + " " + unit, ShopTheme.text3(), false);
             boolean up = res.profit() >= 0;
+            int pnlBase = res.defaulted() ? ShopTheme.text3() : up ? ShopTheme.red() : ShopTheme.green();
+            int pnlInk = res.defaulted() ? ShopTheme.text3() : ShopTheme.adaptiveAccent(pnlBase);
             float bh = 22;
-            Draw.fill(c, rx + 8, yy + 2, rw - 16, bh, V2.R, BlindTheme.alpha(res.defaulted() ? ShopTheme.text3() : up ? ShopTheme.red() : ShopTheme.green(), 0.14F));
+            Draw.fill(c, rx + 6, yy + 2, rw - 12, bh, ShopTheme.STAGE_CARD_R, BlindTheme.alpha(pnlBase, 0.14F));
             String pnlTag = res.defaulted() ? tr("res.nodeal")
                     : res.practice() ? (up ? tr("res.up.practice") : tr("res.down.practice"))
                     : (up ? tr("res.up") : tr("res.down"));
-            V2.text(c, pnlTag, V2.FS_S, ShopTheme.text2(), rx + 14,
-                    yy + 2 + bh / 2, Math.max(24.0F, rw * 0.44F - 14.0F), L);
-            V2.bold(c, V2.signed(res.profit()) + " " + unit, V2.FS_T, res.defaulted() ? ShopTheme.text3() : up ? ShopTheme.red() : ShopTheme.green(),
-                    rx + rw * 0.46F, yy + 2 + bh / 2, Math.max(24.0F, rw * 0.54F - 14.0F), R);
+            V2.text(c, pnlTag, V2.FS_S, ShopTheme.text2(), rx + 12,
+                    yy + 2 + bh / 2, Math.max(24.0F, rw * 0.44F - 12.0F), L);
+            V2.bold(c, V2.signed(res.profit()) + " " + unit, V2.FS_T, pnlInk,
+                    rx + rw * 0.46F, yy + 2 + bh / 2, Math.max(24.0F, rw * 0.54F - 12.0F), R);
             yy += bh + 6;
             if (res.profit() < 0 && res.human() && !res.defaulted()) {
                 long sum = 0;
@@ -1007,7 +1050,8 @@ public final class BlindShopView {
         float sTop = yy + 3;
         float[][] sc = cols(rx, rw, 6, 3, 40, 0, 26, 26, 26, 26, 26, 44);
         float rowS = 15;
-        RSEATS.layout(rx, sTop, rw, bottom - sTop, sc, new String[]{tr("col.seat"), "R1", "R2", "R3", "R4", "R5", tr("col.dividend")},
+        RSEATS.layout(rx, sTop, rw, Math.max(20.0F, bottom - sTop), sc,
+                new String[]{tr("col.seat"), "R1", "R2", "R3", "R4", "R5", tr("col.dividend")},
                 new Text.Align[]{L, R, R, R, R, R, R}, null).rowHeight(rowS);
         List<SeatResult> seats = res.seats();
         final String myNameF = myName;
@@ -1016,15 +1060,18 @@ public final class BlindShopView {
             float cy2 = ry + rowS / 2;
             if (s.winner()) RSEATS.selected(cv, ry);
             String nm = (s.winner() ? "★ " : "") + s.name() + (s.human() ? "" : " · AI");
-            V2.bold(cv, nm, V2.FS_S, s.name().equals(myNameF) ? ShopTheme.accent() : s.winner() ? ShopTheme.text() : ShopTheme.text2(),
+            V2.semibold(cv, nm, V2.FS_S,
+                    s.name().equals(myNameF) ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : s.winner() ? ShopTheme.text() : ShopTheme.text2(),
                     sc[0][0], cy2, sc[0][1], L);
             for (int r = 0; r < 5; r++) {
                 boolean has = r < s.bids().length;
-                V2.text(cv, has ? (s.bids()[r] > 0 ? fmtShort(s.bids()[r]) : "—") : "", V2.FS_XS + 0.25F,
-                        has && s.bids()[r] > 0 ? ShopTheme.gold() : ShopTheme.text3(), sc[r + 1][0], cy2, sc[r + 1][1], R);
+                V2.medium(cv, has ? (s.bids()[r] > 0 ? fmtShort(s.bids()[r]) : "—") : "", V2.FS_XS + 0.25F,
+                        has && s.bids()[r] > 0 ? ShopTheme.adaptiveAccent(ShopTheme.gold()) : ShopTheme.text3(),
+                        sc[r + 1][0], cy2, sc[r + 1][1], R);
             }
             String d = !s.human() ? tr("seat.ai") : s.dividend() > 0 ? "+" + fmt(s.dividend()) : "—";
-            V2.text(cv, d, V2.FS_S, s.dividend() > 0 ? ShopTheme.red() : ShopTheme.text3(), sc[6][0], cy2, sc[6][1], R);
+            V2.medium(cv, d, V2.FS_S,
+                    s.dividend() > 0 ? ShopTheme.adaptiveAccent(ShopTheme.red()) : ShopTheme.text3(), sc[6][0], cy2, sc[6][1], R);
         }, null);
         if (inputOpen && RSEATS.hoverRow() >= 0 && RSEATS.hoverRow() < seats.size()) {
             SeatResult s = seats.get(RSEATS.hoverRow());
@@ -1034,7 +1081,7 @@ public final class BlindShopView {
         if (footLeft == null) {
             footLeft = tr("res.foot", list.size(), fmt(total), unit);
         }
-        V2.foot(c, x, bottom, w, footLeft, tr("res.hint"));
+        V2.footInStage(c, stageX, footY, stageW, footLeft, tr("res.hint"));
     }
 
     private float settle(float rx, float yy, float rw, String label, String value, int color, boolean bold) {
@@ -1042,28 +1089,32 @@ public final class BlindShopView {
         float valX = rx + rw * 0.44F;
         float valW = Math.max(24.0F, rw - rw * 0.44F - 8.0F);
         V2.text(c, label, V2.FS_S, ShopTheme.text3(), rx + 8, yy + 6, labelW, L);
-        if (bold) V2.bold(c, value, V2.FS_S, color, valX, yy + 6, valW, R);
-        else V2.text(c, value, V2.FS_S, color, valX, yy + 6, valW, R);
+        if (bold) V2.semibold(c, value, V2.FS_S, color, valX, yy + 6, valW, R);
+        else V2.medium(c, value, V2.FS_S, color, valX, yy + 6, valW, R);
         return yy + 13;
     }
 
     // ================================================================== 成交记录
 
     private void drawHistory(float top, float bottom) {
+        float histH = Math.max(24.0F, bottom - top);
+        ShopTheme.stageCard(c, innerX, top, innerW, histH, ShopTheme.STAGE_CARD_R, 0.0F);
         List<Result> list = BlindAuctionState.history();
-        boolean narrow = w < 560;
+        boolean narrow = innerW < 540;
         String[] hh = narrow
                 ? new String[]{tr("col.time"), tr("col.zone"), tr("col.winner"), tr("col.instant"), tr("col.hammer"), tr("col.profit"), tr("col.top")}
                 : new String[]{tr("col.time"), tr("col.zone"), tr("col.winner"), tr("col.round"), tr("col.instant"), tr("col.hammer"),
                         tr("col.truth"), tr("col.profit"), tr("col.top")};
-        float[][] cc = narrow ? cols(x, w, 8, 4, 40, 46, 56, 0, 30, 52, 52, 0) : cols(x, w, 8, 5, 40, 50, 62, 0, 20, 34, 56, 56, 56, 0);
+        float[][] cc = narrow
+                ? cols(innerX, innerW, 8, 4, 40, 46, 56, 0, 30, 52, 52, 0)
+                : cols(innerX, innerW, 8, 5, 40, 50, 62, 0, 20, 34, 56, 56, 56, 0);
         Text.Align[] ha = narrow ? new Text.Align[]{L, L, L, L, R, R, L} : new Text.Align[]{L, L, L, L, L, R, R, R, L};
-        HISTORY.layout(x, top, w, bottom - top, cc, hh, ha, null);
+        HISTORY.layout(innerX, top, innerW, histH, cc, hh, ha, null);
         long now = System.currentTimeMillis();
         final boolean nar = narrow;
         if (list.isEmpty()) {
             HISTORY.render(c, null, -9999, -9999, f.dtMs(), 0, (cv, r, ry, hv) -> { });
-            V2.empty(c, tr("hist.empty"), x, top + V2.HEAD, w, bottom - top - V2.HEAD);
+            V2.empty(c, tr("hist.empty"), innerX, top + V2.HEAD, innerW, histH - V2.HEAD);
             tables.add(new TableReg(HISTORY, null));
         } else {
             renderTable(HISTORY, list.size(), (cv, row, ry, hv) -> {
@@ -1078,7 +1129,8 @@ public final class BlindShopView {
                 if (r.flop()) {
                     V2.tag(cv, tr("res.flop.short"), ShopTheme.text3(), cc[k][0], cy);
                 } else {
-                    float tw = V2.bold(cv, r.winner(), V2.FS_S, r.human() ? ShopTheme.accent() : ShopTheme.text2(), cc[k][0], cy,
+                    float tw = V2.semibold(cv, r.winner(), V2.FS_S,
+                            r.human() ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : ShopTheme.text2(), cc[k][0], cy,
                             cc[k][1] - (r.human() ? 0 : 16), L);
                     if (!r.human()) V2.tag(cv, "AI", ShopTheme.text3(), cc[k][0] + tw + 2, cy);
                 }
@@ -1091,15 +1143,16 @@ public final class BlindShopView {
                 else if (r.defaulted()) V2.tag(cv, tr("hist.defaulted"), ShopTheme.red(), cc[k][0], cy);
                 else V2.text(cv, "—", V2.FS_S, ShopTheme.text3(), cc[k][0], cy, cc[k][1], L);
                 k++;
-                V2.text(cv, r.flop() ? "—" : fmt(r.bid()), V2.FS_S, ShopTheme.gold(), cc[k][0], cy, cc[k][1], R);
+                V2.medium(cv, r.flop() ? "—" : fmt(r.bid()), V2.FS_S, ShopTheme.adaptiveAccent(ShopTheme.gold()), cc[k][0], cy, cc[k][1], R);
                 k++;
                 if (!nar) {
-                    V2.text(cv, fmt(r.truth()), V2.FS_S, ShopTheme.text(), cc[k][0], cy, cc[k][1], R);
+                    V2.medium(cv, fmt(r.truth()), V2.FS_S, ShopTheme.text(), cc[k][0], cy, cc[k][1], R);
                     k++;
                 }
                 boolean none = r.flop() || r.defaulted();
-                V2.bold(cv, none ? "—" : V2.signed(r.profit()), V2.FS_S,
-                        none ? ShopTheme.text3() : r.profit() >= 0 ? ShopTheme.red() : ShopTheme.green(), cc[k][0], cy, cc[k][1], R);
+                V2.semibold(cv, none ? "—" : V2.signed(r.profit()), V2.FS_S,
+                        none ? ShopTheme.text3() : ShopTheme.adaptiveAccent(r.profit() >= 0 ? ShopTheme.red() : ShopTheme.green()),
+                        cc[k][0], cy, cc[k][1], R);
                 k++;
                 if (!r.topItem().isEmpty()) {
                     float ix = cc[k][0];
@@ -1111,9 +1164,11 @@ public final class BlindShopView {
                     String val = fmt(r.topValue());
                     float vw = V2.width(val, V2.FS_XS, false) + 2;
                     int g = gradeOf(r.topItem());
-                    V2.text(cv, baseNameLocal(r.topItem()), V2.FS_S, g == 1 ? ShopTheme.red() : g == 2 ? ShopTheme.gold() : ShopTheme.text(), ix,
+                    int nameCol = g == 1 ? ShopTheme.adaptiveAccent(ShopTheme.red())
+                            : g == 2 ? ShopTheme.adaptiveAccent(ShopTheme.gold()) : ShopTheme.text();
+                    V2.text(cv, baseNameLocal(r.topItem()), V2.FS_S, nameCol, ix,
                             cy, Math.max(0, cc[k][0] + cc[k][1] - ix - vw - 2), L);
-                    V2.text(cv, val, V2.FS_XS, ShopTheme.gold(), cc[k][0], cy, cc[k][1], R);
+                    V2.medium(cv, val, V2.FS_XS, ShopTheme.adaptiveAccent(ShopTheme.gold()), cc[k][0], cy, cc[k][1], R);
                 } else {
                     V2.text(cv, "—", V2.FS_S, ShopTheme.text3(), cc[k][0], cy, cc[k][1], L);
                 }
@@ -1121,7 +1176,7 @@ public final class BlindShopView {
         }
         int a = HISTORY.firstVisible();
         int b = HISTORY.lastVisible();
-        V2.foot(c, x, bottom, w, list.isEmpty() ? tr("hist.none") : tr("hist.foot", list.size(), a, b), tr("hist.hint"));
+        V2.footInStage(c, stageX, footY, stageW, list.isEmpty() ? tr("hist.none") : tr("hist.foot", list.size(), a, b), tr("hist.hint"));
     }
 
     // ================================================================== 仓库格网
@@ -1129,12 +1184,12 @@ public final class BlindShopView {
     private void drawGrid(float gx, float gy, float cell, boolean live) {
         int cols = BlindCatalog.COLS;
         int rows = BlindCatalog.ROWS;
-        Draw.fill(c, gx - 1, gy - 1, cell * cols + 2, cell * rows + 2, 3, ShopTheme.borderDim());
+        Draw.fill(c, gx - 1, gy - 1, cell * cols + 2, cell * rows + 2, 4, BlindTheme.alpha(ShopTheme.borderDim(), 0.5F));
         boolean showEmpty = true;
         for (int i = 0; i < BlindCatalog.CELLS; i++) {
             float cx = gx + (i % cols) * cell;
             float cy = gy + (i / cols) * cell;
-            Draw.fill(c, cx + 0.4F, cy + 0.4F, cell - 0.8F, cell - 0.8F, 1.2F, ShopTheme.content());
+            Draw.fill(c, cx + 0.4F, cy + 0.4F, cell - 0.8F, cell - 0.8F, 1.8F, BlindTheme.alpha(ShopTheme.text3(), 0.08F));
             if (showEmpty && BlindAuctionState.knownEmpty(i)) {
                 V2.text(c, "×", Math.max(V2.FS_XS, cell * 0.3F), ShopTheme.text3(), cx, cy + cell / 2, cell, C);
             }
@@ -1153,17 +1208,19 @@ public final class BlindShopView {
             float bh = it.h() * cell - 1.6F;
             if (it.covers(hoverCx, hoverCy)) hovered = it;
             if (it.lvl() <= 1) {
-                Draw.fill(c, bx, by, bw, bh, 1.8F, BlindTheme.alpha(ShopTheme.text3(), 0.22F));
-                Draw.stroke(c, bx, by, bw, bh, 1.8F, 0.7F, ShopTheme.text3());
+                Draw.fill(c, bx, by, bw, bh, 2.2F, BlindTheme.alpha(ShopTheme.text3(), 0.18F));
+                Draw.stroke(c, bx, by, bw, bh, 2.2F, 0.7F, BlindTheme.alpha(ShopTheme.text3(), 0.7F));
                 V2.bold(c, "?", Math.max(V2.FS_S, Math.min(bw, bh) * 0.45F), ShopTheme.text3(), bx, by + bh / 2, bw, C);
                 continue;
             }
             int tier = Math.max(0, Math.min(5, it.tier()));
             int col = BlindCatalog.TIER_COLORS[tier];
-            Draw.fill(c, bx, by, bw, bh, 1.8F, BlindTheme.alpha(col, it.lvl() >= 3 ? 0.28F : 0.22F));
-            Draw.stroke(c, bx, by, bw, bh, 1.8F, 0.8F, col);
+            int textCol = ShopTheme.adaptiveAccent(col);
+            Draw.fill(c, bx, by, bw, bh, 2.2F, BlindTheme.alpha(col, it.lvl() >= 3 ? 0.24F : 0.18F));
+            Draw.stroke(c, bx, by, bw, bh, 2.2F, 0.8F, BlindTheme.alpha(col, 0.85F));
             if (it.lvl() == 2) {
-                V2.bold(c, tr("tier." + tier), Math.max(V2.FS_XS, Math.min(V2.FS_S + 1, Math.min(bw, bh) * 0.3F)), col, bx, by + bh / 2, bw, C);
+                V2.semibold(c, tr("tier." + tier), Math.max(V2.FS_XS, Math.min(V2.FS_S + 1, Math.min(bw, bh) * 0.3F)),
+                        textCol, bx, by + bh / 2, bw, C);
                 continue;
             }
             int grade = gradeOf(it.name());
@@ -1173,16 +1230,19 @@ public final class BlindShopView {
             if (items != null && !st.isEmpty()) {
                 items.add(st, bx + (bw - ic) / 2, by + ((valueLine ? bh - 8 : bh) - ic) / 2 + 0.5F, ic, false);
             } else {
-                V2.bold(c, tr("tier." + tier), V2.FS_XS, col, bx, by + bh / 2 - (valueLine ? 3 : 0), bw, C);
+                V2.semibold(c, tr("tier." + tier), V2.FS_XS, textCol, bx, by + bh / 2 - (valueLine ? 3 : 0), bw, C);
             }
             if (valueLine) {
-                V2.bold(c, fmtShort(it.value()), V2.FS_XS, grade == 1 ? ShopTheme.red() : grade == 2 ? ShopTheme.gold() : col, bx,
-                        by + bh - 4.2F, bw, C);
+                int vc = grade == 1 ? ShopTheme.adaptiveAccent(ShopTheme.red())
+                        : grade == 2 ? ShopTheme.adaptiveAccent(ShopTheme.gold()) : textCol;
+                V2.medium(c, fmtShort(it.value()), V2.FS_XS, vc, bx, by + bh - 4.2F, bw, C);
             }
             if (grade != 0 && bw >= 13) {
                 float s = 7;
-                Draw.fill(c, bx + bw - s, by, s, s, 1.5F, grade == 1 ? ShopTheme.red() : ShopTheme.gold());
-                V2.bold(c, tr(grade == 1 ? "grade.dud.short" : "grade.gem.short"), 4.5F, 0xFFFFFFFF, bx + bw - s, by + s / 2, s, C);
+                int bg = grade == 1 ? ShopTheme.red() : ShopTheme.gold();
+                Draw.fill(c, bx + bw - s, by, s, s, 2.0F, bg);
+                V2.bold(c, tr(grade == 1 ? "grade.dud.short" : "grade.gem.short"), 4.5F, BlindTheme.inkOn(bg),
+                        bx + bw - s, by + s / 2, s, C);
             }
         }
         int armed = live && !BlindAuctionState.submitted() ? BlindAuctionState.armedTool() : -1;

@@ -131,7 +131,7 @@ public final class PortfolioView implements StockView {
 
     @Override
     public void toolbar(Canvas c, AddonFrame f, float x, float y, float w) {
-        float cy = y + V2.BAR / 2.0F;
+        float cy = y + V2.CTRL * 0.5F;
         List<Row> all = allRows();
         int longs = 0;
         int shorts = 0;
@@ -144,10 +144,9 @@ public final class PortfolioView implements StockView {
         }
         String[] labels = {tr("gui.stock.v2.scope.all") + " " + all.size(),
                 tr("gui.stock.v2.dir.long") + " " + longs, tr("gui.stock.v2.dir.short") + " " + shorts};
-        this.scopeY = cy - V2.CTRL / 2.0F;
+        this.scopeY = y;
         this.scopeRects = V2.segmented(c, labels, scope, x, this.scopeY, null);
-        float[] last = this.scopeRects[this.scopeRects.length - 1];
-        float rx = last[0] + last[1] + 10.0F;
+        float rx = V2.segmentedRight(this.scopeRects) + ShopTheme.GAP;
         float rw = x + w - rx;
         if (rw < 60.0F) {
             return;
@@ -169,7 +168,7 @@ public final class PortfolioView implements StockView {
         boolean[] show = new boolean[3];
         float used = 0.0F;
         for (int idx : order) {
-            float need = V2.width(parts[idx], V2.FS_S, false) + 10.0F;
+            float need = V2.width(parts[idx], V2.FS_S, ShopTheme.medium()) + 10.0F;
             if (used + need > rw) {
                 break;
             }
@@ -181,8 +180,8 @@ public final class PortfolioView implements StockView {
             if (!show[i]) {
                 continue;
             }
-            float pw = V2.width(parts[i], V2.FS_S, false) + 1.0F;
-            V2.text(c, parts[i], V2.FS_S, colors[i], cursor - pw, cy, pw, Text.Align.LEFT);
+            float pw = V2.width(parts[i], V2.FS_S, ShopTheme.medium()) + 1.0F;
+            V2.medium(c, parts[i], V2.FS_S, colors[i], cursor - pw, cy, pw, Text.Align.LEFT);
             cursor -= pw + 10.0F;
         }
     }
@@ -203,24 +202,29 @@ public final class PortfolioView implements StockView {
         list.sort((p, q) -> Long.compare(q.id, p.id));
         this.orders = list;
 
+        float gap = ShopTheme.STAGE_PAD;
         boolean side = b.w() >= 640.0F;
-        float mw = side ? b.w() - SIDE_W : b.w();
-        float avail = b.h() - SECTION_H * 2.0F;
-        float posH = V2.HEAD + Math.max(2, this.rows.size()) * V2.ROW;
-        posH = Math.max(avail * 0.34F, Math.min(avail * 0.62F, posH));
-        float ordH = avail - posH;
+        float mw = side ? b.w() - SIDE_W - gap : b.w();
+        float avail = b.h() - gap;
+        float posH = SECTION_H + V2.HEAD + Math.max(2, this.rows.size()) * V2.ROW;
+        posH = Math.max(avail * 0.36F, Math.min(avail * 0.60F, posH));
+        float ordH = Math.max(40.0F, avail - posH);
 
         float y = b.y();
         int openCount = StockMarketState.openOrders().size();
+        Ui.card(c, b.x(), y, mw, posH);
         drawSection(c, b.x(), y, mw, tr("gui.stock.v2.sec.pos"),
                 tr("gui.stock.v2.sec.pos_info", countSide(false), countSide(true)));
-        drawPositions(c, b, b.x(), y + SECTION_H, mw, posH);
-        y += SECTION_H + posH;
+        drawPositions(c, b, b.x(), y + SECTION_H, mw, posH - SECTION_H);
+
+        y += posH + gap;
+        Ui.card(c, b.x(), y, mw, ordH);
         drawSection(c, b.x(), y, mw, tr("gui.stock.v2.sec.ord"),
                 tr("gui.stock.v2.sec.ord_info", openCount, StockMarketState.maxOpenOrders, list.size()));
-        drawOrders(c, b, b.x(), y + SECTION_H, mw, ordH);
+        drawOrders(c, b, b.x(), y + SECTION_H, mw, ordH - SECTION_H);
+
         if (side) {
-            drawSide(c, b.x() + mw, b.y(), SIDE_W, b.h());
+            drawSide(c, b.x() + mw + gap, b.y(), SIDE_W, b.h());
         }
     }
 
@@ -246,12 +250,11 @@ public final class PortfolioView implements StockView {
     }
 
     private static void drawSection(Canvas c, float x, float y, float w, String title, String info) {
-        Draw.fill(c, x, y, w, SECTION_H, 0, ShopTheme.sidebar());
-        Draw.hairline(c, x, y, w, ShopTheme.borderDim());
-        float tw = V2.bold(c, title, V2.FS_S, ShopTheme.text(), x + 8.0F, y + SECTION_H / 2.0F, w * 0.3F,
+        float tw = V2.semibold(c, title, V2.FS_S, ShopTheme.text(), x + 8.0F, y + SECTION_H / 2.0F, w * 0.3F,
                 Text.Align.LEFT);
         V2.text(c, info, V2.FS_XS, ShopTheme.text3(), x + 8.0F + tw + 8.0F, y + SECTION_H / 2.0F,
                 w - tw - 24.0F, Text.Align.LEFT);
+        Draw.hairline(c, x + 6.0F, y + SECTION_H - 0.5F, w - 12.0F, Draw.alpha(ShopTheme.borderDim(), 0.65F));
     }
 
     private void drawPositions(Canvas c, AddonFrame f, float x, float y, float w, float h) {
@@ -301,22 +304,22 @@ public final class PortfolioView implements StockView {
                             }
                             case "dir" -> V2.tag(cv, tr(r.shortSide ? "gui.stock.v2.dir.short"
                                     : "gui.stock.v2.dir.long"), dirColor, cx, cy);
-                            case "qty" -> V2.bold(cv, V2.money(r.qty), V2.FS_S, ShopTheme.text(), cx, cy, cw,
+                            case "qty" -> V2.medium(cv, V2.money(r.qty), V2.FS_S, ShopTheme.text(), cx, cy, cw,
                                     Text.Align.RIGHT);
-                            case "avg" -> V2.text(cv, V2.money(r.avg), V2.FS_S, ShopTheme.text2(), cx, cy, cw,
+                            case "avg" -> V2.medium(cv, V2.money(r.avg), V2.FS_S, ShopTheme.text2(), cx, cy, cw,
                                     Text.Align.RIGHT);
-                            case "price" -> V2.bold(cv, V2.money(r.price), V2.FS_S, ShopTheme.text(), cx, cy, cw,
+                            case "price" -> V2.semibold(cv, V2.money(r.price), V2.FS_S, ShopTheme.text(), cx, cy, cw,
                                     Text.Align.RIGHT);
-                            case "value" -> V2.text(cv, V2.money(r.value), V2.FS_S, ShopTheme.text2(), cx, cy, cw,
+                            case "value" -> V2.medium(cv, V2.money(r.value), V2.FS_S, ShopTheme.text2(), cx, cy, cw,
                                     Text.Align.RIGHT);
-                            case "pnl" -> V2.bold(cv, Ui.signed(r.pnl), V2.FS_S, Ui.trend(r.pnl), cx, cy, cw,
+                            case "pnl" -> V2.semibold(cv, Ui.signed(r.pnl), V2.FS_S, Ui.trend(r.pnl), cx, cy, cw,
                                     Text.Align.RIGHT);
-                            case "pct" -> V2.bold(cv, Ui.pct(r.pct), V2.FS_S, Ui.trend(r.pnl), cx, cy, cw,
+                            case "pct" -> V2.semibold(cv, Ui.pct(r.pct), V2.FS_S, Ui.trend(r.pnl), cx, cy, cw,
                                     Text.Align.RIGHT);
-                            case "margin" -> V2.text(cv, r.shortSide ? V2.money(r.margin) : "—", V2.FS_S,
+                            case "margin" -> V2.medium(cv, r.shortSide ? V2.money(r.margin) : "—", V2.FS_S,
                                     r.shortSide ? ShopTheme.text2() : ShopTheme.text3(), cx, cy, cw, Text.Align.RIGHT);
-                            case "frozen" -> V2.text(cv, r.frozen > 0L ? V2.money(r.frozen) : "0", V2.FS_S,
-                                    r.frozen > 0L ? ShopTheme.gold() : ShopTheme.text3(), cx, cy, cw,
+                            case "frozen" -> V2.medium(cv, r.frozen > 0L ? V2.money(r.frozen) : "0", V2.FS_S,
+                                    r.frozen > 0L ? Ui.accent(ShopTheme.gold()) : ShopTheme.text3(), cx, cy, cw,
                                     Text.Align.RIGHT);
                             case "act" -> POSITIONS.button(cv, row, "close", tr("gui.stock.v2.close"), V2.Btn.NORMAL,
                                     cx + cw, ry, hover);
@@ -407,8 +410,8 @@ public final class PortfolioView implements StockView {
                                             cw - nw - 4.0F, Text.Align.LEFT);
                                 }
                             }
-                            case "dir" -> V2.bold(cv, tr(actionKey(o.action)), V2.FS_S, dirColor, cx, cy, cw,
-                                    Text.Align.LEFT);
+                            case "dir" -> V2.semibold(cv, tr(actionKey(o.action)), V2.FS_S, Ui.accent(dirColor),
+                                    cx, cy, cw, Text.Align.LEFT);
                             case "type" -> V2.text(cv, tr(o.market ? "gui.stock.market" : "gui.stock.limit"),
                                     V2.FS_S, ShopTheme.text2(), cx, cy, cw, Text.Align.LEFT);
                             case "price" -> V2.text(cv, o.price > 0L ? V2.money(o.price) : "—", V2.FS_S,
@@ -472,7 +475,8 @@ public final class PortfolioView implements StockView {
             return;
         }
         long left = o.expireAt - now;
-        V2.text(c, countdown(left), V2.FS_S, left < 600_000L ? ShopTheme.gold() : ShopTheme.text2(), x, cy - 1.0F, w,
+        V2.medium(c, countdown(left), V2.FS_S,
+                left < 600_000L ? Ui.accent(ShopTheme.gold()) : ShopTheme.text2(), x, cy - 1.0F, w,
                 Text.Align.LEFT);
         long total = o.createdAt > 0L ? o.expireAt - o.createdAt : 0L;
         if (total > 0L) {
@@ -484,9 +488,9 @@ public final class PortfolioView implements StockView {
     // ------------------------------------------------------------------ 右栏：账户资产 / 交易限额
 
     private void drawSide(Canvas c, float x, float y, float w, float h) {
-        Draw.fill(c, x, y, 0.5F, h, 0, ShopTheme.borderDim());
-        float px = x + 7.0F;
-        float pw = w - 13.0F;
+        Ui.card(c, x, y, w, h);
+        float px = x + 8.0F;
+        float pw = w - 16.0F;
         long cash = Math.max(0L, StockMarketState.balance);
         long longVal = 0L;
         long shortEq = 0L;
@@ -502,12 +506,12 @@ public final class PortfolioView implements StockView {
         }
         long total = StockMarketState.totalAssets();
 
-        float cy = y + 6.0F;
+        float cy = y + 8.0F;
         V2.section(c, tr("gui.stock.v2.side.account"), px, cy, pw);
         cy += 11.0F;
         cy = line(c, tr("gui.stock.v2.cash"), V2.money(cash), ShopTheme.text(), px, cy, pw);
-        cy = line(c, tr("gui.stock.v2.side.long"), V2.money(longVal), ShopTheme.red(), px, cy, pw);
-        cy = line(c, tr("gui.stock.v2.side.short"), V2.money(shortEq), ShopTheme.green(), px, cy, pw);
+        cy = line(c, tr("gui.stock.v2.side.long"), V2.money(longVal), Ui.accent(ShopTheme.red()), px, cy, pw);
+        cy = line(c, tr("gui.stock.v2.side.short"), V2.money(shortEq), Ui.accent(ShopTheme.green()), px, cy, pw);
         cy += 2.0F;
         Draw.hairline(c, px, cy - 4.0F, pw, ShopTheme.borderDim());
         V2.text(c, tr("gui.stock.v2.assets"), V2.FS_S, ShopTheme.text2(), px, cy + 2.0F, pw, Text.Align.LEFT);
@@ -518,14 +522,17 @@ public final class PortfolioView implements StockView {
             float bx = px;
             float[] parts = {cash / (float) total, longVal / (float) total, shortEq / (float) total};
             int[] colors = {ShopTheme.accent(), ShopTheme.red(), ShopTheme.green()};
-            Draw.fill(c, px, cy, pw, 3.0F, 1.5F, ShopTheme.borderDim());
+            int save = c.save();
+            Draw.clipRounded(c, px, cy, pw, 3.5F, 1.75F);
+            Draw.fill(c, px, cy, pw, 3.5F, 1.75F, ShopTheme.borderDim());
             for (int i = 0; i < 3; i++) {
                 float segW = pw * Math.min(1.0F, parts[i]);
                 if (segW > 0.5F) {
-                    Draw.fill(c, bx, cy, segW, 3.0F, 0, colors[i]);
+                    Draw.fill(c, bx, cy, segW, 3.5F, 0, colors[i]);
                     bx += segW;
                 }
             }
+            c.restoreToCount(save);
         }
         cy += 14.0F;
 
@@ -534,7 +541,7 @@ public final class PortfolioView implements StockView {
         cy += 12.0F;
         int open = StockMarketState.openOrders().size();
         V2.text(c, tr("gui.stock.v2.side.orders"), V2.FS_S, ShopTheme.text2(), px, cy, pw, Text.Align.LEFT);
-        V2.bold(c, open + " / " + StockMarketState.maxOpenOrders, V2.FS_S, ShopTheme.text(), px, cy, pw,
+        V2.semibold(c, open + " / " + StockMarketState.maxOpenOrders, V2.FS_S, ShopTheme.text(), px, cy, pw,
                 Text.Align.RIGHT);
         V2.bar(c, px, cy + 6.0F, pw, open / (float) Math.max(1, StockMarketState.maxOpenOrders),
                 V2.levelColor(1.0F - open / (float) Math.max(1, StockMarketState.maxOpenOrders)));
@@ -550,7 +557,7 @@ public final class PortfolioView implements StockView {
 
     private static float line(Canvas c, String label, String value, int color, float x, float cy, float w) {
         V2.text(c, label, V2.FS_S, ShopTheme.text2(), x, cy, w, Text.Align.LEFT);
-        V2.bold(c, value, V2.FS_S, color, x, cy, w, Text.Align.RIGHT);
+        V2.medium(c, value, V2.FS_S, color, x, cy, w, Text.Align.RIGHT);
         return cy + 11.0F;
     }
 

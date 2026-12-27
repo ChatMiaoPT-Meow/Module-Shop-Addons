@@ -126,5 +126,16 @@
   "gui.module_shop_quest.admin_apply_season_cycle_short": "Apply Cycle",
   "msg.module_shop_quest.set_duration_ok": "[Quest] Season duration updated to %s weeks (%s days), %sd %sh remaining, synced!",
   "msg.module_shop_quest.set_grace_days_ok": "[Quest] Season end grace claim period updated to %s days!",
-  "msg.module_shop_quest.save_season_failed": "Failed to save season cycle config: %s"
+  "msg.module_shop_quest.save_season_failed": "Failed to save season cycle config: %s",
+  "widget.module_shop_quest.pass_progress": "Battle Pass",
+  "widget.module_shop_quest.pass_progress.tip": "Click to open Battle Pass, daily/weekly quests, and online rewards",
+  "widget.module_shop_quest.open_pass": "Open Battle Pass",
+  "widget.module_shop_quest.syncing": "Syncing",
+  "widget.module_shop_quest.not_synced": "Syncing pass progress…",
+  "widget.module_shop_quest.claimable_badge": "%s Ready",
+  "widget.module_shop_quest.claimable_short": "%s rewards ready",
+  "widget.module_shop_quest.daily_short": "%s quests ready",
+  "widget.module_shop_quest.maxed_short": "MAX · %s PT",
+  "widget.module_shop_quest.click_to_open": "Click to view",
+  "widget.module_shop_quest.pts_label": "XP %s / %s"
 }

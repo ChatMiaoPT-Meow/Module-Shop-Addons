@@ -78,9 +78,19 @@ public final class StockMarketPage implements AddonPage {
         this.tab = next;
     }
 
+    private static final float FOOT_CAPSULE_H = 12.0F;
+
     private static AddonFrame body(AddonFrame f) {
-        return new AddonFrame(f.host(), f.x(), f.y() + V2.BAR, f.w(), f.h() - V2.BAR - V2.FOOT,
-                f.mouseX(), f.mouseY(), f.dtMs());
+        float stageX = f.x() + ShopTheme.GAP;
+        float stageRight = f.x() + f.w() - ShopTheme.GAP;
+        float stageW = Math.max(40.0F, stageRight - stageX);
+        float stageY = f.y() + V2.BAR;
+        float footY = f.y() + f.h() - V2.FOOT;
+        float innerX = stageX + ShopTheme.STAGE_PAD;
+        float innerY = stageY + ShopTheme.STAGE_PAD;
+        float innerW = Math.max(40.0F, stageW - ShopTheme.STAGE_PAD * 2.0F);
+        float innerH = Math.max(24.0F, footY - innerY - 4.0F);
+        return new AddonFrame(f.host(), innerX, innerY, innerW, innerH, f.mouseX(), f.mouseY(), f.dtMs());
     }
 
     @Override
@@ -95,36 +105,47 @@ public final class StockMarketPage implements AddonPage {
         }
         StockView view = this.views[this.tab.ordinal()];
 
-        // 工具条：标题 + 页签 + 视图自己的那一段
-        float cy = f.y() + V2.BAR / 2.0F;
-        Draw.hairline(canvas, f.x(), f.y() + V2.BAR - 0.5F, f.w(), ShopTheme.borderDim());
+        // 8u 同心栅格：顶部全胶囊悬浮工具条（高 V2.CTRL = 16u）+ Tier 4 柔雾内容舞台（R = 12u）
+        float stageX = f.x() + ShopTheme.GAP;
+        float stageRight = f.x() + f.w() - ShopTheme.GAP;
+        float stageW = Math.max(40.0F, stageRight - stageX);
+        float barY = f.y() + ShopTheme.GAP;
+        float cy = barY + V2.CTRL * 0.5F;
+
         float titleW = V2.bold(canvas, Component.translatable("gui.stock.v2.title").getString(), V2.FS_T,
-                ShopTheme.text(), f.x() + 8.0F, cy, 80.0F, Text.Align.LEFT);
+                ShopTheme.text(), stageX, cy, 80.0F, Text.Align.LEFT);
         String[] labels = new String[tabCount()];
         for (int i = 0; i < labels.length; i++) {
             labels[i] = Component.translatable(Tab.values()[i].key).getString();
         }
-        float sx = f.x() + 8.0F + titleW + 10.0F;
-        this.segY = cy - V2.CTRL / 2.0F;
+        float sx = stageX + titleW + ShopTheme.GAP;
+        this.segY = barY;
         this.segRects = V2.segmented(canvas, labels, this.tab.ordinal(), sx, this.segY, null);
-        float[] last = this.segRects[this.segRects.length - 1];
-        float tx = last[0] + last[1] + 10.0F;
-        view.toolbar(canvas, f, tx, f.y(), Math.max(0.0F, f.x() + f.w() - 8.0F - tx));
+        float tx = V2.segmentedRight(this.segRects) + ShopTheme.CTRL_GAP;
+        view.toolbar(canvas, f, tx, barY, Math.max(0.0F, stageRight - tx));
+
+        // Tier 4 统一柔雾内容舞台（R = 12u，严禁内嵌 glassCard / clearCard）
+        float stageY = f.y() + V2.BAR;
+        float stageH = Math.max(40.0F, f.y() + f.h() - ShopTheme.GAP - stageY);
+        ShopTheme.contentStage(canvas, stageX, stageY, stageW, stageH);
 
         view.render(canvas, body(f));
-        renderFoot(canvas, f, view);
+        renderFoot(canvas, f, stageX, stageW, view);
     }
 
-    // ------------------------------------------------------------------ 底栏
+    // ------------------------------------------------------------------ 底栏（舞台内同心胶囊）
 
-    private void renderFoot(Canvas canvas, AddonFrame f, StockView view) {
-        float y = f.y() + f.h() - V2.FOOT;
+    private void renderFoot(Canvas canvas, AddonFrame f, float stageX, float stageW, StockView view) {
+        float footY = f.y() + f.h() - V2.FOOT;
         String left = view.footLeft();
-        V2.foot(canvas, f.x(), y, f.w(), left, null);
-        float lw = left == null ? 0.0F : Math.min(f.w() * 0.5F, V2.width(left, V2.FS_S, false)) + 16.0F;
-        float rx = f.x() + lw;
-        float rw = f.w() - lw - 8.0F;
-        float cy = y + V2.FOOT / 2.0F;
+        V2.footInStage(canvas, stageX, footY, stageW, left, null);
+
+        float capX = stageX + ShopTheme.STAGE_PAD;
+        float capW = Math.max(40.0F, stageW - ShopTheme.STAGE_PAD * 2.0F);
+        float lw = left == null ? 0.0F : Math.min(capW * 0.48F, V2.width(left, V2.FS_XS, false)) + 16.0F;
+        float rx = capX + lw;
+        float rw = capW - lw - 6.0F;
+        float cy = footY + FOOT_CAPSULE_H * 0.5F;
         this.tickerShown = false;
         if (rw <= 8.0F) {
             return;
@@ -132,18 +153,19 @@ public final class StockMarketPage implements AddonPage {
         String message = StockMarketState.message().getString();
         boolean fresh = System.currentTimeMillis() - StockMarketState.messageAt() <= 12_000L;
         if (!message.isEmpty() && fresh) {
-            int color = StockMarketState.messageError() ? ShopTheme.red() : ShopTheme.green();
-            V2.text(canvas, message, V2.FS_S, color, rx, cy, rw, Text.Align.RIGHT);
+            int color = ShopTheme.adaptiveAccent(StockMarketState.messageError() ? ShopTheme.red() : ShopTheme.green());
+            V2.medium(canvas, message, V2.FS_XS, color, rx, cy, rw, Text.Align.RIGHT);
         } else if (!StockMarketState.enabled || !StockMarketState.session) {
-            V2.text(canvas, Component.translatable(StockMarketState.enabled ? "gui.stock.hint_session"
-                    : "gui.stock.hint_closed").getString(), V2.FS_S, ShopTheme.gold(), rx, cy, rw, Text.Align.RIGHT);
+            V2.medium(canvas, Component.translatable(StockMarketState.enabled ? "gui.stock.hint_session"
+                    : "gui.stock.hint_closed").getString(), V2.FS_XS, ShopTheme.adaptiveAccent(ShopTheme.gold()),
+                    rx, cy, rw, Text.Align.RIGHT);
         } else if (!StockMarketState.tickerNews().isEmpty()) {
             this.tickerShown = true;
             this.tickerRect[0] = rx;
-            this.tickerRect[1] = y;
+            this.tickerRect[1] = footY;
             this.tickerRect[2] = rw;
-            this.tickerRect[3] = V2.FOOT;
-            drawTicker(canvas, StockMarketState.tickerNews(), rx, y, rw);
+            this.tickerRect[3] = FOOT_CAPSULE_H;
+            drawTicker(canvas, StockMarketState.tickerNews(), rx, footY, rw);
         } else {
             String hint = view.footHint();
             V2.text(canvas, hint != null ? hint : defaultHint(), V2.FS_XS, ShopTheme.text3(), rx, cy, rw,
@@ -157,20 +179,20 @@ public final class StockMarketPage implements AddonPage {
         float total = 0.0F;
         float[] widths = new float[news.size()];
         for (int i = 0; i < news.size(); i++) {
-            widths[i] = V2.width(news.get(i).banner(), V2.FS_S, false);
+            widths[i] = V2.width(news.get(i).banner(), V2.FS_XS, ShopTheme.medium());
             total += widths[i] + gap;
         }
         int save = canvas.save();
-        Draw.clip(canvas, x, y, w, V2.FOOT);
-        float centerY = y + V2.FOOT / 2.0F;
+        Draw.clip(canvas, x, y, w, FOOT_CAPSULE_H);
+        float centerY = y + FOOT_CAPSULE_H * 0.5F;
         float offset = total <= w - 6.0F ? 0.0F : (System.currentTimeMillis() % 1_000_000L) / 1000.0F * 22.0F % total;
         float cursor = x + 3.0F - offset;
         for (int pass = 0; pass < 2 && cursor < x + w; pass++) {
             for (int i = 0; i < news.size() && cursor < x + w; i++) {
                 StockMarketState.News n = news.get(i);
                 if (cursor + widths[i] > x) {
-                    int color = n.impact() >= 0 ? ShopTheme.red() : ShopTheme.green();
-                    V2.text(canvas, n.banner(), V2.FS_S, color, cursor, centerY, widths[i] + 1.0F, Text.Align.LEFT);
+                    int color = ShopTheme.adaptiveAccent(n.impact() >= 0 ? ShopTheme.red() : ShopTheme.green());
+                    V2.medium(canvas, n.banner(), V2.FS_XS, color, cursor, centerY, widths[i] + 1.0F, Text.Align.LEFT);
                 }
                 cursor += widths[i] + gap;
             }

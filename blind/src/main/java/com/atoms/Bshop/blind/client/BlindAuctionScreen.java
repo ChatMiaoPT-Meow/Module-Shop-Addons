@@ -35,6 +35,16 @@ public class BlindAuctionScreen extends Screen {
     }
 
     @Override
+    public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+        if (atom == null) {
+            atom = ShopTheme.atomLibAvailable();
+        }
+        if (!atom) {
+            super.extractBackground(g, mouseX, mouseY, partialTick);
+        }
+    }
+
+    @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(g, mouseX, mouseY, partialTick);
         int x = (this.width - W) / 2;
@@ -43,11 +53,12 @@ public class BlindAuctionScreen extends Screen {
             atom = ShopTheme.atomLibAvailable();
         }
         if (atom) {
-            SkiaScreenPainter.paint(g, view, x, y, W, H, mouseX, mouseY);
+            SkiaScreenPainter.paint(g, view, this.width, this.height, x, y, W, H, mouseX, mouseY);
         } else {
+            g.fill(0, 0, this.width, this.height, 0x7A080C16);
             VanillaGfx gfx = new VanillaGfx(g);
-            gfx.fill(x - 7, y - 7, W + 14, H + 14, 0, ShopTheme.borderDim());
-            gfx.fill(x - 6, y - 6, W + 12, H + 12, 0, ShopTheme.content());
+            gfx.fill(x - 9, y - 9, W + 18, H + 18, 0, ShopTheme.borderDim());
+            gfx.fill(x - 8, y - 8, W + 16, H + 16, 0, ShopTheme.content());
             view.render(gfx, x, y, W, H, mouseX, mouseY);
         }
     }

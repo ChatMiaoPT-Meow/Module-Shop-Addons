@@ -18,23 +18,28 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 
 /**
- * 「红包」内容区页面（UI v2）：顶部工具条（标题 · 冷却说明 · 余额）+ 左右两栏。
+ * 「红包」内容区页面（Apple WWDC25 五层级液态玻璃 / 范式 A 工作台型）。
  *
  * <pre>
- * ┌ 发红包 ························· 发送有冷却 · 余额 1,234 星币 ┐
- * │ 左栏：发红包表单            │ 右栏：规则说明（表格）           │
- * │ 类型 / 个数 / 总额 / 口令 / │ ……                               │
- * │ 祝福语 / 预览 / [塞钱进红包]│ 最近查看的红包（小卡，点开详情） │
- * └ 底栏：个数与总额范围 ················ 口令红包需在聊天栏发送口令 ┘
+ * [发红包] [N 个可领] ··············· 发送有冷却  ( 余额 1,234 星币 )
+ * ┌── contentStage (R=12u, 外边距 8u, 内边距 6u) ───────────────────┐
+ * │ ┌─ stageCard (R=6u) ──────┐ ┌─ stageCard (R=6u) ──────────────┐ │
+ * │ │ 发红包表单              │ │ 规则说明（可滚动表格）          │ │
+ * │ │ 类型/个数/总额/口令/祝福│ └─────────────────────────────────┘ │
+ * │ │ 预览 / 提示 / [塞钱]    │ 最近查看的红包                      │
+ * │ │                         │ ┌─ stageCard (R=6u, 可点开详情) ──┐ │
+ * │ └─────────────────────────┘ └─────────────────────────────────┘ │
+ * │ ( 底栏胶囊 R=6u：个数与总额范围 ········ 口令红包发送口令领取 ) │
+ * └─────────────────────────────────────────────────────────────────┘
  * </pre>
  */
 public final class RedPacketPage implements AddonPage {
-    private static final float LABEL_H = 9.0F;
-    private static final float GAP = 5.0F;
-    private static final float PAD = 8.0F;
+    private static final float FORM_PAD = 9.0F;
+    private static final float LABEL_H = 9.5F;
+    private static final float RECENT_SEC_H = 10.5F;
+    private static final float RECENT_CARD_H = 32.0F;
     private static final int RED_A = 0xFFE0434D;
     private static final int RED_B = 0xFFF08A3C;
-    private static final float CARD_H = 30.0F;
 
     private record Rule(String label, String text) {
     }
@@ -67,7 +72,7 @@ public final class RedPacketPage implements AddonPage {
                 RedPacketState.password, v -> RedPacketState.password = v, false);
         this.greetingField = field(host, RedPacketManager.MAX_GREETING, "gui.module_shop_redpacket.greeting_hint",
                 RedPacketState.greeting, v -> RedPacketState.greeting = v, false);
-        // 每次进入页面都刷新货币名与限制（余额本身直接读主商店快照，见 render）。
+        // 每次进入页面都刷新货币名、限制与当前可领取红包统计。
         RedPacketState.requestStatus();
     }
 
@@ -75,7 +80,8 @@ public final class RedPacketPage implements AddonPage {
             Consumer<String> sink, boolean digits) {
         SkiaTextField field = new SkiaTextField(host.screen(), host.font(), max)
                 .placeholder(Component.translatable(hintKey).getString())
-                .fontSize(V2.FS);
+                .capsule(true)
+                .fontSize(V2.FS_S);
         if (digits) {
             field.filteredBox().setFilter(s -> s.chars().allMatch(Character::isDigit));
         }
@@ -123,8 +129,8 @@ public final class RedPacketPage implements AddonPage {
 
     /** 自动换行的文字（顶对齐），返回占用高度。 */
     private static float wrap(Canvas c, String s, float size, int color, float x, float top, float w, int maxLines,
-            boolean bold) {
-        var layout = Text.wrapped(s, bold ? ShopTheme.bold() : ShopTheme.regular(), size, color, w, maxLines);
+            boolean semibold) {
+        var layout = Text.wrapped(s, semibold ? ShopTheme.semibold() : ShopTheme.regular(), size, color, w, maxLines);
         Text.draw(c, layout, x, top);
         return layout.size().height();
     }
@@ -139,50 +145,78 @@ public final class RedPacketPage implements AddonPage {
     public void render(Canvas c, AddonFrame f) {
         String currency = liveCurrency(f.host());
         long balance = f.host().activeBalance();
-        float x = f.x();
-        float y = f.y();
-        float w = f.w();
-        float lw = Math.max(224.0F, Math.min(300.0F, w * 0.46F));
-        float bodyTop = y + V2.BAR;
-        float footY = y + f.h() - V2.FOOT;
 
-        drawToolbar(c, f, currency, balance);
-        drawForm(c, f, x, bodyTop, lw, footY - bodyTop, currency, balance);
-        Draw.fill(c, x + lw - 0.5F, bodyTop, 0.5F, footY - bodyTop, 0, ShopTheme.borderDim());
-        drawRight(c, f, x + lw, bodyTop, w - lw, footY - bodyTop);
+        float stageX = f.x() + ShopTheme.GAP;
+        float stageRight = f.x() + f.w() - ShopTheme.GAP;
+        float stageW = Math.max(40.0F, stageRight - stageX);
+        float barY = f.y() + ShopTheme.GAP;
+        float stageY = f.y() + V2.BAR;
+        float stageH = Math.max(40.0F, f.y() + f.h() - ShopTheme.GAP - stageY);
+        float footY = f.y() + f.h() - V2.FOOT;
 
-        V2.foot(c, x, footY, w,
+        // 1. 顶部工具条（左对齐 stageX，控件统一间隔 ShopTheme.CTRL_GAP）
+        drawToolbar(c, stageX, stageRight, barY, currency, balance);
+
+        // 2. Tier 4 统一柔雾内容舞台（R = 12u，四边外边距均为 8u）
+        ShopTheme.contentStage(c, stageX, stageY, stageW, stageH);
+
+        // 3. 舞台内部双栏（内边距 STAGE_PAD = 6u，内层使用 stageCard R = 6u，严禁玻璃叠玻璃）
+        float innerX = stageX + ShopTheme.STAGE_PAD;
+        float innerW = Math.max(40.0F, stageW - ShopTheme.STAGE_PAD * 2.0F);
+        float bodyY = stageY + ShopTheme.STAGE_PAD;
+        float bodyH = Math.max(24.0F, footY - bodyY - 4.0F);
+        float lw = Math.max(212.0F, Math.min(286.0F, (innerW - ShopTheme.STAGE_PAD) * 0.46F));
+        float rightX = innerX + lw + ShopTheme.STAGE_PAD;
+        float rw = Math.max(40.0F, innerW - lw - ShopTheme.STAGE_PAD);
+
+        drawForm(c, f, innerX, bodyY, lw, bodyH, currency, balance);
+        drawRight(c, f, rightX, bodyY, rw, bodyH);
+
+        // 4. 舞台内同心底栏胶囊（左右与底部均精确内收 6u，胶囊 R = 6u）
+        V2.footInStage(c, stageX, footY, stageW,
                 tr("gui.module_shop_redpacket.foot_limits", RedPacketState.maxCount, V2.money(RedPacketState.minTotal),
                         V2.money(RedPacketState.maxTotal), currency),
                 tr("gui.module_shop_redpacket.foot_hint"));
     }
 
-    private void drawToolbar(Canvas c, AddonFrame f, String currency, long balance) {
-        float x = f.x();
-        float cy = f.y() + V2.BAR / 2;
-        Draw.hairline(c, x, f.y() + V2.BAR - 0.5F, f.w(), ShopTheme.borderDim());
-        float tw = V2.bold(c, tr("gui.module_shop_redpacket.send_title"), V2.FS_T, ShopTheme.text(), x + PAD, cy, 120,
-                Text.Align.LEFT);
-        float right = x + f.w() - PAD;
-        String money = V2.money(balance) + " " + currency;
-        float mw = V2.width(money, V2.FS + 1, true);
-        V2.bold(c, money, V2.FS + 1, ShopTheme.gold(), right - mw, cy, mw + 2, Text.Align.LEFT);
+    private void drawToolbar(Canvas c, float stageX, float stageRight, float barY, String currency, long balance) {
+        float cy = barY + V2.CTRL * 0.5F;
+        float tx = stageX;
+        tx += V2.bold(c, tr("gui.module_shop_redpacket.send_title"), V2.FS_T, ShopTheme.text(), tx, cy, 120.0F,
+                Text.Align.LEFT) + ShopTheme.CTRL_GAP + 1.0F;
+        if (RedPacketState.statusLoaded && RedPacketState.claimableCount > 0) {
+            tx += V2.tag(c, tr("gui.module_shop_redpacket.lobby_badge_active", RedPacketState.claimableCount),
+                    RED_A, tx, cy);
+        }
+
+        // 右侧余额悬浮胶囊（Tier 1 glassPill，高 V2.CTRL）
         String lab = tr("gui.module_shop_redpacket.balance_label");
-        float lwid = V2.width(lab, V2.FS_XS, false);
-        V2.text(c, lab, V2.FS_XS, ShopTheme.text3(), right - mw - 4 - lwid, cy, lwid + 2, Text.Align.LEFT);
-        float noteRight = right - mw - 4 - lwid - 14;
-        float noteLeft = x + PAD + tw + 12;
-        V2.text(c, tr("gui.module_shop_redpacket.cooldown_note"), V2.FS_XS, ShopTheme.text3(), noteLeft, cy,
-                noteRight - noteLeft, Text.Align.RIGHT);
+        String money = V2.money(balance) + " " + currency;
+        float labW = V2.width(lab, V2.FS_XS, ShopTheme.regular());
+        float monW = V2.width(money, V2.FS_S, ShopTheme.semibold());
+        float pillW = Math.min(200.0F, labW + 4.0F + monW + 14.0F);
+        float pillX = stageRight - pillW;
+        ShopTheme.glassPill(c, pillX, barY, pillW, V2.CTRL, 0.0F);
+        V2.text(c, lab, V2.FS_XS, ShopTheme.text3(), pillX + 7.0F, cy, labW + 2.0F, Text.Align.LEFT);
+        V2.semibold(c, money, V2.FS_S, ShopTheme.adaptiveAccent(ShopTheme.gold()),
+                pillX + 7.0F + labW + 4.0F, cy, Math.max(20.0F, pillW - 14.0F - labW - 4.0F), Text.Align.LEFT);
+
+        float noteLeft = tx + ShopTheme.GAP;
+        float noteRight = pillX - ShopTheme.GAP;
+        if (noteRight - noteLeft >= 48.0F) {
+            V2.text(c, tr("gui.module_shop_redpacket.cooldown_note"), V2.FS_XS, ShopTheme.text3(),
+                    noteLeft, cy, noteRight - noteLeft, Text.Align.RIGHT);
+        }
     }
 
     private void drawForm(Canvas c, AddonFrame f, float x, float top, float lw, float h, String currency, long balance) {
-        float fx = x + PAD;
-        float cw = lw - PAD * 2;
-        float bottom = top + h;
-        Draw.fill(c, x, top, lw, 1.5F, 0, RED_A);
+        ShopTheme.stageCard(c, x, top, lw, h, ShopTheme.STAGE_CARD_R, 0.0F);
 
-        // 限制与预览要实时算，先取出
+        float fx = x + FORM_PAD;
+        float cw = Math.max(40.0F, lw - FORM_PAD * 2.0F);
+        float bottom = top + h;
+        float gap = h >= 285.0F ? 6.0F : 3.5F;
+
         sync(this.countField, RedPacketState.count);
         sync(this.totalField, RedPacketState.total);
         sync(this.passwordField, RedPacketState.password);
@@ -190,74 +224,81 @@ public final class RedPacketPage implements AddonPage {
         float mx = f.mouseX();
         float my = f.mouseY();
 
-        float cy = top + 7;
-        // 类型
-        V2.text(c, tr("gui.module_shop_redpacket.type"), V2.FS_XS, ShopTheme.text3(), fx, cy + LABEL_H / 2, cw,
+        float cy = top + 7.0F;
+        // 类型分段器
+        V2.medium(c, tr("gui.module_shop_redpacket.type"), V2.FS_XS, ShopTheme.text3(), fx, cy + LABEL_H * 0.5F, cw,
                 Text.Align.LEFT);
         cy += LABEL_H;
         this.segY = cy;
         this.segRects = V2.segmented(c, new String[]{tr("gui.module_shop_redpacket.mode_lucky_short"),
                 tr("gui.module_shop_redpacket.mode_even_short")}, RedPacketState.lucky ? 0 : 1, fx, cy, null);
-        String modeHint = tr(RedPacketState.lucky ? "gui.module_shop_redpacket.hint_lucky" : "gui.module_shop_redpacket.hint_even");
-        float sx = this.segRects[1][0] + this.segRects[1][1] + 8;
-        V2.text(c, modeHint, V2.FS_XS, ShopTheme.text3(), sx, cy + V2.CTRL / 2, fx + cw - sx, Text.Align.LEFT);
-        cy += V2.CTRL + GAP;
+        String modeHint = tr(RedPacketState.lucky
+                ? "gui.module_shop_redpacket.hint_lucky"
+                : "gui.module_shop_redpacket.hint_even");
+        float sx = V2.segmentedRight(this.segRects) + ShopTheme.GAP;
+        if (fx + cw - sx >= 24.0F) {
+            V2.text(c, modeHint, V2.FS_XS, ShopTheme.text3(), sx, cy + V2.CTRL * 0.5F, fx + cw - sx, Text.Align.LEFT);
+        }
+        cy += V2.CTRL + gap;
 
         // 个数
         label(c, tr("gui.module_shop_redpacket.count"), tr("gui.module_shop_redpacket.range",
                 "1–" + RedPacketState.maxCount), null, fx, cy, cw);
         cy += LABEL_H;
         this.countField.bounds(fx, cy, cw, V2.CTRL).visible(true);
-        cy += V2.CTRL + GAP;
+        cy += V2.CTRL + gap;
 
-        // 总额 + 「全部」
+        // 总额 + 「全部」胶囊按钮
         label(c, tr("gui.module_shop_redpacket.total_lucky"), tr("gui.module_shop_redpacket.range",
                 V2.money(RedPacketState.minTotal) + "–" + V2.money(RedPacketState.maxTotal)),
                 tr("gui.module_shop_redpacket.balance_short", V2.money(balance)), fx, cy, cw);
         cy += LABEL_H;
         String allLabel = tr("gui.module_shop_redpacket.all");
-        float aw = V2.buttonWidth(allLabel) + 4;
-        this.totalField.bounds(fx, cy, cw - aw - 3, V2.CTRL).visible(true);
+        float aw = V2.buttonWidth(allLabel) + 4.0F;
+        this.totalField.bounds(fx, cy, Math.max(40.0F, cw - aw - ShopTheme.CTRL_GAP), V2.CTRL).visible(true);
         this.allRect = new float[]{fx + cw - aw, cy, aw, V2.CTRL};
         V2.button(c, allLabel, balance > 0 ? V2.Btn.NORMAL : V2.Btn.DISABLED, this.allRect[0], cy, aw, V2.CTRL,
-                over(f, this.allRect) ? 1.0F : 0.0F);
-        cy += V2.CTRL + GAP;
+                balance > 0 && over(f, this.allRect) ? 1.0F : 0.0F);
+        cy += V2.CTRL + gap;
 
         // 口令
         label(c, tr("gui.module_shop_redpacket.password"), RedPacketState.password.length() + " / "
                 + RedPacketManager.MAX_PASSWORD, null, fx, cy, cw);
         cy += LABEL_H;
         this.passwordField.bounds(fx, cy, cw, V2.CTRL).visible(true);
-        cy += V2.CTRL + GAP;
+        cy += V2.CTRL + gap;
 
         // 祝福语
         label(c, tr("gui.module_shop_redpacket.greeting"), RedPacketState.greeting.length() + " / "
                 + RedPacketManager.MAX_GREETING, null, fx, cy, cw);
         cy += LABEL_H;
         this.greetingField.bounds(fx, cy, cw, V2.CTRL).visible(true);
-        cy += V2.CTRL + GAP;
+        cy += V2.CTRL + gap;
 
         for (SkiaTextField field : fields()) {
             field.render(c, mx, my, f.dtMs());
         }
 
-        // 底部：发送按钮（贴底）、提示行、预览（中间弹性）
-        float sendH = V2.CTRL + 2;
-        float sendY = bottom - 6 - sendH;
-        float msgCy = sendY - 8;
-        float prevH = Math.max(26.0F, Math.min(46.0F, msgCy - 6 - cy));
-        drawPreview(c, fx, cy, cw, prevH, currency);
+        // 底部：主操作胶囊按钮（贴底）、实时校验提示行、预览胶囊区
+        float sendH = V2.CTRL + 2.0F;
+        float sendY = bottom - 8.0F - sendH;
+        float msgCy = sendY - 8.0F;
+        float prevH = Math.max(26.0F, Math.min(48.0F, msgCy - 7.0F - cy));
+        if (prevH >= 24.0F && cy + prevH <= msgCy - 4.0F) {
+            drawPreview(c, fx, cy, cw, prevH, currency);
+        }
 
         Component live = RedPacketState.validate(currency, balance, false);
         String msg;
         int msgColor;
         if (live != null) {
             msg = live.getString();
-            msgColor = ShopTheme.red();
+            msgColor = ShopTheme.adaptiveAccent(ShopTheme.red());
         } else if (!RedPacketState.message.getString().isEmpty()) {
             msg = RedPacketState.message.getString();
-            msgColor = RedPacketState.messageError ? ShopTheme.red()
-                    : (System.currentTimeMillis() - RedPacketState.sentAt < 4000L ? ShopTheme.green() : ShopTheme.text2());
+            msgColor = RedPacketState.messageError ? ShopTheme.adaptiveAccent(ShopTheme.red())
+                    : (System.currentTimeMillis() - RedPacketState.sentAt < 4000L
+                            ? ShopTheme.adaptiveAccent(ShopTheme.green()) : ShopTheme.text2());
         } else {
             msg = "";
             msgColor = ShopTheme.text2();
@@ -267,46 +308,51 @@ public final class RedPacketPage implements AddonPage {
         this.sendRect = new float[]{fx, sendY, cw, sendH};
         boolean waiting = RedPacketState.waiting;
         float hover = !waiting && over(f, this.sendRect) ? 1.0F : 0.0F;
-        Draw.gradientH(c, fx, sendY, cw, sendH, V2.R, Draw.lerp(RED_A, 0xFFFFFFFF, 0.14F * hover),
+        float pillR = sendH * 0.5F;
+        Draw.gradientH(c, fx, sendY, cw, sendH, pillR,
+                Draw.lerp(RED_A, 0xFFFFFFFF, 0.14F * hover),
                 Draw.lerp(RED_B, 0xFFFFFFFF, 0.14F * hover));
         if (waiting) {
-            Draw.fill(c, fx, sendY, cw, sendH, V2.R, Draw.alpha(ShopTheme.content(), 0.45F));
+            Draw.fill(c, fx, sendY, cw, sendH, pillR, Draw.alpha(ShopTheme.dark() ? 0xFF000000 : 0xFFFFFFFF, 0.30F));
         }
-        V2.bold(c, tr(waiting ? "gui.module_shop_redpacket.sending" : "gui.module_shop_redpacket.send"), V2.FS, 0xFFFFFFFF,
-                fx, sendY + sendH / 2, cw, Text.Align.CENTER);
+        V2.semibold(c, tr(waiting ? "gui.module_shop_redpacket.sending" : "gui.module_shop_redpacket.send"),
+                V2.FS, 0xFFFFFFFF, fx, sendY + sendH * 0.5F, cw, Text.Align.CENTER);
     }
 
     private static void label(Canvas c, String left, String rightText, String rightGold, float x, float top, float w) {
-        float cy = top + LABEL_H / 2;
-        V2.text(c, left, V2.FS_XS, ShopTheme.text3(), x, cy, w, Text.Align.LEFT);
+        float cy = top + LABEL_H * 0.5F;
+        V2.medium(c, left, V2.FS_XS, ShopTheme.text3(), x, cy, w, Text.Align.LEFT);
         float right = x + w;
         if (rightGold != null) {
-            float gw = V2.width(rightGold, V2.FS_XS, true);
-            V2.bold(c, rightGold, V2.FS_XS, ShopTheme.gold(), right - gw, cy, gw + 2, Text.Align.LEFT);
-            right -= gw + 6;
+            float gw = V2.width(rightGold, V2.FS_XS, ShopTheme.medium());
+            V2.medium(c, rightGold, V2.FS_XS, ShopTheme.adaptiveAccent(ShopTheme.gold()), right - gw, cy, gw + 2.0F,
+                    Text.Align.LEFT);
+            right -= gw + 6.0F;
         }
         if (rightText != null) {
-            float rw = V2.width(rightText, V2.FS_XS, false);
-            V2.text(c, rightText, V2.FS_XS, ShopTheme.text3(), right - rw, cy, rw + 2, Text.Align.LEFT);
+            float rw = V2.width(rightText, V2.FS_XS, ShopTheme.regular());
+            V2.text(c, rightText, V2.FS_XS, ShopTheme.text3(), right - rw, cy, rw + 2.0F, Text.Align.LEFT);
         }
     }
 
     private void drawPreview(Canvas c, float x, float y, float w, float h, String currency) {
-        Draw.fill(c, x, y, w, h, V2.R, Draw.alpha(RED_A, 0.10F));
-        Draw.stroke(c, x, y, w, h, V2.R, 0.5F, Draw.alpha(RED_A, 0.45F));
+        float r = ShopTheme.STAGE_CARD_R;
+        boolean dark = ShopTheme.dark();
+        Draw.fill(c, x, y, w, h, r, Draw.alpha(RED_A, dark ? 0.14F : 0.08F));
+        Draw.stroke(c, x, y, w, h, r, 0.6F, Draw.alpha(RED_A, dark ? 0.38F : 0.26F));
         long cnt = RedPacketState.parse(RedPacketState.count);
         long total = RedPacketState.parse(RedPacketState.total);
         boolean ok = cnt >= 1L && total >= cnt;
-        float tx = x + 7;
-        float tw = w - 14;
+        float tx = x + 8.0F;
+        float tw = Math.max(20.0F, w - 16.0F);
         if (!ok) {
             wrap(c, tr("gui.module_shop_redpacket.preview_idle", RedPacketState.expireMinutes > 0
-                    ? RedPacketView.minutesText(RedPacketState.expireMinutes) : ""), V2.FS_S, ShopTheme.text2(), tx, y + 6, tw,
-                    h >= 38 ? 3 : 2, false);
+                    ? RedPacketView.minutesText(RedPacketState.expireMinutes) : ""), V2.FS_S, ShopTheme.text2(),
+                    tx, y + 7.0F, tw, h >= 38.0F ? 3 : 2, false);
             return;
         }
-        V2.bold(c, tr("gui.module_shop_redpacket.preview_head", cnt, V2.money(total), currency), V2.FS + 1,
-                ShopTheme.text(), tx, y + 9, tw, Text.Align.LEFT);
+        V2.semibold(c, tr("gui.module_shop_redpacket.preview_head", cnt, V2.money(total), currency), V2.FS,
+                ShopTheme.text(), tx, y + 10.0F, tw, Text.Align.LEFT);
         String detail;
         if (RedPacketState.lucky) {
             detail = tr("gui.module_shop_redpacket.preview_lucky_note");
@@ -316,7 +362,7 @@ public final class RedPacketPage implements AddonPage {
             detail = tr("gui.module_shop_redpacket.preview_even_rem_each", V2.money(total / cnt),
                     V2.money(total / cnt + 1), total % cnt, currency);
         }
-        wrap(c, detail, V2.FS_S, ShopTheme.text2(), tx, y + 17, tw, h >= 38 ? 2 : 1, false);
+        wrap(c, detail, V2.FS_S, ShopTheme.text2(), tx, y + 17.5F, tw, h >= 38.0F ? 2 : 1, false);
     }
 
     // ------------------------------------------------------------------ 右栏
@@ -338,75 +384,81 @@ public final class RedPacketPage implements AddonPage {
 
     private void drawRight(Canvas c, AddonFrame f, float x, float top, float w, float h) {
         CompoundTag last = RedPacketState.lastDetail;
-        float bottom = top + h;
-        float cardBlock = last == null ? 0 : LABEL_H + CARD_H + 14;
-        float tableBottom = bottom - cardBlock;
+        float cardBlock = last == null ? 0.0F : ShopTheme.STAGE_PAD + RECENT_SEC_H + 2.0F + RECENT_CARD_H;
+        float rulesH = Math.max(40.0F, h - cardBlock);
 
-        // 规则表
-        float[][] cols = V2.columns(x, w, PAD, 6, 52, 0);
+        // 规则说明轻卡片（圆角裁切保证表头与斑马纹严格同心）
+        ShopTheme.stageCard(c, x, top, w, rulesH, ShopTheme.STAGE_CARD_R, 0.0F);
+        int savedCard = c.save();
+        Draw.clipRounded(c, x, top, w, rulesH, ShopTheme.STAGE_CARD_R);
+
+        float[][] cols = V2.columns(x, w, 8.0F, 6.0F, 52.0F, 0.0F);
         V2.tableHead(c, x, top, w, cols, new String[]{tr("gui.module_shop_redpacket.rules_item"),
                 tr("gui.module_shop_redpacket.rules_desc")}, new Text.Align[]{Text.Align.LEFT, Text.Align.LEFT}, -1, false);
         float listTop = top + V2.HEAD;
-        float viewH = Math.max(0, tableBottom - listTop);
+        float viewH = Math.max(0.0F, rulesH - V2.HEAD);
         this.rulesRect = new float[]{x, listTop, w, viewH};
         List<Rule> rules = rules();
         float[] hs = new float[rules.size()];
-        float total = 0;
-        float descW = cols[1][1] - (viewH > 0 ? 4 : 0);
+        float total = 0.0F;
+        float descW = Math.max(20.0F, cols[1][1] - 4.0F);
         for (int i = 0; i < hs.length; i++) {
-            hs[i] = Math.max(V2.ROW, wrapHeight(rules.get(i).text(), V2.FS_S, descW, 3) + 7);
+            hs[i] = Math.max(V2.ROW, wrapHeight(rules.get(i).text(), V2.FS_S, descW, 3) + 7.0F);
             total += hs[i];
         }
         this.rulesScroll.setContent(total, viewH);
         this.rulesScroll.update();
-        int saved = c.save();
+        int savedList = c.save();
         Draw.clip(c, x, listTop, w, viewH);
         float ry = listTop - this.rulesScroll.offset();
         for (int i = 0; i < hs.length; i++) {
             if (ry + hs[i] >= listTop && ry <= listTop + viewH) {
-                V2.rowBg(c, x, ry, w, hs[i], i, 0, false);
-                V2.bold(c, rules.get(i).label(), V2.FS_S, i == 4 ? ShopTheme.red() : ShopTheme.text(), cols[0][0],
-                        ry + 7.5F, cols[0][1], Text.Align.LEFT);
+                V2.rowBg(c, x, ry, w, hs[i], i, 0.0F, false);
+                V2.semibold(c, rules.get(i).label(), V2.FS_S,
+                        i == 4 ? ShopTheme.adaptiveAccent(RED_A) : ShopTheme.text(),
+                        cols[0][0], ry + 8.0F, cols[0][1], Text.Align.LEFT);
                 wrap(c, rules.get(i).text(), V2.FS_S, ShopTheme.text2(), cols[1][0], ry + 3.5F, descW, 3, false);
             }
             ry += hs[i];
         }
-        c.restoreToCount(saved);
+        c.restoreToCount(savedList);
         this.rulesScroll.drawBar(c, x, listTop, w, viewH, f.mouseX(), f.mouseY(), f.dtMs());
+        c.restoreToCount(savedCard);
 
-        // 最近查看的红包
+        // 最近查看的红包（独立同级 stageCard，绝不嵌套）
         this.cardRect = null;
         if (last != null) {
-            float cy = tableBottom + 7;
-            V2.section(c, tr("gui.module_shop_redpacket.recent"), x + PAD, cy + LABEL_H / 2, w - PAD * 2);
-            float cardY = cy + LABEL_H + 2;
-            this.cardRect = new float[]{x + PAD, cardY, w - PAD * 2, CARD_H};
+            float secY = top + rulesH + ShopTheme.STAGE_PAD;
+            V2.section(c, tr("gui.module_shop_redpacket.recent"), x + 2.0F, secY + RECENT_SEC_H * 0.5F,
+                    Math.max(20.0F, w - 4.0F));
+            float cardY = secY + RECENT_SEC_H + 2.0F;
+            this.cardRect = new float[]{x, cardY, w, RECENT_CARD_H};
             drawRecent(c, f, last, this.cardRect);
         }
     }
 
     private void drawRecent(Canvas c, AddonFrame f, CompoundTag t, float[] r) {
         boolean hover = over(f, r);
-        Draw.fill(c, r[0], r[1], r[2], r[3], V2.R, hover ? ShopTheme.rowHover() : ShopTheme.card());
-        Draw.stroke(c, r[0], r[1], r[2], r[3], V2.R, 0.5F, hover ? ShopTheme.border() : ShopTheme.borderDim());
-        float x = r[0] + 7;
-        float right = r[0] + r[2] - 7;
+        ShopTheme.stageCard(c, r[0], r[1], r[2], r[3], ShopTheme.STAGE_CARD_R, hover ? 1.0F : 0.0F);
+        float x = r[0] + 8.0F;
+        float right = r[0] + r[2] - 8.0F;
         RedPacketView.Status st = RedPacketView.status(t);
         int stColor = st == RedPacketView.Status.ACTIVE ? ShopTheme.gold()
                 : st == RedPacketView.Status.DONE ? ShopTheme.green() : ShopTheme.text3();
-        float cy1 = r[1] + 9;
+        float cy1 = r[1] + 10.5F;
         float tx = x;
-        tx += V2.tag(c, RedPacketView.modeName(t), t.getBooleanOr("lucky", false) ? ShopTheme.red() : ShopTheme.accent(), tx, cy1);
+        tx += V2.tag(c, RedPacketView.modeName(t), t.getBooleanOr("lucky", false) ? RED_A : ShopTheme.accent(), tx, cy1);
         tx += V2.tag(c, RedPacketView.statusName(st), stColor, tx, cy1);
         String open = tr("gui.module_shop_redpacket.recent_open");
-        float ow = V2.width(open, V2.FS_XS, false);
-        V2.text(c, open, V2.FS_XS, hover ? ShopTheme.accent() : ShopTheme.text3(), right - ow, cy1, ow + 2, Text.Align.LEFT);
-        V2.bold(c, RedPacketView.greeting(t), V2.FS_S, ShopTheme.text(), tx + 2, cy1, right - ow - 6 - tx - 2,
-                Text.Align.LEFT);
+        float ow = V2.width(open, V2.FS_XS, ShopTheme.medium());
+        V2.medium(c, open, V2.FS_XS, hover ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : ShopTheme.text3(),
+                right - ow, cy1, ow + 2.0F, Text.Align.LEFT);
+        V2.semibold(c, RedPacketView.greeting(t), V2.FS_S, ShopTheme.text(), tx + 2.0F, cy1,
+                Math.max(16.0F, right - ow - 6.0F - tx - 2.0F), Text.Align.LEFT);
         String cur = t.getStringOr("currency", "");
         V2.text(c, tr("gui.module_shop_redpacket.recent_line", t.getStringOr("sender", ""), RedPacketView.claimCount(t),
-                t.getIntOr("count", 0), V2.money(RedPacketView.claimed(t)), V2.money(t.getLongOr("total", 0L)), cur), V2.FS_XS,
-                ShopTheme.text2(), x, r[1] + 21, r[2] - 14, Text.Align.LEFT);
+                t.getIntOr("count", 0), V2.money(RedPacketView.claimed(t)), V2.money(t.getLongOr("total", 0L)), cur),
+                V2.FS_XS, ShopTheme.text2(), x, r[1] + 22.5F, Math.max(20.0F, r[2] - 16.0F), Text.Align.LEFT);
     }
 
     // ------------------------------------------------------------------ 输入

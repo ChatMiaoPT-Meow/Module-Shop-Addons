@@ -38,7 +38,7 @@ description='''
 
 [[dependencies.module_shop_mobdrop]]
     modId="atomlib"
-    type="optional"
+    type="required"
     versionRange="${atomlib_version_range}"
     ordering="AFTER"
     side="CLIENT"

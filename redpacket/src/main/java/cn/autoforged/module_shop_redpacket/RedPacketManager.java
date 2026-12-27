@@ -113,6 +113,7 @@ public final class RedPacketManager {
         if (!AtomChatRedPacketBridge.sendPacket(server, player, packet, currency, packet.greeting, fallback)) {
             broadcast(server, fallback);
         }
+        broadcastStatus(server);
         return null;
     }
 
@@ -241,6 +242,11 @@ public final class RedPacketManager {
         if (packet.finished && RedPacketConfig.ANNOUNCE_FINISHED.get()) {
             broadcast(server, finishedAnnouncement(packet, currency));
         }
+        if (packet.finished) {
+            broadcastStatus(server);
+        } else {
+            sendStatus(player);
+        }
     }
 
     private static Component finishedAnnouncement(RedPacket packet, String currency) {
@@ -346,9 +352,37 @@ public final class RedPacketManager {
         RedPacketNetwork.sendToPlayer(player, tag);
     }
 
-    /** 发红包界面打开时要的数据：余额、货币名、限制。 */
+    /** 发红包界面与首页小组件要的数据：余额、货币名、限制与当前可领取红包统计。 */
     public static void sendStatus(ServerPlayer player) {
         CurrencyUnit unit = ModuleShopApi.economy().activeCurrency();
+        RedPacketSavedData data = RedPacketSavedData.get(player.level().getServer());
+        long now = System.currentTimeMillis();
+        boolean allowSelf = RedPacketConfig.ALLOW_SELF_CLAIM.get();
+        int activeTotal = 0;
+        int claimableCount = 0;
+        int passwordCount = 0;
+        String latestSender = "";
+        String latestGreeting = "";
+        long latestCreated = -1L;
+        for (RedPacket packet : data.all()) {
+            if (packet.finished || packet.refunded > 0L || now >= packet.expiresAt || packet.isEmpty()) {
+                continue;
+            }
+            activeTotal++;
+            boolean alreadyClaimed = packet.claimOf(player.getUUID()) != null;
+            boolean blockedSelf = packet.sender.equals(player.getUUID()) && !allowSelf;
+            if (!alreadyClaimed && !blockedSelf) {
+                claimableCount++;
+                if (packet.hasPassword()) {
+                    passwordCount++;
+                }
+                if (packet.createdAt >= latestCreated) {
+                    latestCreated = packet.createdAt;
+                    latestSender = packet.senderName;
+                    latestGreeting = packet.greeting;
+                }
+            }
+        }
         CompoundTag tag = new CompoundTag();
         tag.putString("type", "status");
         tag.putLong("balance", ModuleShopApi.economy().balanceActive(player.getUUID()));
@@ -357,7 +391,21 @@ public final class RedPacketManager {
         tag.putLong("minTotal", RedPacketConfig.MIN_TOTAL.get());
         tag.putLong("maxTotal", RedPacketConfig.MAX_TOTAL.get());
         tag.putInt("expireMinutes", RedPacketConfig.EXPIRE_MINUTES.get());
+        tag.putInt("activeTotal", activeTotal);
+        tag.putInt("claimableCount", claimableCount);
+        tag.putInt("passwordCount", passwordCount);
+        tag.putString("latestSender", latestSender);
+        tag.putString("latestGreeting", latestGreeting);
         RedPacketNetwork.sendToPlayer(player, tag);
+    }
+
+    private static void broadcastStatus(MinecraftServer server) {
+        if (server == null) {
+            return;
+        }
+        for (ServerPlayer online : server.getPlayerList().getPlayers()) {
+            sendStatus(online);
+        }
     }
 
     // ================================================================ tick：过期退款 / 清理
@@ -378,6 +426,7 @@ public final class RedPacketManager {
         tickCounter = 0;
         RedPacketSavedData data = RedPacketSavedData.get(server);
         long now = System.currentTimeMillis();
+        boolean anyExpired = false;
         for (RedPacket packet : data.all()) {
             if (packet.finished || now < packet.expiresAt) {
                 continue;
@@ -398,6 +447,7 @@ public final class RedPacketManager {
             packet.pending.clear();
             packet.refunded = left;
             packet.finished = true;
+            anyExpired = true;
             data.setDirty();
             AtomChatRedPacketBridge.onExpired(server, packet);
             ServerPlayer owner = server.getPlayerList().getPlayer(packet.sender);
@@ -406,6 +456,9 @@ public final class RedPacketManager {
                         packet.claims.size(), packet.count, left, packetCurrency(packet))
                         .withStyle(ChatFormatting.GRAY).append("  ").append(detailButton(packet.id)));
             }
+        }
+        if (anyExpired) {
+            broadcastStatus(server);
         }
         data.prune(now, RedPacketConfig.KEEP_HISTORY_HOURS.get() * 3_600_000L);
     }

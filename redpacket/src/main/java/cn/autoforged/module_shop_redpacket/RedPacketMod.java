@@ -42,13 +42,13 @@ public class RedPacketMod {
 
     static void checkApiVersion() {
         try {
-            if (!cn.autoforged.module_shop.api.ApiVersion.atLeast(1, 5)) {
-                throw new IllegalStateException("红包附属需要 Module-Shop >= 1.8.1 或 Module-Shop-Eco >= 2.7.1（API >= 1.5.0），当前版本："
+            if (!cn.autoforged.module_shop.api.ApiVersion.atLeast(1, 9)) {
+                throw new IllegalStateException("红包附属需要 Module-Shop >= 2.1.0（API >= 1.9.0），当前版本："
                         + cn.autoforged.module_shop.api.ApiVersion.describe());
             }
         } catch (LinkageError e) {
             throw new IllegalStateException(
-                    "当前附属需要 Module-Shop >= 1.8.1 或 Module-Shop-Eco >= 2.7.1（API >= 1.5.0），请升级模块商店本体！", e);
+                    "当前附属需要 Module-Shop >= 2.1.0（API >= 1.9.0），请升级模块商店本体！", e);
         }
     }
 
