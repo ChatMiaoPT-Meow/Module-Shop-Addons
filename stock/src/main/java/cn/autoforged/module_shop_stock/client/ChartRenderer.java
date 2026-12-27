@@ -121,8 +121,9 @@ public final class ChartRenderer {
         int lastColor = end >= 2 && last < ac[end - 2] ? ShopTheme.green() : ShopTheme.red();
         Draw.line(canvas, x, lastY, x + slot * (bars - 0.5F), lastY, 0.7F, Draw.alpha(lastColor, 0.45F));
         String lastText = StockMarketState.number(last);
-        Draw.fill(canvas, x + plotW + 0.5F, lastY - 5.0F, axisW - 0.5F, 10.0F, 2.0F, ShopTheme.text());
-        Text.drawLine(canvas, lastText, ShopTheme.regular(), 6.5F, ShopTheme.content(),
+        int lastInk = ShopTheme.dark() ? 0xFF111827 : 0xFFFFFFFF;
+        Draw.fill(canvas, x + plotW + 0.5F, lastY - 5.0F, axisW - 0.5F, 10.0F, 5.0F, ShopTheme.text());
+        Text.drawLine(canvas, lastText, ShopTheme.semibold(), 6.5F, lastInk,
                 x + plotW + 0.5F, lastY, axisW - 0.5F, Text.Align.CENTER);
 
         if (lastY > top + 14.0F) {
@@ -145,20 +146,22 @@ public final class ChartRenderer {
 
         boolean hoverChart = mouseX >= x && mouseX <= x + plotW && mouseY >= top && mouseY <= volumeTop + VOLUME_H;
         String zoomLabel = String.format(Locale.ROOT, "×%.1f·%d根", StockMarketState.zoomRatio(), bars);
-        float badgeW = Text.width(zoomLabel, ShopTheme.regular(), 6.5F) + 5.0F;
-        Draw.fill(canvas, x + 1.5F, top + 1.5F, badgeW, 9.0F, 2.0F,
-                Draw.alpha(hoverChart ? ShopTheme.accentTint() : ShopTheme.card(), 0.82F));
-        Text.drawLine(canvas, zoomLabel, ShopTheme.regular(), 6.5F,
-                hoverChart ? ShopTheme.accent() : ShopTheme.text2(),
-                x + 4.0F, top + 6.0F, badgeW, Text.Align.LEFT);
+        float badgeW = Text.width(zoomLabel, ShopTheme.medium(), 6.5F) + 6.0F;
+        int zoomBg = hoverChart
+                ? Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.24F : 0.14F)
+                : Draw.alpha(ShopTheme.dark() ? 0xFFFFFFFF : 0xFF000000, ShopTheme.dark() ? 0.10F : 0.06F);
+        int zoomFg = hoverChart ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : ShopTheme.text2();
+        Draw.fill(canvas, x + 1.5F, top + 1.5F, badgeW, 9.0F, 4.5F, zoomBg);
+        Text.drawLine(canvas, zoomLabel, ShopTheme.medium(), 6.5F, zoomFg,
+                x + 4.5F, top + 6.0F, badgeW, Text.Align.LEFT);
 
         if (chart.anySeeded(first, end)) {
             String tag = Component.translatable("gui.stock.chart_seeded").getString();
-            float tagW = Text.width(tag, ShopTheme.regular(), 6.5F) + 5.0F;
-            Draw.fill(canvas, x + plotW - tagW - 1.5F, top + 1.5F, tagW, 9.0F, 2.0F,
-                    Draw.alpha(ShopTheme.card(), 0.82F));
-            Text.drawLine(canvas, tag, ShopTheme.regular(), 6.5F, ShopTheme.gold(),
-                    x + plotW - tagW + 1.0F, top + 6.0F, tagW, Text.Align.LEFT);
+            float tagW = Text.width(tag, ShopTheme.medium(), 6.5F) + 6.0F;
+            Draw.fill(canvas, x + plotW - tagW - 1.5F, top + 1.5F, tagW, 9.0F, 4.5F,
+                    Draw.alpha(ShopTheme.gold(), ShopTheme.dark() ? 0.22F : 0.14F));
+            Text.drawLine(canvas, tag, ShopTheme.medium(), 6.5F, ShopTheme.adaptiveAccent(ShopTheme.gold()),
+                    x + plotW - tagW + 1.5F, top + 6.0F, tagW, Text.Align.LEFT);
         }
 
         if (hoverChart) {
@@ -171,10 +174,10 @@ public final class ChartRenderer {
             Draw.line(canvas, x, my, x + plotW, my, 0.7F, Draw.alpha(ShopTheme.text2(), 0.45F));
 
             String ohlc = Component.translatable("gui.stock.chart_ohlc", ah[bar], al[bar], ac[bar]).getString();
-            Text.drawLine(canvas, ohlc, ShopTheme.regular(), 6.5F,
-                    ac[bar] >= ao[bar] ? ShopTheme.red() : ShopTheme.green(),
-                    x + badgeW + 3.5F, top + 6.0F, plotW - badgeW - 4.0F, Text.Align.LEFT);
-            Text.drawLine(canvas, axisTime(chart, at[bar], true), ShopTheme.bold(), 6.5F, ShopTheme.text(),
+            int ohlcColor = ShopTheme.adaptiveAccent(ac[bar] >= ao[bar] ? ShopTheme.red() : ShopTheme.green());
+            Text.drawLine(canvas, ohlc, ShopTheme.medium(), 6.5F, ohlcColor,
+                    x + badgeW + 4.0F, top + 6.0F, plotW - badgeW - 5.0F, Text.Align.LEFT);
+            Text.drawLine(canvas, axisTime(chart, at[bar], true), ShopTheme.semibold(), 6.5F, ShopTheme.text(),
                     x, timeTop + TIME_H / 2.0F, plotW - 2.0F, Text.Align.CENTER);
         }
     }

@@ -29,14 +29,14 @@ description='''
 [[dependencies.module_shop_blind]]
     modId="module_shop"
     type="required"
-    versionRange="[1.8.0,)"
+    versionRange="[2.1.0,)"
     ordering="AFTER"
     side="BOTH"
 
 [[dependencies.module_shop_blind]]
     modId="atomlib"
     type="required"
-    versionRange="[0.1.0-beta,)"
+    versionRange="[0.4.0,)"
     ordering="AFTER"
     side="CLIENT"
     reason="盲仓页面使用与模组商店一致的 AtomLib 绘制；不可用时提供原版回退界面。"

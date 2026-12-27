@@ -21,6 +21,20 @@ public final class BlindTheme {
     public static int red() { return ShopTheme.red(); }
     public static int redTint() { return ShopTheme.redTint(); }
 
+    /** 双端自适应 WCAG AA 文字强调色（深色自动提亮，浅色自动压实）。 */
+    public static int adaptive(int argb) {
+        return ShopTheme.adaptiveAccent(argb);
+    }
+
+    /** 根据背景亮度选择深墨色或纯白前景字，确保亮金/亮绿实心徽章清晰可读。 */
+    public static int inkOn(int bgArgb) {
+        int r = (bgArgb >>> 16) & 0xFF;
+        int g = (bgArgb >>> 8) & 0xFF;
+        int b = bgArgb & 0xFF;
+        double lum = (0.299D * r + 0.587D * g + 0.114D * b) / 255.0D;
+        return lum > 0.62D ? 0xFF111827 : 0xFFFFFFFF;
+    }
+
     /** 稀有：蓝；史诗：紫；传说：金（随皮肤）。 */
     public static int rarity(int rarity) {
         return switch (rarity) {

@@ -1,46 +1,58 @@
 package com.atoms.Bshop.blind.client;
 
 import cn.autoforged.module_shop.api.client.ShopModules;
+import com.atoms.Bshop.blind.BlindAuctionMod;
 import com.atoms.Bshop.blind.client.ui.BlindSound;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
-import net.neoforged.bus.api.IEventBus;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import org.lwjgl.glfw.GLFW;
 
-/** 客户端入口：商店侧栏内容页（AtomLib）+ 回退界面 + 快捷键 + 可选实机自动截屏巡检器。 */
+/** 客户端入口（Dist.CLIENT 严格隔离）：商店侧栏内容页 + 首页小组件 + 回退界面 + 快捷键。 */
+@EventBusSubscriber(modid = BlindAuctionMod.MODID, value = Dist.CLIENT)
 public final class BlindAuctionClient {
     public static final String MODULE_ID = "module_shop_blind";
     public static KeyMapping OPEN_BLIND_KEY;
+    private static boolean gameBusRegistered;
 
     private BlindAuctionClient() {}
 
-    public static void init(IEventBus modBus) {
-        modBus.addListener((FMLClientSetupEvent event) -> event.enqueueWork(() ->
-                ShopModules.registerPage(MODULE_ID,
-                        () -> Component.translatable("module_shop_blind.nav.title"),
-                        BlindAuctionPage::new,
-                        BlindAuctionScreen::new)));
-        modBus.addListener(BlindAuctionClient::onRegisterKeys);
-        NeoForge.EVENT_BUS.addListener(BlindAuctionClient::onClientTick);
-        NeoForge.EVENT_BUS.addListener(BlindAuctionClient::onScreenKey);
-        NeoForge.EVENT_BUS.addListener(BlindAuctionClient::onScreenChar);
-        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) -> {
-            BlindAuctionState.reset();
-            BlindSound.resetTracking();
+    @SubscribeEvent
+    public static void onClientSetup(FMLClientSetupEvent event) {
+        event.enqueueWork(() -> {
+            ShopModules.registerPage(MODULE_ID,
+                    () -> Component.translatable("module_shop_blind.nav.title"),
+                    BlindAuctionPage::new,
+                    BlindAuctionScreen::new);
+            BlindVaultHomeWidget.register();
         });
-        if (BlindRealTour.enabled()) {
-            NeoForge.EVENT_BUS.addListener(BlindRealTour::onClientTick);
+        if (!gameBusRegistered) {
+            gameBusRegistered = true;
+            NeoForge.EVENT_BUS.addListener(BlindAuctionClient::onClientTick);
+            NeoForge.EVENT_BUS.addListener(BlindAuctionClient::onScreenKey);
+            NeoForge.EVENT_BUS.addListener(BlindAuctionClient::onScreenChar);
+            NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
+                BlindAuctionState.reset();
+                BlindSound.resetTracking();
+            });
+            if (BlindRealTour.enabled()) {
+                NeoForge.EVENT_BUS.addListener(BlindRealTour::onClientTick);
+            }
         }
     }
 
-    private static void onRegisterKeys(RegisterKeyMappingsEvent event) {
+    @SubscribeEvent
+    public static void onRegisterKeys(RegisterKeyMappingsEvent event) {
         OPEN_BLIND_KEY = new KeyMapping("key.module_shop_blind.open", InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_B, "key.categories.module_shop_blind");
         event.register(OPEN_BLIND_KEY);

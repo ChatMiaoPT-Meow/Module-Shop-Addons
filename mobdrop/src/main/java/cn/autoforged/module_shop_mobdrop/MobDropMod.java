@@ -52,14 +52,14 @@ public final class MobDropMod {
 
     static void checkApiVersion() {
         try {
-            if (!ApiVersion.atLeast(1, 5)) {
+            if (!ApiVersion.atLeast(1, 9)) {
                 throw new IllegalStateException(
-                        "打怪掉钱附属需要 Module-Shop >= 1.8.0（API >= 1.5.0），当前版本："
+                        "打怪掉钱附属需要 Module-Shop >= 2.1.0（API >= 1.9.0），当前版本："
                                 + ApiVersion.describe());
             }
         } catch (LinkageError e) {
             throw new IllegalStateException(
-                    "打怪掉钱附属需要 Module-Shop >= 1.8.0（API >= 1.5.0），请升级模块商店本体！", e);
+                    "打怪掉钱附属需要 Module-Shop >= 2.1.0（API >= 1.9.0），请升级模块商店本体！", e);
         }
     }
 

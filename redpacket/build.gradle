@@ -57,11 +57,20 @@ configurations {
 apply from: 'gradle/atomlib.gradle'
 
 dependencies {
-    // 只对模块商店的公共 API 层编译：ModuleShopApi（经济 / 邮件）+ api.client（侧栏页面 + UI 套件）。
+    // 只对模块商店的公共 API 层编译：ModuleShopApi（经济 / 邮件）+ api.client（侧栏页面 + 小组件 + UI 套件）。
     compileOnly files(shopApiJar)
     if (new File(shopJar).isFile()) {
         localRuntime files(shopJar)
     }
+    testImplementation files(shopApiJar)
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
+    testCompileOnly files(sourceSets.main.compileClasspath)
+}
+
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
+    classpath += sourceSets.main.runtimeClasspath
 }
 
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
@@ -69,10 +78,11 @@ tasks.withType(ProcessResources).configureEach { filteringCharset = 'UTF-8' }
 
 tasks.named('processResources', ProcessResources).configure {
     def replaceProperties = [
-            minecraft_version: minecraft_version,
-            mod_id           : mod_id,
-            mod_name         : mod_name,
-            mod_version      : mod_version,
+            minecraft_version       : minecraft_version,
+            mod_id                  : mod_id,
+            mod_name                : mod_name,
+            mod_version             : mod_version,
+            module_shop_version_range: module_shop_version_range,
     ]
     inputs.properties replaceProperties
     filesMatching('META-INF/neoforge.mods.toml') {

@@ -339,21 +339,20 @@ public final class QuestAdminView {
             dirty = false;
         }
 
-        float pad = 8.0F;
-        float ix = x + pad;
-        float iw = w - pad * 2.0F;
+        float ix = x;
+        float iw = w;
 
-        // 1. 顶部工作台导航条
-        float barH = 22.0F;
+        // 1. 顶部工作台导航条（统一 V2.CTRL = 16u + ShopTheme.CTRL_GAP = 5u）
+        float barH = V2.CTRL + 2.0F;
         renderSubToolbar(c, ix, y, iw, barH, mx, my, dt);
 
-        float bodyY = y + barH + 5.0F;
-        float bodyH = Math.max(100.0F, h - barH - 7.0F);
+        float bodyY = y + barH + ShopTheme.STAGE_PAD;
+        float bodyH = Math.max(100.0F, h - barH - ShopTheme.STAGE_PAD);
 
         // 右侧弹性可折叠双模式面板（全物品库/背包/任务目标选择器）
         float dockW = dockCollapsed ? 0.0F : clamp(iw * 0.285F, 146.0F, 228.0F);
-        float mainW = dockCollapsed ? iw : (iw - dockW - 8.0F);
-        float dockX = ix + mainW + 8.0F;
+        float mainW = dockCollapsed ? iw : (iw - dockW - ShopTheme.STAGE_PAD);
+        float dockX = ix + mainW + ShopTheme.STAGE_PAD;
 
         boolean[] usedFields = new boolean[FIELD_POOL_SIZE];
         switch (subTab) {
@@ -525,10 +524,9 @@ public final class QuestAdminView {
             });
         }
 
-        // 顶部等级快速导航条
+        // 顶部等级快速导航条（Tier 4 内层轻卡，零玻璃叠玻璃）
         float stripH = 26.0F;
-        Draw.fill(c, x, y, w, stripH, 5.5F, ShopTheme.card());
-        Draw.stroke(c, x, y, w, stripH, 5.5F, 0.7F, ShopTheme.borderDim());
+        ShopTheme.stageCard(c, x, y, w, stripH, ShopTheme.STAGE_CARD_R, 0.0F);
 
         float navBtnW = 16.0F;
         drawChip(c, "‹", x + 4.0F, y + 4.0F, navBtnW, stripH - 8.0F, false, inRect(mx, my, x + 4.0F, y + 4.0F, navBtnW, stripH - 8.0F));
@@ -572,10 +570,9 @@ public final class QuestAdminView {
         c.restoreToCount(save);
 
         // 等级状态与快捷操作条
-        float infoY = y + stripH + 5.0F;
+        float infoY = y + stripH + ShopTheme.STAGE_PAD;
         float infoH = 22.0F;
-        Draw.fill(c, x, infoY, w, infoH, 5.0F, ShopTheme.card());
-        Draw.stroke(c, x, infoY, w, infoH, 5.0F, 0.6F, ShopTheme.borderDim());
+        ShopTheme.stageCard(c, x, infoY, w, infoH, ShopTheme.STAGE_CARD_R, 0.0F);
 
         if (selectedLevel <= 0) {
             String desc = selectedLevel == -1
@@ -640,14 +637,14 @@ public final class QuestAdminView {
                         ? ("第 " + selectedLevel + " 级（独立配置 · 需 " + reqPts + " 积分）")
                         : ("第 " + selectedLevel + " 级（沿用模板 · 需 " + reqPts + " 积分）");
             }
-            V2.bold(c, state, 6.0F, explicitSpec != null ? ShopTheme.accent() : ShopTheme.text2(),
+            V2.medium(c, state, 6.0F, explicitSpec != null ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : ShopTheme.text2(),
                     x + 10.0F, infoY + infoH / 2.0F, textMaxW, Text.Align.LEFT);
         }
 
         // 左右并列双轨可视化奖励大卡片（各自独立垂直滚动，支持任意数量物品不截断！）
-        float cardsY = infoY + infoH + 5.0F;
+        float cardsY = infoY + infoH + ShopTheme.STAGE_PAD;
         float cardsH = Math.max(80.0F, h - (cardsY - y));
-        float colW = (w - 8.0F) / 2.0F;
+        float colW = (w - ShopTheme.STAGE_PAD) / 2.0F;
 
         renderVisualTrackEditorCard(c, f, items, used,
                 pass.freeTrackName,
@@ -667,7 +664,7 @@ public final class QuestAdminView {
                 1,
                 PREM_ITEMS_SCROLL,
                 () -> selectedLevel >= 1 ? getOrCreateExplicitLevel(pass, selectedLevel).premiumReward : premBundle,
-                x + colW + 8.0F, cardsY, colW, cardsH, mx, my, dt);
+                x + colW + ShopTheme.STAGE_PAD, cardsY, colW, cardsH, mx, my, dt);
 
         if (dockW > 0.0F) {
             String targetName = pickTargetPremium ? pass.premiumTrack.trackName : pass.freeTrackName;
@@ -691,13 +688,14 @@ public final class QuestAdminView {
                                              float x, float y, float w, float h,
                                              float mx, float my, float dt) {
         String curName = activeCurrencyName(f);
-        Draw.fill(c, x, y, w, h, 6.0F,
-                activeTarget ? Draw.lerp(ShopTheme.card(), ShopTheme.accentTint(), 0.22F) : ShopTheme.card());
-        Draw.stroke(c, x, y, w, h, 6.0F, activeTarget ? 1.2F : 0.7F,
-                activeTarget ? ShopTheme.accent() : ShopTheme.borderDim());
+        ShopTheme.stageCard(c, x, y, w, h, ShopTheme.STAGE_CARD_R, 0.0F);
+        if (activeTarget) {
+            Draw.fill(c, x, y, w, h, ShopTheme.STAGE_CARD_R, Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.10F : 0.06F));
+            Draw.stroke(c, x, y, w, h, ShopTheme.STAGE_CARD_R, 1.0F, Draw.alpha(ShopTheme.adaptiveAccent(ShopTheme.accent()), 0.72F));
+        }
 
         String titleTxt = (activeTarget ? "● " : "○ ") + title;
-        float titleNeedW = Math.min(w - 20.0F, V2.width(titleTxt, 7.0F, true) + 4.0F);
+        float titleNeedW = Math.min(w - 20.0F, V2.width(titleTxt, 7.0F, ShopTheme.semibold()) + 4.0F);
         float remTagW = (w - 20.0F) - titleNeedW - 6.0F;
         String fullTag = activeTarget
                 ? (dockCollapsed ? "点顶栏展开物品库" : "← 右侧点物品加入此轨")
@@ -712,11 +710,11 @@ public final class QuestAdminView {
             chosenTag = shortTag;
         }
         float titleMaxW = chosenTag.isEmpty() ? Math.max(20.0F, w - 20.0F) : Math.max(20.0F, titleNeedW);
-        V2.bold(c, titleTxt, 7.0F,
-                activeTarget ? ShopTheme.accent() : ShopTheme.text(),
+        V2.semibold(c, titleTxt, 7.0F,
+                activeTarget ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : ShopTheme.text(),
                 x + 10.0F, y + 13.0F, titleMaxW, Text.Align.LEFT);
         if (!chosenTag.isEmpty()) {
-            V2.text(c, chosenTag, 5.2F, activeTarget ? ShopTheme.accent() : ShopTheme.text3(),
+            V2.text(c, chosenTag, 5.2F, activeTarget ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : ShopTheme.text3(),
                     x + 10.0F + titleMaxW + 4.0F, y + 13.0F, Math.max(10.0F, remTagW), Text.Align.RIGHT);
         }
         hit(x, y, w, 24.0F, () -> {
@@ -827,12 +825,11 @@ public final class QuestAdminView {
         }
 
         String curName = activeCurrencyName(f);
-        float colW = (w - 8.0F) / 2.0F;
+        float colW = (w - ShopTheme.STAGE_PAD) / 2.0F;
 
-        // 左栏：赛季周期、满级积分节奏与买级设置（可垂直滚动）
-        Draw.fill(c, x, y, colW, h, 6.0F, ShopTheme.card());
-        Draw.stroke(c, x, y, colW, h, 6.0F, 0.7F, ShopTheme.borderDim());
-        V2.bold(c, "赛季节奏与等级设置", 7.2F, ShopTheme.text(), x + 10.0F, y + 13.0F, colW - 20.0F, Text.Align.LEFT);
+        // 左栏：赛季周期、满级积分节奏与买级设置（可垂直滚动，Tier 4 内层轻卡）
+        ShopTheme.stageCard(c, x, y, colW, h, ShopTheme.STAGE_CARD_R, 0.0F);
+        V2.semibold(c, "赛季节奏与等级设置", 7.2F, ShopTheme.text(), x + 10.0F, y + 13.0F, colW - 20.0F, Text.Align.LEFT);
         Draw.hairline(c, x + 8.0F, y + 22.0F, colW - 16.0F, ShopTheme.borderDim());
 
         float leftVpY = y + 25.0F;
@@ -860,7 +857,7 @@ public final class QuestAdminView {
         List<PassLevelSpec> previewLv = pass.resolvedLevels();
         long maxTotalPts = previewLv.isEmpty() ? 0L : previewLv.get(previewLv.size() - 1).requiredPoints;
         V2.text(c, "→ 升满 " + rule.maxLevel + " 级共需累计 " + V2.money(maxTotalPts) + " 积分",
-                5.5F, ShopTheme.accent(), x + 10.0F, ly + 5.0F, leftInnerW, Text.Align.LEFT);
+                5.5F, ShopTheme.adaptiveAccent(ShopTheme.accent()), x + 10.0F, ly + 5.0F, leftInnerW, Text.Align.LEFT);
         ly += 16.0F;
 
         Draw.hairline(c, x + 10.0F, ly, leftInnerW, ShopTheme.borderDim());
@@ -907,7 +904,7 @@ public final class QuestAdminView {
 
         V2.text(c, Component.translatable("gui.module_shop_quest.admin_season_duration_hint",
                         pass.durationWeeks * 7, pass.graceClaimDaysAfterEnd).getString(),
-                5.5F, ShopTheme.accent(), x + 10.0F, ly + 5.0F, leftInnerW, Text.Align.LEFT);
+                5.5F, ShopTheme.adaptiveAccent(ShopTheme.accent()), x + 10.0F, ly + 5.0F, leftInnerW, Text.Align.LEFT);
         ly += 15.0F;
 
         String applyCycleLbl = Component.translatable(leftInnerW < 150.0F
@@ -955,10 +952,9 @@ public final class QuestAdminView {
         }
 
         // 右栏：进阶通行证 + 典藏通行证独立定价与礼包（完整垂直滚动，零截断！）
-        float rx = x + colW + 8.0F;
-        Draw.fill(c, rx, y, colW, h, 6.0F, ShopTheme.card());
-        Draw.stroke(c, rx, y, colW, h, 6.0F, 0.7F, ShopTheme.borderDim());
-        V2.bold(c, "进阶版与典藏版定价及额外礼包", 7.2F, ShopTheme.text(), rx + 10.0F, y + 13.0F, colW - 20.0F, Text.Align.LEFT);
+        float rx = x + colW + ShopTheme.STAGE_PAD;
+        ShopTheme.stageCard(c, rx, y, colW, h, ShopTheme.STAGE_CARD_R, 0.0F);
+        V2.semibold(c, "进阶版与典藏版定价及额外礼包", 7.2F, ShopTheme.text(), rx + 10.0F, y + 13.0F, colW - 20.0F, Text.Align.LEFT);
         Draw.hairline(c, rx + 8.0F, y + 22.0F, colW - 16.0F, ShopTheme.borderDim());
 
         float rightVpY = y + 25.0F;
@@ -1069,12 +1065,11 @@ public final class QuestAdminView {
 
         String curName = activeCurrencyName(f);
         float leftW = clamp(w * 0.27F, 104.0F, 166.0F);
-        float midX = x + leftW + 8.0F;
-        float midW = w - leftW - 8.0F;
+        float midX = x + leftW + ShopTheme.STAGE_PAD;
+        float midW = w - leftW - ShopTheme.STAGE_PAD;
 
         // 1. 左栏：可滚动任务列表
-        Draw.fill(c, x, y, leftW, h, 6.0F, ShopTheme.card());
-        Draw.stroke(c, x, y, leftW, h, 6.0F, 0.7F, ShopTheme.borderDim());
+        ShopTheme.stageCard(c, x, y, leftW, h, ShopTheme.STAGE_CARD_R, 0.0F);
 
         float halfToggleW = (leftW - 14.0F) / 2.0F;
         drawChip(c, "每日 (" + pools.dailyPool.size() + ")", x + 5.0F, y + 5.0F, halfToggleW, 16.0F, !editWeeklyPool,
@@ -1140,7 +1135,7 @@ public final class QuestAdminView {
             Draw.stroke(c, leftListX, ry, cardDrawW, itemCardH - 2.5F, 4.0F, sel ? 0.9F : 0.5F,
                     sel ? ShopTheme.accent() : ShopTheme.borderDim());
 
-            V2.bold(c, qItem.title, 6.1F, sel ? ShopTheme.accent() : ShopTheme.text(),
+            V2.semibold(c, qItem.title, 6.1F, sel ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : ShopTheme.text(),
                     leftListX + 6.0F, ry + 8.5F, cardDrawW - 12.0F, Text.Align.LEFT);
             long rm = qItem.reward != null ? qItem.reward.money : 0L;
             long rp = qItem.reward != null ? qItem.reward.points : 0L;
@@ -1164,8 +1159,7 @@ public final class QuestAdminView {
         }
 
         // 2. 中栏：可垂直滚动的任务设计器表单
-        Draw.fill(c, midX, y, midW, h, 6.0F, ShopTheme.card());
-        Draw.stroke(c, midX, y, midW, h, 6.0F, 0.7F, ShopTheme.borderDim());
+        ShopTheme.stageCard(c, midX, y, midW, h, ShopTheme.STAGE_CARD_R, 0.0F);
 
         if (list.isEmpty()) {
             V2.empty(c, "点击左侧「+ 新建任务」开始创建", midX, y, midW, h);
@@ -1338,7 +1332,7 @@ public final class QuestAdminView {
             String targetSecTitle = innerW < 180.0F
                     ? ("目标列表（" + q.targets.size() + " 项）")
                     : ("指定目标列表（共 " + q.targets.size() + " 项 · 全部达成完成）");
-            V2.bold(c, targetSecTitle, 6.0F, ShopTheme.accent(), padX, cy + 7.5F, Math.max(24.0F, addTargetX - padX - 6.0F), Text.Align.LEFT);
+            V2.semibold(c, targetSecTitle, 6.0F, ShopTheme.adaptiveAccent(ShopTheme.accent()), padX, cy + 7.5F, Math.max(24.0F, addTargetX - padX - 6.0F), Text.Align.LEFT);
 
             boolean canAddMore = q.targets.size() < MAX_TARGET_ROWS;
             drawChip(c, innerW < 180.0F ? "+ 目标" : "+ 添加目标", addTargetX, cy, addTargetW, 15.0F, dockTargetMode && editingTargetRowIdx == -1,
@@ -1677,11 +1671,10 @@ public final class QuestAdminView {
 
         String curName = activeCurrencyName(f);
         float leftW = clamp(w * 0.28F, 106.0F, 170.0F);
-        float midX = x + leftW + 8.0F;
-        float midW = w - leftW - 8.0F;
+        float midX = x + leftW + ShopTheme.STAGE_PAD;
+        float midW = w - leftW - ShopTheme.STAGE_PAD;
 
-        Draw.fill(c, x, y, leftW, h, 6.0F, ShopTheme.card());
-        Draw.stroke(c, x, y, leftW, h, 6.0F, 0.7F, ShopTheme.borderDim());
+        ShopTheme.stageCard(c, x, y, leftW, h, ShopTheme.STAGE_CARD_R, 0.0F);
 
         float halfW = (leftW - 14.0F) / 2.0F;
         drawChip(c, "每日 (" + online.dailyMilestones.size() + ")", x + 5.0F, y + 5.0F, halfW, 16.0F, !editWeeklyOnline,
@@ -1761,8 +1754,7 @@ public final class QuestAdminView {
         }
 
         // 中栏：可垂直滚动的在线档位表单
-        Draw.fill(c, midX, y, midW, h, 6.0F, ShopTheme.card());
-        Draw.stroke(c, midX, y, midW, h, 6.0F, 0.7F, ShopTheme.borderDim());
+        ShopTheme.stageCard(c, midX, y, midW, h, ShopTheme.STAGE_CARD_R, 0.0F);
         if (list.isEmpty()) {
             return;
         }
@@ -1876,8 +1868,7 @@ public final class QuestAdminView {
         if (!supportsTargets) {
             dockTargetMode = false;
         }
-        Draw.fill(c, x, y, w, h, 6.0F, ShopTheme.card());
-        Draw.stroke(c, x, y, w, h, 6.0F, 0.7F, ShopTheme.borderDim());
+        ShopTheme.stageCard(c, x, y, w, h, ShopTheme.STAGE_CARD_R, 0.0F);
 
         float pad = 7.0F;
         float ix = x + pad;
@@ -1903,8 +1894,8 @@ public final class QuestAdminView {
                 QuestClient.playClickSound(1.03F);
             });
         } else {
-            Draw.fill(c, ix, modeY, iw, 15.0F, 3.5F, Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.22F : 0.12F));
-            V2.bold(c, "添加至：" + q.title, 5.8F, ShopTheme.accent(), ix + 4.0F, modeY + 7.5F, iw - 8.0F, Text.Align.CENTER);
+            Draw.fill(c, ix, modeY, iw, 15.0F, 3.5F, Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.20F : 0.11F));
+            V2.medium(c, "添加至：" + q.title, 5.8F, ShopTheme.adaptiveAccent(ShopTheme.accent()), ix + 4.0F, modeY + 7.5F, iw - 8.0F, Text.Align.CENTER);
         }
 
         if (!dockTargetMode) {
@@ -1921,8 +1912,7 @@ public final class QuestAdminView {
     private void renderRightItemRewardDock(Canvas c, AddonFrame f, ItemOverlay items, boolean[] used,
                                            String targetHeader, Consumer<ItemRewardSpec> onAdd,
                                            float x, float y, float w, float h, float mx, float my, float dt) {
-        Draw.fill(c, x, y, w, h, 6.0F, ShopTheme.card());
-        Draw.stroke(c, x, y, w, h, 6.0F, 0.7F, ShopTheme.borderDim());
+        ShopTheme.stageCard(c, x, y, w, h, ShopTheme.STAGE_CARD_R, 0.0F);
         float pad = 7.0F;
         renderRightItemRewardDockBody(c, f, items, used, targetHeader, onAdd,
                 x + pad, y + 6.0F, w - pad * 2.0F, h - 11.0F, mx, my, dt);
@@ -1932,8 +1922,8 @@ public final class QuestAdminView {
                                                String targetHeader, Consumer<ItemRewardSpec> onAdd,
                                                float ix, float topY, float iw, float availH,
                                                float mx, float my, float dt) {
-        Draw.fill(c, ix, topY, iw, 14.0F, 3.5F, Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.22F : 0.12F));
-        V2.bold(c, targetHeader, 5.6F, ShopTheme.accent(), ix + 4.0F, topY + 7.0F, iw - 8.0F, Text.Align.CENTER);
+        Draw.fill(c, ix, topY, iw, 14.0F, 3.5F, Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.20F : 0.11F));
+        V2.medium(c, targetHeader, 5.6F, ShopTheme.adaptiveAccent(ShopTheme.accent()), ix + 4.0F, topY + 7.0F, iw - 8.0F, Text.Align.CENTER);
 
         float swY = topY + 17.0F;
         float halfW = (iw - 4.0F) / 2.0F;
@@ -2016,8 +2006,8 @@ public final class QuestAdminView {
         String targetSlotDesc = (editingTargetRowIdx >= 0 && editingTargetRowIdx < q.targets.size())
                 ? ("点选填入 → 目标 #" + (editingTargetRowIdx + 1))
                 : "点选 → 追加新子目标";
-        Draw.fill(c, ix, topY, iw, 14.0F, 3.5F, Draw.alpha(ShopTheme.green(), ShopTheme.dark() ? 0.24F : 0.14F));
-        V2.bold(c, targetSlotDesc, 5.5F, ShopTheme.green(), ix + 4.0F, topY + 7.0F, iw - 8.0F, Text.Align.CENTER);
+        Draw.fill(c, ix, topY, iw, 14.0F, 3.5F, Draw.alpha(ShopTheme.green(), ShopTheme.dark() ? 0.20F : 0.12F));
+        V2.medium(c, targetSlotDesc, 5.5F, ShopTheme.adaptiveAccent(ShopTheme.green()), ix + 4.0F, topY + 7.0F, iw - 8.0F, Text.Align.CENTER);
 
         float cy = topY + 17.0F;
 
@@ -2234,7 +2224,7 @@ public final class QuestAdminView {
             if (items != null && !entry.icon().isEmpty()) {
                 items.add(entry.icon(), ix + 4.0F, ry + 4.0F, 16.0F, false);
             }
-            V2.bold(c, entry.displayName(), 5.8F, over ? ShopTheme.accent() : ShopTheme.text(),
+            V2.medium(c, entry.displayName(), 5.8F, over ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : ShopTheme.text(),
                     ix + 23.0F, ry + 8.0F, drawW - 26.0F, Text.Align.LEFT);
             V2.text(c, entry.id(), 4.7F, ShopTheme.text3(),
                     ix + 23.0F, ry + 17.5F, drawW - 26.0F, Text.Align.LEFT);
@@ -2523,7 +2513,7 @@ public final class QuestAdminView {
             });
 
             right -= 27.0F;
-            V2.bold(c, "×" + spec.count, 5.8F, ShopTheme.accent(), right, ctrlCy, 25.0F, Text.Align.CENTER);
+            V2.medium(c, "×" + spec.count, 5.8F, ShopTheme.adaptiveAccent(ShopTheme.accent()), right, ctrlCy, 25.0F, Text.Align.CENTER);
 
             right -= 16.0F;
             drawChip(c, "-", right, ctrlY, 15.0F, ctrlH, false,
@@ -2626,14 +2616,15 @@ public final class QuestAdminView {
     }
 
     private static void drawChip(Canvas c, String text, float x, float y, float w, float h, boolean active, boolean hover) {
+        int acc = ShopTheme.adaptiveAccent(ShopTheme.accent());
         int bg = active
-                ? Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.34F : 0.18F)
+                ? Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.28F : 0.16F)
                 : (hover ? Draw.alpha(ShopTheme.accent(), 0.12F) : Draw.alpha(ShopTheme.text3(), 0.08F));
-        int border = active ? ShopTheme.accent() : (hover ? ShopTheme.border() : ShopTheme.borderDim());
-        int fg = active ? ShopTheme.accent() : ShopTheme.text();
-        Draw.fill(c, x, y, w, h, 3.5F, bg);
-        Draw.stroke(c, x, y, w, h, 3.5F, active ? 0.9F : 0.6F, border);
-        V2.bold(c, text, 5.4F, fg, x + 2.0F, y + h / 2.0F, Math.max(4.0F, w - 4.0F), Text.Align.CENTER);
+        int border = active ? Draw.alpha(acc, 0.72F) : (hover ? ShopTheme.border() : ShopTheme.borderDim());
+        int fg = active ? acc : ShopTheme.text();
+        Draw.fill(c, x, y, w, h, h * 0.5F, bg);
+        Draw.stroke(c, x, y, w, h, h * 0.5F, active ? 0.8F : 0.55F, border);
+        V2.medium(c, text, 5.4F, fg, x + 2.0F, y + h / 2.0F, Math.max(4.0F, w - 4.0F), Text.Align.CENTER);
     }
 
     // ================================================================ 交互事件分发

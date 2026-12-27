@@ -16,13 +16,19 @@ public final class RedPacketState {
     public static String password = "";
     public static String greeting = "";
 
-    /** 服务端下发的余额与限制（-1 = 还没收到）。 */
+    /** 服务端下发的余额、限制与大厅实时红包统计（-1 = 还没收到）。 */
     public static long balance = -1L;
     public static String currency = "";
     public static int maxCount = 100;
     public static long minTotal = 1L;
     public static long maxTotal = Long.MAX_VALUE;
     public static int expireMinutes = 1440;
+    public static boolean statusLoaded;
+    public static int activeTotal;
+    public static int claimableCount;
+    public static int passwordCount;
+    public static String latestSender = "";
+    public static String latestGreeting = "";
 
     /** 最近一次收到的详情回包（页面右栏「最近查看的红包」用）；null = 还没看过。 */
     public static CompoundTag lastDetail;
@@ -58,12 +64,45 @@ public final class RedPacketState {
     }
 
     static void applyStatus(CompoundTag tag) {
+        statusLoaded = true;
         balance = tag.getLong("balance");
         currency = tag.getString("currency");
         maxCount = tag.getInt("maxCount");
         minTotal = tag.getLong("minTotal");
         maxTotal = tag.getLong("maxTotal");
         expireMinutes = tag.getInt("expireMinutes");
+        activeTotal = tag.getInt("activeTotal");
+        claimableCount = tag.getInt("claimableCount");
+        passwordCount = tag.getInt("passwordCount");
+        latestSender = tag.getString("latestSender");
+        latestGreeting = tag.getString("latestGreeting");
+    }
+
+    /** 退出服务器时清空全部客户端缓存，防止切服串显。 */
+    public static void clear() {
+        lucky = true;
+        count = "";
+        total = "";
+        password = "";
+        greeting = "";
+        balance = -1L;
+        currency = "";
+        maxCount = 100;
+        minTotal = 1L;
+        maxTotal = Long.MAX_VALUE;
+        expireMinutes = 1440;
+        statusLoaded = false;
+        activeTotal = 0;
+        claimableCount = 0;
+        passwordCount = 0;
+        latestSender = "";
+        latestGreeting = "";
+        lastDetail = null;
+        message = Component.empty();
+        messageError = false;
+        waiting = false;
+        sentAt = 0L;
+        lastStatusRequest = 0L;
     }
 
     /** 返回是否成功。 */

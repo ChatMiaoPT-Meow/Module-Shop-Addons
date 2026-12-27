@@ -49,9 +49,23 @@ final class Ui {
         return mx >= x && mx < x + w && my >= y && my < y + h;
     }
 
-    /** 中国习惯：涨红跌绿，平灰。 */
+    static int accent(int color) {
+        return ShopTheme.adaptiveAccent(color);
+    }
+
+    /** 亮色高饱和背景用深墨字，暗/饱和色背景用纯白字（WCAG 对比度自适应）。 */
+    static int contrastOn(int bg) {
+        int r = (bg >>> 16) & 0xFF;
+        int g = (bg >>> 8) & 0xFF;
+        int b = bg & 0xFF;
+        return (r * 299 + g * 587 + b * 114) > 165_000 ? 0xFF111827 : 0xFFFFFFFF;
+    }
+
+    /** 中国习惯：涨红跌绿，平灰（经 WCAG AA 双端自适应）。 */
     static int trend(long v) {
-        return v > 0L ? ShopTheme.red() : v < 0L ? ShopTheme.green() : ShopTheme.text3();
+        return v > 0L ? ShopTheme.adaptiveAccent(ShopTheme.red())
+                : v < 0L ? ShopTheme.adaptiveAccent(ShopTheme.green())
+                : ShopTheme.text3();
     }
 
     static String signed(long v) {
@@ -73,7 +87,7 @@ final class Ui {
         }
     }
 
-    /** 买卖方向按钮：实心 / 描边，红（多头方向）或绿（空头方向），灰为不可用。 */
+    /** 买卖方向全胶囊按钮：实心 / 描边，红（多头方向）或绿（空头方向），灰为不可用。 */
     static void tradeButton(Canvas c, Hits hits, String id, String label, int color, boolean filled, boolean enabled,
             float x, float y, float w, float h, float mx, float my) {
         if (!enabled) {
@@ -81,18 +95,21 @@ final class Ui {
             return;
         }
         float hv = in(mx, my, x, y, w, h) ? 1.0F : 0.0F;
+        float r = h * 0.5F;
         if (filled) {
-            Draw.fill(c, x, y, w, h, V2.R, Draw.alpha(color, 0.82F + 0.18F * hv));
-            V2.bold(c, label, V2.FS, 0xFFFFFFFF, x, y + h / 2, w, Text.Align.CENTER);
+            int bg = Draw.alpha(color, 0.86F + 0.14F * hv);
+            Draw.fill(c, x, y, w, h, r, bg);
+            V2.semibold(c, label, V2.FS, contrastOn(color), x, y + h * 0.5F, w, Text.Align.CENTER);
         } else {
-            Draw.fill(c, x, y, w, h, V2.R, Draw.alpha(color, 0.06F + 0.16F * hv));
-            Draw.stroke(c, x, y, w, h, V2.R, 0.75F, Draw.alpha(color, 0.65F + 0.35F * hv));
-            V2.bold(c, label, V2.FS, color, x, y + h / 2, w, Text.Align.CENTER);
+            int fg = ShopTheme.adaptiveAccent(color);
+            Draw.fill(c, x, y, w, h, r, Draw.alpha(color, (ShopTheme.dark() ? 0.12F : 0.07F) + 0.14F * hv));
+            Draw.stroke(c, x, y, w, h, r, 0.75F, Draw.alpha(fg, 0.58F + 0.36F * hv));
+            V2.semibold(c, label, V2.FS, fg, x, y + h * 0.5F, w, Text.Align.CENTER);
         }
         hits.add(x, y, w, h, id);
     }
 
-    /** 工具条底线 + 标题之外的通用「分段」命中：返回命中的段序号，没命中 -1。 */
+    /** 工具条分段器命中：返回命中的段序号，没命中 -1。 */
     static int segHit(float[][] segs, float y, double mx, double my) {
         if (my < y || my >= y + V2.CTRL) {
             return -1;
@@ -110,9 +127,13 @@ final class Ui {
         V2.section(c, s, x, cy, w);
     }
 
-    /** 带底色的小面板（详情栏分块、卡片）。 */
+    /** Tier 4 舞台内轻卡片（zero glass-on-glass，R=STAGE_CARD_R=6u）。 */
     static void card(Canvas c, float x, float y, float w, float h) {
-        Draw.fill(c, x, y, w, h, V2.R, Draw.alpha(ShopTheme.card(), 0.7F));
-        Draw.stroke(c, x, y, w, h, V2.R, 0.5F, ShopTheme.borderDim());
+        ShopTheme.stageCard(c, x, y, w, h, ShopTheme.STAGE_CARD_R, 0.0F);
+    }
+
+    /** Tier 4 舞台内轻卡片（带悬停反馈，R=STAGE_CARD_R=6u）。 */
+    static void card(Canvas c, float x, float y, float w, float h, float hover) {
+        ShopTheme.stageCard(c, x, y, w, h, ShopTheme.STAGE_CARD_R, hover);
     }
 }

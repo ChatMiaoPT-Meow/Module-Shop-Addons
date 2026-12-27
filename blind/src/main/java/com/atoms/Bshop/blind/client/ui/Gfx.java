@@ -20,4 +20,16 @@ public interface Gfx {
      * 原版回退界面在给了 {@code itemId} 时画原版物品。
      */
     void icon(String itemId, String glyph, int color, float x, float y, float size);
+
+    /** 液态玻璃内层轻卡片（Skija 下走 ShopTheme.stageCard，原版回退画矩形边框）。 */
+    default void stageCard(float x, float y, float w, float h, float radius, float hover) {
+        fill(x, y, w, h, radius, hover > 0.0F ? BlindTheme.rowHover() : BlindTheme.card());
+        stroke(x, y, w, h, radius, BlindTheme.borderDim());
+    }
+
+    /** 强隔离浮层面板（Skija 下走 ShopTheme.popupPanel，原版回退画矩形边框）。 */
+    default void popupPanel(float x, float y, float w, float h, float radius) {
+        fill(x - 1, y - 1, w + 2, h + 2, radius + 1, BlindTheme.borderDim());
+        fill(x, y, w, h, radius, BlindTheme.content());
+    }
 }

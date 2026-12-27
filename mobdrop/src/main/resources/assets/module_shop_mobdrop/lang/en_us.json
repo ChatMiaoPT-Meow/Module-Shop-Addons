@@ -125,5 +125,14 @@
   "msg.module_shop_mobdrop.death_pvp_gain": "Defeated %s and looted %s %s!",
   "msg.module_shop_mobdrop.cmd_stats": "[Bounty Stats] Today: %s %s (%s slays) | Total: %s %s (%s slays) | Best: %s %s",
   "msg.module_shop_mobdrop.cmd_status": "[Bounty] Master: %s | Anti-Farm: %s (Spawner:%s Fake:%s Direct:%s Area:%s) | Batch: %ss | Rules: %s",
-  "msg.module_shop_mobdrop.cmd_death_status": "[Death Drop] Active: %s | Formula: %s | Safe Floor: %s %s | KeepInv: %s | PvP Only: %s | PvP Loot: %s | Cooldown: %ss"
+  "msg.module_shop_mobdrop.cmd_death_status": "[Death Drop] Active: %s | Formula: %s | Safe Floor: %s %s | KeepInv: %s | PvP Only: %s | PvP Loot: %s | Cooldown: %ss",
+  "widget.module_shop_mobdrop.bounty": "Bounty",
+  "widget.module_shop_mobdrop.bounty.tip": "Today: %s (%s slays) | Total: %s | Click to open bounties",
+  "widget.module_shop_mobdrop.bounty.tip_sync": "Syncing bounty stats...",
+  "widget.module_shop_mobdrop.syncing": "Syncing",
+  "widget.module_shop_mobdrop.today_kills_fmt": "%s slays today",
+  "widget.module_shop_mobdrop.death_drop_short": "Death %s",
+  "widget.module_shop_mobdrop.rule_count_label": "Rules",
+  "widget.module_shop_mobdrop.action_open": "Open Bounties",
+  "widget.module_shop_mobdrop.action_refresh": "Refresh Stats"
 }

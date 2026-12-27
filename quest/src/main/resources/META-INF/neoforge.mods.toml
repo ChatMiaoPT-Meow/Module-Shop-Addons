@@ -35,7 +35,7 @@ Module Shop 附属模组：双层积分赛季通行证（免费基础线 + 星�
 [[dependencies.module_shop_quest]]
     modId="atomlib"
     type="required"
-    versionRange="[0.1.0-beta,)"
+    versionRange="${atomlib_version_range}"
     ordering="AFTER"
     side="CLIENT"
-    reason="侧栏内容页使用与模组商店一致的 AtomLib UI v2 绘制；不可用时自动切换至原版回退界面。"
+    reason="侧栏内容页与首页小组件使用与模组商店一致的 AtomLib UI v2 液态玻璃绘制；不可用时自动切换至原版回退界面。"

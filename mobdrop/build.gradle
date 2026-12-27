@@ -117,6 +117,10 @@ if (nonAsciiPath) {
                 fileTree(new File(asciiSafeRoot, 'mc-jars'))
         )
     }
+} else {
+    tasks.named('test', Test).configure {
+        classpath += sourceSets.main.compileClasspath
+    }
 }
 
 tasks.named('test', Test).configure {

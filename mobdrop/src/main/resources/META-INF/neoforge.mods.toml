@@ -39,7 +39,7 @@ description='''
 [[dependencies.module_shop_mobdrop]]
     modId="atomlib"
     type="required"
-    versionRange="[0.1.0-beta,)"
+    versionRange="[0.4.0,)"
     ordering="AFTER"
     side="CLIENT"
     reason="打怪掉钱侧栏页面使用 AtomLib 绘制（无 AtomLib 时自动切换为原版回退界面）。"

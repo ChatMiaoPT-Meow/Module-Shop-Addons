@@ -103,6 +103,13 @@ if (nonAsciiPath) {
                 fileTree(new File(asciiSafeRoot, 'mc-jars'))
         )
     }
+} else {
+    tasks.named('test', Test).configure {
+        dependsOn 'createMinecraftArtifacts'
+        classpath += sourceSets.main.compileClasspath + fileTree(layout.buildDirectory.dir('moddev/artifacts')) {
+            include "neoforge-${neo_version}.jar", "neoforge-${neo_version}-client-extra-aka-minecraft-resources.jar"
+        }
+    }
 }
 
 tasks.named('test', Test).configure {
@@ -124,6 +131,7 @@ tasks.named('processResources', ProcessResources).configure {
             mod_name                 : mod_name,
             mod_version              : mod_version,
             module_shop_version_range: module_shop_version_range,
+            atomlib_version_range    : atomlib_version_range,
     ]
     inputs.properties replaceProperties
     filesMatching('META-INF/neoforge.mods.toml') {
