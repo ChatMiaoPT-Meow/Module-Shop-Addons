@@ -114,7 +114,11 @@ def shopApiVersion = "${module_shop_version}-forge-${minecraft_version}"
 def pick = { String key, String fallback -> (project.findProperty(key) ?: fallback).toString() }
 def shopRootProp = project.findProperty('module_shop_root')
 def shopLibs = shopRootProp ? new File(file(shopRootProp.toString()), 'build/libs') : file('libs')
-def shopApiJar = pick('module_shop_api_jar', new File(shopLibs, "module_shop-${shopApiVersion}-api.jar").path)
+def defaultShopApiJar = new File(shopLibs, "module_shop-${module_shop_version}-api.jar")
+if (!defaultShopApiJar.isFile()) {
+    defaultShopApiJar = new File(shopLibs, "module_shop-${shopApiVersion}-api.jar")
+}
+def shopApiJar = pick('module_shop_api_jar', defaultShopApiJar.path)
 def shopJar = pick('module_shop_jar', new File(shopLibs, "Module-Shop-${module_shop_version}-for-Forge-${minecraft_version}.jar").path)
 
 tasks.named('compileJava').configure {
@@ -164,8 +168,9 @@ tasks.named('processResources', ProcessResources).configure {
             loader_version_range   : loader_version_range,
             mod_id                 : mod_id,
             mod_version            : mod_version,
-            module_shop_version    : module_shop_version,
-            atomlib_version_range  : atomlib_version_range
+            module_shop_version      : module_shop_version,
+            module_shop_version_range: module_shop_version_range,
+            atomlib_version_range    : atomlib_version_range
     ]
     inputs.properties replaceProperties
     filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {

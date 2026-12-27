@@ -98,11 +98,10 @@ def extractAtomSkija = tasks.register('extractAtomSkija') {
 }
 
 // ===================== 模块商店公共 API 依赖（1.20.1 Forge） =====================
-def shopVersion = "${module_shop_version}-forge-${minecraft_version}"
 def pick = { String key, String fallback -> (project.findProperty(key) ?: fallback).toString() }
 def shopRootProp = project.findProperty('module_shop_root')
 def shopLibs = shopRootProp ? new File(file(shopRootProp.toString()), 'build/libs') : file('libs')
-def shopApiJar = pick('module_shop_api_jar', new File(shopLibs, "module_shop-${shopVersion}-api.jar").path)
+def shopApiJar = pick('module_shop_api_jar', new File(shopLibs, "module_shop-${module_shop_version}-api.jar").path)
 def shopJar = pick('module_shop_jar', new File(shopLibs, "Module-Shop-${module_shop_version}-for-Forge-${minecraft_version}.jar").path)
 
 tasks.named('compileJava').configure {
@@ -111,7 +110,7 @@ tasks.named('compileJava').configure {
     doFirst {
         if (!new File(apiJar).isFile()) {
             throw new GradleException("找不到模块商店公共 API jar：${apiJar}\n" +
-                    "请把 module_shop-${shopVersion}-api.jar 放进 libs/，或用 -Pmodule_shop_root=<主仓库 1.20.1 目录> 指向已构建的主仓库。")
+                    "请把 module_shop-${module_shop_version}-api.jar 放进 libs/，或用 -Pmodule_shop_root=<主仓库 1.20.1 目录> 指向已构建的主仓库。")
         }
     }
 }

@@ -338,6 +338,19 @@ final class MobDropCoreLogicTest {
         assertTrue(zh.size() >= 100);
     }
 
+    @Test
+    void mainModClassStaysFreeOfClientUiReferences() throws Exception {
+        try (InputStream in = MobDropMod.class.getResourceAsStream("MobDropMod.class")) {
+            assertNotNull(in, "无法读取 MobDropMod.class 字节码");
+            String text = new String(in.readAllBytes(), StandardCharsets.ISO_8859_1);
+            assertFalse(text.contains("humbleui/skija"), "MobDropMod 主类不得直接引用 Skija");
+            assertFalse(text.contains("api/client/ShopTheme"), "MobDropMod 主类不得直接引用 ShopTheme");
+            assertFalse(text.contains("api/client/HomeWidget"), "MobDropMod 主类不得直接引用 HomeWidget");
+            assertFalse(text.contains("api/client/HomeWidgetKit"), "MobDropMod 主类不得直接引用 HomeWidgetKit");
+            assertFalse(text.contains("client/gui/screens/Screen"), "MobDropMod 主类不得直接引用 Screen");
+        }
+    }
+
     private static JsonObject loadLang(String resourcePath) throws Exception {
         try (InputStream in = MobDropCoreLogicTest.class.getResourceAsStream(resourcePath)) {
             assertNotNull(in, "缺少语言文件：" + resourcePath);

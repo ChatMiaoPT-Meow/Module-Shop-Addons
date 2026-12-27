@@ -43,17 +43,17 @@ public final class QuestMod {
         boolean apiOk;
         String apiDesc;
         try {
-            apiOk = ApiVersion.atLeast(1, 5);
+            apiOk = ApiVersion.atLeast(1, 9);
             apiDesc = ApiVersion.describe();
         } catch (LinkageError e) {
             throw new IllegalStateException(
-                    "星途纪行附属需要 Module-Shop >= 1.8.0 或 Module-Shop-Eco >= 2.7.0（API >= 1.5.0），"
+                    "星途纪行附属需要 Module-Shop >= 2.1.0（API >= 1.9.0），"
                             + "当前主模组版本过旧（缺少 ApiVersion.atLeast），请升级主模组后再启动。",
                     e);
         }
         if (!apiOk) {
             throw new IllegalStateException(
-                    "星途纪行附属需要 Module-Shop >= 1.8.0 或 Module-Shop-Eco >= 2.7.0（API >= 1.5.0），当前版本："
+                    "星途纪行附属需要 Module-Shop >= 2.1.0（API >= 1.9.0），当前版本："
                             + apiDesc);
         }
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();

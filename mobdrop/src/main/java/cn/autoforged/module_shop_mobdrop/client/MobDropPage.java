@@ -28,22 +28,22 @@ import net.minecraft.resources.ResourceLocation;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * 「打怪掉钱 & 死亡掉星币」商店侧栏页面（UI v2 全皮肤自适应）：
+ * 「讨伐悬赏 & 阵亡掉落」拓展目录页面（Apple WWDC25 五层级液态玻璃 · 范式 A 工作台布局）：
  * <ul>
- *     <li><b>掉落总览</b>：个人今日/累计收益卡片、防刷与死亡掉币状态标签、可搜索可排序的掉落规则表；</li>
- *     <li><b>打怪配置（OP）</b>：打怪总开关与多层防刷怪塔开关、参数调节、规则增删改与 JSON 热重载；</li>
- *     <li><b>死亡掉落（OP）</b>：死亡掉落星币开关、百分比/固定/区间模式切换、自由化数值填写与实时试算预览。</li>
+ *     <li>顶部悬浮工具条直接排布在壁纸/实景之上（高 {@link V2#CTRL}，间距 {@link ShopTheme#CTRL_GAP}）；</li>
+ *     <li>主体为单一 Tier 4 {@link ShopTheme#contentStage}（{@code R = 12u}，四边外边距 {@code 8u}），
+ *         内部仅使用轻量 {@link ShopTheme#stageCard}（{@code R = 6u}），严禁玻璃叠玻璃；</li>
+ *     <li>底部使用同心 {@link V2#footInStage} 状态胶囊栏（高 {@code 12u}，底距舞台底 {@code 6u}）。</li>
  * </ul>
  */
 public final class MobDropPage implements AddonPage {
-    private static final float PAD = 8.0F;
-    private static final float GAP = 5.0F;
-
     /** 最近一次绘制时间戳（仅供开发期 {@link MobDropTour} 判断页面处于活跃渲染状态）。 */
     static volatile long lastRenderTimeMs = 0L;
 
     private static final ListTable OVERVIEW_TABLE = new ListTable();
     private static final ListTable ADMIN_TABLE = new ListTable();
+    private static final float FOOT_PILL_H = 12.0F;
+    private static final float PANE_PAD = 6.0F;
 
     private record HitZone(float x, float y, float w, float h, Runnable action) {
         boolean contains(double mx, double my) {
@@ -214,61 +214,74 @@ public final class MobDropPage implements AddonPage {
 
         String currency = liveCurrency(f.host());
         String starCurrency = liveStarCurrency(f.host());
-        float x = f.x();
-        float y = f.y();
-        float w = f.w();
-        float bodyTop = y + V2.BAR;
-        float footY = y + f.h() - V2.FOOT;
-        float bodyH = Math.max(40.0F, footY - bodyTop);
-
         int tab = MobDropClientState.isAdmin ? Math.max(0, Math.min(2, MobDropClientState.activeTab)) : 0;
-        drawToolbar(c, f, currency, starCurrency, tab);
+
+        // WWDC25 8u 同心栅格坐标约定
+        float stageX = f.x() + ShopTheme.GAP;
+        float stageRight = f.x() + f.w() - ShopTheme.GAP;
+        float stageW = Math.max(40.0F, stageRight - stageX);
+        float barY = f.y() + ShopTheme.GAP;
+        float stageY = f.y() + V2.BAR;
+        float stageBottom = f.y() + f.h() - ShopTheme.GAP;
+        float stageH = Math.max(40.0F, stageBottom - stageY);
+        float footY = f.y() + f.h() - V2.FOOT;
+
+        // 1. 顶部悬浮工具条（直接置于壁纸 / 实景透视之上，零不透明底板）
+        drawToolbar(c, f, stageX, stageRight, barY, currency, starCurrency, tab);
+
+        // 2. Tier 4 统一柔雾内容舞台（R = 12u，四边外边距均为 8u）
+        ShopTheme.contentStage(c, stageX, stageY, stageW, stageH);
+
+        // 3. 舞台内主体内容（四边对称内收 6u，子卡片一律使用 stageCard R=6u，严禁玻璃叠玻璃）
+        float innerX = stageX + ShopTheme.STAGE_PAD;
+        float innerW = Math.max(24.0F, stageW - ShopTheme.STAGE_PAD * 2.0F);
+        float bodyY = stageY + ShopTheme.STAGE_PAD;
+        float bodyH = Math.max(24.0F, (footY - 4.0F) - bodyY);
 
         if (tab == 0) {
             hideAll(mobAdminFields());
             hideAll(deathAdminFields());
-            drawOverview(c, f, x, bodyTop, w, bodyH, currency, starCurrency);
+            drawOverview(c, f, innerX, bodyY, innerW, bodyH, currency, starCurrency);
         } else if (tab == 1) {
             if (this.searchField != null) this.searchField.visible(false);
             hideAll(deathAdminFields());
-            drawAdmin(c, f, x, bodyTop, w, bodyH, currency);
+            drawAdmin(c, f, innerX, bodyY, innerW, bodyH, currency);
         } else {
             if (this.searchField != null) this.searchField.visible(false);
             hideAll(mobAdminFields());
-            drawDeathAdmin(c, f, x, bodyTop, w, bodyH, starCurrency);
+            drawDeathAdmin(c, f, innerX, bodyY, innerW, bodyH, starCurrency);
         }
 
+        // 4. 舞台内同心底栏（R = 6u，左右与底部均精确内收 6u）
         String notice = MobDropClientState.activeNotice();
         String leftFoot = tr("gui.module_shop_mobdrop.foot_left",
                 MobDropClientState.rules().size(),
                 MobDropClientState.config.aggregateWindowSeconds,
                 currency);
-        String rightFoot = notice.isEmpty() ? tr("gui.module_shop_mobdrop.foot_right") : notice;
-        drawFooter(c, x, footY, w, leftFoot, rightFoot, notice.isEmpty() ? ShopTheme.text3()
-                : (MobDropClientState.noticeOk ? ShopTheme.green() : ShopTheme.red()));
+        String rightFoot = tr("gui.module_shop_mobdrop.foot_right");
+        drawStageFooter(c, stageX, footY, stageW, leftFoot, rightFoot, notice, MobDropClientState.noticeOk);
     }
 
-    private void drawToolbar(Canvas c, AddonFrame f, String currency, String starCurrency, int activeTab) {
-        float x = f.x();
-        float y = f.y();
-        float w = f.w();
-        float cy = y + V2.BAR / 2.0F;
-        Draw.fill(c, x, y, w, V2.BAR, 0, ShopTheme.sidebar());
-        Draw.hairline(c, x, y + V2.BAR - 0.5F, w, ShopTheme.borderDim());
+    private void drawToolbar(Canvas c, AddonFrame f, float stageX, float stageRight, float barY,
+                             String currency, String starCurrency, int activeTab) {
+        float cy = barY + V2.CTRL * 0.5F;
+        float tx = stageX;
 
-        float tx = x + PAD;
         String title = tr("gui.module_shop_mobdrop.title");
-        float tw = V2.width(title, V2.FS_T, true);
-        V2.bold(c, title, V2.FS_T, ShopTheme.text(), tx, cy, tw + 4.0F, Text.Align.LEFT);
-        tx += tw + 6.0F;
+        float tw = V2.bold(c, title, V2.FS_T, ShopTheme.text(), tx, cy, 120.0F, Text.Align.LEFT);
+        tx += tw + ShopTheme.GAP;
 
-        // 右侧余额先占位，决定中间留给分段器与徽章的可用宽度
+        // 右侧 Tier 1 悬浮余额胶囊
         String balStr = V2.money(f.host().activeBalance()) + " " + currency;
-        float balW = V2.width(balStr, V2.FS_S, true);
-        float rightEdge = x + w - PAD;
-        V2.bold(c, balStr, V2.FS_S, ShopTheme.gold(), rightEdge - balW, cy, balW + 2.0F, Text.Align.RIGHT);
-        rightEdge -= balW + 8.0F;
+        float balTextW = V2.width(balStr, V2.FS_S, ShopTheme.semibold());
+        float balPillW = Math.min(130.0F, balTextW + 14.0F);
+        float balX = stageRight - balPillW;
+        ShopTheme.glassPill(c, balX, barY, balPillW, V2.CTRL, 0.0F);
+        V2.semibold(c, balStr, V2.FS_S, ShopTheme.adaptiveAccent(ShopTheme.gold()),
+                balX + 7.0F, cy, Math.max(8.0F, balPillW - 14.0F), Text.Align.CENTER);
+        float rightEdge = balX - ShopTheme.CTRL_GAP;
 
+        // OP 三页签分段控制器（位于余额胶囊左侧）
         float segLeftBound = rightEdge;
         if (MobDropClientState.isAdmin) {
             String[] labels = {
@@ -276,11 +289,11 @@ public final class MobDropPage implements AddonPage {
                     tr("gui.module_shop_mobdrop.tab_admin"),
                     tr("gui.module_shop_mobdrop.tab_death")
             };
-            float estW = V2.width(labels[0], V2.FS_S, true)
-                    + V2.width(labels[1], V2.FS_S, true)
-                    + V2.width(labels[2], V2.FS_S, true) + 46.0F;
-            float sx = Math.max(tx + 4.0F, rightEdge - estW);
-            this.segY = y + (V2.BAR - V2.CTRL) / 2.0F;
+            float estW = V2.width(labels[0], V2.FS_S, ShopTheme.semibold())
+                    + V2.width(labels[1], V2.FS_S, ShopTheme.semibold())
+                    + V2.width(labels[2], V2.FS_S, ShopTheme.semibold()) + 46.0F;
+            float sx = Math.max(tx + ShopTheme.CTRL_GAP, rightEdge - estW);
+            this.segY = barY;
             for (int i = 0; i < 3; i++) {
                 boolean overSeg = i < this.segRects.length
                         && f.mouseX() >= this.segRects[i][0]
@@ -289,29 +302,26 @@ public final class MobDropPage implements AddonPage {
                 this.segHovers[i] = overSeg ? 1.0F : 0.0F;
             }
             this.segRects = V2.segmented(c, labels, activeTab, sx, this.segY, this.segHovers);
-            segLeftBound = sx - 6.0F;
+            segLeftBound = sx - ShopTheme.CTRL_GAP;
         } else {
             this.segRects = new float[0][];
         }
 
+        // 状态徽章（V2.tag 自动处理双色对比度）
         MobDropConfigData cfg = MobDropClientState.config;
-        if (tx + 34.0F < segLeftBound) {
-            tx += V2.tag(c,
-                    tr(cfg.enabled ? "gui.module_shop_mobdrop.status_on" : "gui.module_shop_mobdrop.status_off"),
-                    cfg.enabled ? ShopTheme.green() : ShopTheme.red(),
-                    tx, cy);
+        String statusLbl = tr(cfg.enabled ? "gui.module_shop_mobdrop.status_on" : "gui.module_shop_mobdrop.status_off");
+        if (tx + V2.tagWidth(statusLbl) + 4.0F <= segLeftBound) {
+            tx += V2.tag(c, statusLbl, cfg.enabled ? ShopTheme.green() : ShopTheme.red(), tx, cy);
         }
-        if (tx + 42.0F < segLeftBound) {
-            tx += V2.tag(c,
-                    tr(cfg.antiFarm.enabled ? "gui.module_shop_mobdrop.antifarm_on" : "gui.module_shop_mobdrop.antifarm_off"),
-                    cfg.antiFarm.enabled ? ShopTheme.accent() : ShopTheme.gold(),
-                    tx, cy);
+        String farmLbl = tr(cfg.antiFarm.enabled ? "gui.module_shop_mobdrop.antifarm_on" : "gui.module_shop_mobdrop.antifarm_off");
+        if (tx + V2.tagWidth(farmLbl) + 4.0F <= segLeftBound) {
+            tx += V2.tag(c, farmLbl, cfg.antiFarm.enabled ? ShopTheme.accent() : ShopTheme.gold(), tx, cy);
         }
-        if (cfg.deathLoss != null && cfg.deathLoss.enabled && tx + 52.0F < segLeftBound) {
-            V2.tag(c,
-                    tr("gui.module_shop_mobdrop.death_pill_active", shortDeathRule(cfg.deathLoss, starCurrency)),
-                    ShopTheme.red(),
-                    tx, cy);
+        if (cfg.deathLoss != null && cfg.deathLoss.enabled) {
+            String deathLbl = tr("gui.module_shop_mobdrop.death_pill_active", shortDeathRule(cfg.deathLoss, starCurrency));
+            if (tx + V2.tagWidth(deathLbl) + 4.0F <= segLeftBound) {
+                V2.tag(c, deathLbl, ShopTheme.red(), tx, cy);
+            }
         }
     }
 
@@ -319,79 +329,82 @@ public final class MobDropPage implements AddonPage {
 
     private void drawOverview(Canvas c, AddonFrame f, float x, float top, float w, float h,
                               String currency, String starCurrency) {
-        float curY = top + 6.0F;
+        float curY = top;
 
-        // 1. 顶部 4 张统计卡片
-        float cardH = 29.0F;
-        float cardsW = w - PAD * 2.0F;
-        float cw = (cardsW - GAP * 3.0F) / 4.0F;
+        // 1. 顶部 4 张轻卡片 KPI（stageCard R = 6u，零玻璃叠玻璃）
+        float cardH = 30.0F;
+        float cw = Math.max(24.0F, (w - ShopTheme.CTRL_GAP * 3.0F) / 4.0F);
         var s = MobDropClientState.stats;
-        drawStatCard(c, x + PAD, curY, cw, cardH,
+        drawStatCard(c, x, curY, cw, cardH,
                 tr("gui.module_shop_mobdrop.stat_today_earned"),
-                V2.money(s.todayEarned) + " " + currency, ShopTheme.gold());
-        drawStatCard(c, x + PAD + (cw + GAP), curY, cw, cardH,
+                V2.money(s.todayEarned) + " " + currency, ShopTheme.gold(), true);
+        drawStatCard(c, x + (cw + ShopTheme.CTRL_GAP), curY, cw, cardH,
                 tr("gui.module_shop_mobdrop.stat_today_kills"),
-                String.valueOf(s.todayKills), ShopTheme.accent());
-        drawStatCard(c, x + PAD + (cw + GAP) * 2.0F, curY, cw, cardH,
+                String.valueOf(s.todayKills), ShopTheme.accent(), true);
+        drawStatCard(c, x + (cw + ShopTheme.CTRL_GAP) * 2.0F, curY, cw, cardH,
                 tr("gui.module_shop_mobdrop.stat_total_earned"),
-                V2.money(s.totalEarned) + " " + currency, ShopTheme.green());
-        drawStatCard(c, x + PAD + (cw + GAP) * 3.0F, curY, cw, cardH,
+                V2.money(s.totalEarned) + " " + currency, ShopTheme.green(), true);
+        drawStatCard(c, x + (cw + ShopTheme.CTRL_GAP) * 3.0F, curY, cw, cardH,
                 tr("gui.module_shop_mobdrop.stat_max_drop"),
-                V2.money(s.maxSingleDrop) + " " + currency, ShopTheme.text());
-        curY += cardH + 6.0F;
+                V2.money(s.maxSingleDrop) + " " + currency, ShopTheme.text(), false);
+        curY += cardH + ShopTheme.STAGE_PAD;
 
         // 2. 搜索框 + 防刷 & 死亡掉币摘要徽章
-        float searchW = Math.min(185.0F, Math.max(105.0F, w * 0.34F));
+        float searchW = Math.min(188.0F, Math.max(100.0F, w * 0.34F));
         if (this.searchField != null) {
             syncField(this.searchField, MobDropClientState.searchQuery);
-            this.searchField.visible(true).bounds(x + PAD, curY, searchW, V2.CTRL);
+            this.searchField.visible(true).bounds(x, curY, searchW, V2.CTRL);
             this.searchField.render(c, f.mouseX(), f.mouseY(), f.dtMs());
         }
         MobDropConfigData cfg = MobDropClientState.config;
-        float px = x + PAD + searchW + 8.0F;
-        float pcy = curY + V2.CTRL / 2.0F;
-        float maxPx = x + w - PAD;
-        if (cfg.deathLoss != null && cfg.deathLoss.enabled && px + 56.0F < maxPx) {
+        float px = x + searchW + ShopTheme.CTRL_GAP;
+        float pcy = curY + V2.CTRL * 0.5F;
+        float maxPx = x + w;
+        if (cfg.deathLoss != null && cfg.deathLoss.enabled) {
             String deathText = tr("gui.module_shop_mobdrop.death_pill_active", shortDeathRule(cfg.deathLoss, starCurrency));
             float pillStart = px;
-            float pillW = V2.tag(c, deathText, ShopTheme.red(), px, pcy);
-            px += pillW;
-            if (f.mouseX() >= pillStart && f.mouseX() < pillStart + pillW
-                    && f.mouseY() >= curY && f.mouseY() < curY + V2.CTRL) {
-                f.host().textTooltip(Component.translatable("gui.module_shop_mobdrop.death_tip_overview",
-                        shortDeathRule(cfg.deathLoss, starCurrency),
-                        V2.money(cfg.deathLoss.protectedBalance),
-                        starCurrency,
-                        V2.money(s.totalDeathLost),
-                        starCurrency));
+            if (px + V2.tagWidth(deathText) <= maxPx) {
+                float pillW = V2.tag(c, deathText, ShopTheme.red(), px, pcy);
+                px += pillW;
+                if (f.mouseX() >= pillStart && f.mouseX() < pillStart + pillW
+                        && f.mouseY() >= curY && f.mouseY() < curY + V2.CTRL) {
+                    f.host().textTooltip(Component.translatable("gui.module_shop_mobdrop.death_tip_overview",
+                            shortDeathRule(cfg.deathLoss, starCurrency),
+                            V2.money(cfg.deathLoss.protectedBalance),
+                            starCurrency,
+                            V2.money(s.totalDeathLost),
+                            starCurrency));
+                }
             }
         }
         if (cfg.antiFarm.enabled) {
-            if (cfg.antiFarm.blockSpawnerMobs && px + 52.0F < maxPx) {
-                px += V2.tag(c, tr("gui.module_shop_mobdrop.pill_spawner"), ShopTheme.accent(), px, pcy);
+            String spawnerLbl = tr("gui.module_shop_mobdrop.pill_spawner");
+            if (cfg.antiFarm.blockSpawnerMobs && px + V2.tagWidth(spawnerLbl) <= maxPx) {
+                px += V2.tag(c, spawnerLbl, ShopTheme.accent(), px, pcy);
             }
-            if (cfg.antiFarm.requireDirectPlayerKill && px + 60.0F < maxPx) {
-                px += V2.tag(c, tr("gui.module_shop_mobdrop.pill_direct"), ShopTheme.green(), px, pcy);
+            String directLbl = tr("gui.module_shop_mobdrop.pill_direct");
+            if (cfg.antiFarm.requireDirectPlayerKill && px + V2.tagWidth(directLbl) <= maxPx) {
+                px += V2.tag(c, directLbl, ShopTheme.green(), px, pcy);
             }
-            if (cfg.antiFarm.chunkDiminishingEnabled && px + 66.0F < maxPx) {
-                V2.tag(c, tr("gui.module_shop_mobdrop.pill_chunk", cfg.antiFarm.chunkFullKills, cfg.antiFarm.chunkMaxKills),
-                        ShopTheme.gold(), px, pcy);
+            String chunkLbl = tr("gui.module_shop_mobdrop.pill_chunk", cfg.antiFarm.chunkFullKills, cfg.antiFarm.chunkMaxKills);
+            if (cfg.antiFarm.chunkDiminishingEnabled && px + V2.tagWidth(chunkLbl) <= maxPx) {
+                V2.tag(c, chunkLbl, ShopTheme.gold(), px, pcy);
             }
         }
-        curY += V2.CTRL + 5.0F;
+        curY += V2.CTRL + ShopTheme.CTRL_GAP;
 
-        // 3. 掉落规则表
+        // 3. 掉落规则表（直接置于 contentStage 内）
         List<MobDropRule> rows = buildFilteredOverviewRules();
         this.filteredOverview = rows;
 
         float tableH = Math.max(30.0F, (top + h) - curY);
-        boolean tight = w < 460.0F;
+        boolean tight = w < 440.0F;
         float kindW = tight ? 42.0F : 52.0F;
         float rangeW = tight ? 64.0F : 84.0F;
         float chanceW = tight ? 32.0F : 40.0F;
         float lootW = tight ? 38.0F : 48.0F;
         float statusW = tight ? 36.0F : 44.0F;
-        float[][] cols = V2.columns(x, w, PAD, 5.0F, 0, kindW, rangeW, chanceW, lootW, statusW);
+        float[][] cols = V2.columns(x, w, 4.0F, 5.0F, 0, kindW, rangeW, chanceW, lootW, statusW);
         String[] heads = {
                 tr("gui.module_shop_mobdrop.col_target"),
                 tr("gui.module_shop_mobdrop.col_kind"),
@@ -414,7 +427,7 @@ public final class MobDropPage implements AddonPage {
         }
         OVERVIEW_TABLE.render(c, null, f.mouseX(), f.mouseY(), f.dtMs(), rows.size(), (cv, rowIdx, ry, hover) -> {
             MobDropRule r = rows.get(rowIdx);
-            float cy = ry + V2.ROW / 2.0F;
+            float cy = ry + V2.ROW * 0.5F;
             MatcherKind kind = DropRuleMatcher.classifyTarget(r.target);
             int kindColor = kindColor(kind);
 
@@ -426,11 +439,11 @@ public final class MobDropPage implements AddonPage {
             String range = r.minAmount == r.maxAmount
                     ? V2.money(r.minAmount) + " " + currency
                     : V2.money(r.minAmount) + "~" + V2.money(r.maxAmount) + " " + currency;
-            V2.bold(cv, range, V2.FS_S, r.enabled ? ShopTheme.gold() : ShopTheme.text3(),
-                    cols[2][0], cy, cols[2][1], Text.Align.RIGHT);
+            int rangeColor = r.enabled ? ShopTheme.adaptiveAccent(ShopTheme.gold()) : ShopTheme.text3();
+            V2.semibold(cv, range, V2.FS_S, rangeColor, cols[2][0], cy, cols[2][1], Text.Align.RIGHT);
 
             String chanceStr = Math.round(r.chance * 100.0D) + "%";
-            V2.text(cv, chanceStr, V2.FS_S, ShopTheme.text2(), cols[3][0], cy, cols[3][1], Text.Align.RIGHT);
+            V2.medium(cv, chanceStr, V2.FS_S, ShopTheme.text2(), cols[3][0], cy, cols[3][1], Text.Align.RIGHT);
 
             double effLoot = r.lootingBonus >= 0.0D ? r.lootingBonus : cfg.defaultLootingBonusPerLevel;
             String lootStr = effLoot <= 0.0001D ? "—" : "+" + Math.round(effLoot * 100.0D) + "%";
@@ -439,8 +452,10 @@ public final class MobDropPage implements AddonPage {
             String stText = r.bypassAntiFarm
                     ? tr("gui.module_shop_mobdrop.rule_exempt_tag")
                     : tr(r.enabled ? "gui.module_shop_mobdrop.rule_enabled" : "gui.module_shop_mobdrop.rule_disabled");
-            int stColor = r.bypassAntiFarm ? ShopTheme.accent() : (r.enabled ? ShopTheme.green() : ShopTheme.text3());
-            V2.bold(cv, stText, V2.FS_XS, stColor, cols[5][0], cy, cols[5][1], Text.Align.RIGHT);
+            int stColor = r.bypassAntiFarm
+                    ? ShopTheme.adaptiveAccent(ShopTheme.accent())
+                    : (r.enabled ? ShopTheme.adaptiveAccent(ShopTheme.green()) : ShopTheme.text3());
+            V2.medium(cv, stText, V2.FS_XS, stColor, cols[5][0], cy, cols[5][1], Text.Align.RIGHT);
 
             if (rowIdx == OVERVIEW_TABLE.hoverRow()) {
                 f.host().textTooltip(Component.translatable("gui.module_shop_mobdrop.tip_rule",
@@ -453,28 +468,34 @@ public final class MobDropPage implements AddonPage {
         });
     }
 
-    private void drawStatCard(Canvas c, float x, float y, float w, float h, String label, String value, int valueColor) {
-        Draw.fill(c, x, y, w, h, V2.R, ShopTheme.card());
-        Draw.stroke(c, x, y, w, h, V2.R, 0.5F, ShopTheme.borderDim());
-        V2.text(c, label, V2.FS_XS, ShopTheme.text3(), x + 6.0F, y + 8.5F, w - 12.0F, Text.Align.LEFT);
-        V2.bold(c, value, V2.FS + 0.5F, valueColor, x + 6.0F, y + 20.5F, w - 12.0F, Text.Align.LEFT);
+    private void drawStatCard(Canvas c, float x, float y, float w, float h,
+                              String label, String value, int valueColor, boolean semanticAccent) {
+        ShopTheme.stageCard(c, x, y, w, h, ShopTheme.STAGE_CARD_R, 0.0F);
+        int fg = semanticAccent ? ShopTheme.adaptiveAccent(valueColor) : valueColor;
+        V2.text(c, label, V2.FS_XS, ShopTheme.text3(), x + 7.0F, y + 9.0F, Math.max(8.0F, w - 14.0F), Text.Align.LEFT);
+        V2.bold(c, value, V2.FS + 0.5F, fg, x + 7.0F, y + 21.0F, Math.max(8.0F, w - 14.0F), Text.Align.LEFT);
     }
 
     // ------------------------------------------------------------------ Tab 1：打怪掉钱管理（OP）
 
     private void drawAdmin(Canvas c, AddonFrame f, float x, float top, float w, float h, String currency) {
-        float lw = Math.max(176.0F, Math.min(232.0F, w * 0.42F));
+        float lw = Math.max(170.0F, Math.min(226.0F, (w - ShopTheme.STAGE_PAD) * 0.42F));
+        float rx = x + lw + ShopTheme.STAGE_PAD;
+        float rw = Math.max(80.0F, w - lw - ShopTheme.STAGE_PAD);
+
+        ShopTheme.stageCard(c, x, top, lw, h, ShopTheme.STAGE_CARD_R, 0.0F);
         drawAdminLeft(c, f, x, top, lw, h);
-        Draw.fill(c, x + lw - 0.5F, top, 0.5F, h, 0, ShopTheme.borderDim());
-        drawAdminRight(c, f, x + lw, top, w - lw, h, currency);
+
+        ShopTheme.stageCard(c, rx, top, rw, h, ShopTheme.STAGE_CARD_R, 0.0F);
+        drawAdminRight(c, f, rx, top, rw, h, currency);
     }
 
     private void drawAdminLeft(Canvas c, AddonFrame f, float x, float top, float w, float h) {
-        float ix = x + PAD;
-        float iw = w - PAD * 2.0F;
-        float y = top + 6.0F;
+        float ix = x + PANE_PAD;
+        float iw = Math.max(24.0F, w - PANE_PAD * 2.0F);
+        float y = top + PANE_PAD;
 
-        V2.bold(c, tr("gui.module_shop_mobdrop.admin_sec_global"), V2.FS_S, ShopTheme.text(), ix, y + 4.5F, iw, Text.Align.LEFT);
+        V2.semibold(c, tr("gui.module_shop_mobdrop.admin_sec_global"), V2.FS_S, ShopTheme.text(), ix, y + 4.5F, iw, Text.Align.LEFT);
         y += 12.0F;
 
         float rowH = 12.5F;
@@ -520,76 +541,76 @@ public final class MobDropPage implements AddonPage {
                 });
 
         y += 4.0F;
-        Draw.hairline(c, ix, y, iw, ShopTheme.borderDim());
+        Draw.hairline(c, ix, y, iw, Draw.alpha(ShopTheme.borderDim(), 0.55F));
         y += 4.0F;
 
-        float halfW = (iw - GAP) / 2.0F;
+        float halfW = (iw - ShopTheme.CTRL_GAP) * 0.5F;
         drawLabeledField(c, f, this.aggSecField, MobDropClientState.draftAggSec,
                 tr("gui.module_shop_mobdrop.lbl_agg_sec"), ix, y, halfW);
         drawLabeledField(c, f, this.lootingPctField, MobDropClientState.draftLootingPct,
-                tr("gui.module_shop_mobdrop.lbl_looting_pct"), ix + halfW + GAP, y, halfW);
+                tr("gui.module_shop_mobdrop.lbl_looting_pct"), ix + halfW + ShopTheme.CTRL_GAP, y, halfW);
         y += 23.0F;
 
-        float thirdW = (iw - GAP * 2.0F) / 3.0F;
+        float thirdW = (iw - ShopTheme.CTRL_GAP * 2.0F) / 3.0F;
         drawLabeledField(c, f, this.chunkWinField, MobDropClientState.draftChunkWindow,
                 tr("gui.module_shop_mobdrop.lbl_chunk_win"), ix, y, thirdW);
         drawLabeledField(c, f, this.chunkFullField, MobDropClientState.draftChunkFull,
-                tr("gui.module_shop_mobdrop.lbl_chunk_full"), ix + thirdW + GAP, y, thirdW);
+                tr("gui.module_shop_mobdrop.lbl_chunk_full"), ix + thirdW + ShopTheme.CTRL_GAP, y, thirdW);
         drawLabeledField(c, f, this.chunkMaxField, MobDropClientState.draftChunkMax,
-                tr("gui.module_shop_mobdrop.lbl_chunk_max"), ix + (thirdW + GAP) * 2.0F, y, thirdW);
+                tr("gui.module_shop_mobdrop.lbl_chunk_max"), ix + (thirdW + ShopTheme.CTRL_GAP) * 2.0F, y, thirdW);
         y += 25.0F;
 
-        float btnY = Math.min(y, top + h - V2.CTRL - 6.0F);
-        float bw = (iw - GAP * 2.0F) / 3.0F;
+        float btnY = Math.min(y, top + h - V2.CTRL - PANE_PAD);
+        float bw = (iw - ShopTheme.CTRL_GAP * 2.0F) / 3.0F;
         drawActionButton(c, f, ix, btnY, bw, V2.CTRL,
                 tr("gui.module_shop_mobdrop.btn_save_settings"), V2.Btn.PRIMARY, this::submitSettings);
-        drawActionButton(c, f, ix + bw + GAP, btnY, bw, V2.CTRL,
+        drawActionButton(c, f, ix + bw + ShopTheme.CTRL_GAP, btnY, bw, V2.CTRL,
                 tr("gui.module_shop_mobdrop.btn_reload"), V2.Btn.NORMAL, MobDropClientState::sendReload);
-        drawActionButton(c, f, ix + (bw + GAP) * 2.0F, btnY, bw, V2.CTRL,
+        drawActionButton(c, f, ix + (bw + ShopTheme.CTRL_GAP) * 2.0F, btnY, bw, V2.CTRL,
                 tr("gui.module_shop_mobdrop.btn_reset"), V2.Btn.DANGER, MobDropClientState::sendReset);
     }
 
     private void drawAdminRight(Canvas c, AddonFrame f, float x, float top, float w, float h, String currency) {
-        float ix = x + PAD;
-        float iw = w - PAD * 2.0F;
-        float y = top + 6.0F;
+        float ix = x + PANE_PAD;
+        float iw = Math.max(24.0F, w - PANE_PAD * 2.0F);
+        float y = top + PANE_PAD;
 
-        V2.bold(c, tr("gui.module_shop_mobdrop.admin_sec_rules"), V2.FS_S, ShopTheme.text(), ix, y + 4.5F, iw, Text.Align.LEFT);
+        V2.semibold(c, tr("gui.module_shop_mobdrop.admin_sec_rules"), V2.FS_S, ShopTheme.text(), ix, y + 4.5F, iw, Text.Align.LEFT);
         y += 12.0F;
 
         String exemptLabel = tr("gui.module_shop_mobdrop.rule_exempt_tag");
-        float exemptW = Math.max(44.0F, V2.width(exemptLabel, V2.FS_XS, true) + 16.0F);
-        float targetW = Math.max(80.0F, iw - exemptW - GAP);
+        float exemptW = Math.max(46.0F, V2.width(exemptLabel, V2.FS_XS, ShopTheme.semibold()) + 16.0F);
+        float targetW = Math.max(60.0F, iw - exemptW - ShopTheme.CTRL_GAP);
         if (this.ruleTargetField != null) {
             syncField(this.ruleTargetField, MobDropClientState.ruleTarget);
             this.ruleTargetField.visible(true).bounds(ix, y, targetW, V2.CTRL);
             this.ruleTargetField.render(c, f.mouseX(), f.mouseY(), f.dtMs());
         }
-        drawToggleChip(c, f, ix + targetW + GAP, y, exemptW, V2.CTRL, exemptLabel,
+        drawToggleChip(c, f, ix + targetW + ShopTheme.CTRL_GAP, y, exemptW, V2.CTRL, exemptLabel,
                 MobDropClientState.ruleBypassAntiFarm,
                 () -> MobDropClientState.ruleBypassAntiFarm = !MobDropClientState.ruleBypassAntiFarm);
         y += V2.CTRL + 4.0F;
 
-        // 规则编辑表单 Row 2：带微型标签的 最少 / 最多 / 掉率% + [新增或更新] / [清空]
+        // 规则编辑表单 Row 2：最少 / 最多 / 掉率% + [新增或更新] / [清空]
         String saveLabel = tr(MobDropClientState.editingRuleId.isEmpty()
                 ? "gui.module_shop_mobdrop.btn_add_rule"
                 : "gui.module_shop_mobdrop.btn_save_rule");
         String clearLabel = tr("gui.module_shop_mobdrop.btn_clear_form");
         float saveW = V2.buttonWidth(saveLabel);
         float clearW = V2.buttonWidth(clearLabel);
-        float inputsW = Math.max(96.0F, iw - saveW - clearW - GAP * 4.0F);
+        float inputsW = Math.max(84.0F, iw - saveW - clearW - ShopTheme.CTRL_GAP * 4.0F);
         float numW = inputsW / 3.0F;
 
         drawLabeledField(c, f, this.ruleMinField, MobDropClientState.ruleMin,
                 tr("gui.module_shop_mobdrop.hint_min"), ix, y, numW);
         drawLabeledField(c, f, this.ruleMaxField, MobDropClientState.ruleMax,
-                tr("gui.module_shop_mobdrop.hint_max"), ix + numW + GAP, y, numW);
+                tr("gui.module_shop_mobdrop.hint_max"), ix + numW + ShopTheme.CTRL_GAP, y, numW);
         drawLabeledField(c, f, this.ruleChanceField, MobDropClientState.ruleChancePct,
-                tr("gui.module_shop_mobdrop.hint_chance"), ix + (numW + GAP) * 2.0F, y, numW);
-        float bx = ix + (numW + GAP) * 3.0F;
+                tr("gui.module_shop_mobdrop.hint_chance"), ix + (numW + ShopTheme.CTRL_GAP) * 2.0F, y, numW);
+        float bx = ix + (numW + ShopTheme.CTRL_GAP) * 3.0F;
         float btnRowY = y + 7.5F;
-        drawActionButton(c, f, bx, btnRowY, saveW, 13.5F, saveLabel, V2.Btn.PRIMARY, this::submitRuleForm);
-        drawActionButton(c, f, bx + saveW + GAP, btnRowY, clearW, 13.5F, clearLabel, V2.Btn.NORMAL, () -> {
+        drawActionButton(c, f, bx, btnRowY, saveW, 14.0F, saveLabel, V2.Btn.PRIMARY, this::submitRuleForm);
+        drawActionButton(c, f, bx + saveW + ShopTheme.CTRL_GAP, btnRowY, clearW, 14.0F, clearLabel, V2.Btn.NORMAL, () -> {
             MobDropClientState.clearRuleForm();
             syncField(this.ruleTargetField, MobDropClientState.ruleTarget);
             syncField(this.ruleMinField, MobDropClientState.ruleMin);
@@ -600,12 +621,12 @@ public final class MobDropPage implements AddonPage {
 
         List<MobDropRule> rules = new ArrayList<>(MobDropClientState.rules());
         this.adminRulesSnapshot = rules;
-        float tableH = Math.max(30.0F, (top + h) - y);
+        float tableH = Math.max(30.0F, (top + h - PANE_PAD) - y);
         String toggleLbl = tr("gui.module_shop_mobdrop.btn_toggle");
         String editLbl = tr("gui.module_shop_mobdrop.btn_edit");
         String delLbl = tr("gui.module_shop_mobdrop.btn_delete");
         float opsW = V2.buttonWidth(toggleLbl) + V2.buttonWidth(editLbl) + V2.buttonWidth(delLbl) + 12.0F;
-        float[][] cols = V2.columns(x, w, PAD, 4.0F, 0, 56.0F, 30.0F, opsW);
+        float[][] cols = V2.columns(ix, iw, 2.0F, 4.0F, 0, 52.0F, 30.0F, opsW);
         String[] heads = {
                 tr("gui.module_shop_mobdrop.col_target"),
                 tr("gui.module_shop_mobdrop.col_range"),
@@ -613,10 +634,10 @@ public final class MobDropPage implements AddonPage {
                 tr("gui.module_shop_mobdrop.col_ops")
         };
         Text.Align[] aligns = {Text.Align.LEFT, Text.Align.RIGHT, Text.Align.RIGHT, Text.Align.RIGHT};
-        ADMIN_TABLE.layout(x, y, w, tableH, cols, heads, aligns, null);
+        ADMIN_TABLE.layout(ix, y, iw, tableH, cols, heads, aligns, null);
         if (rules.isEmpty()) {
-            V2.tableHead(c, x, y, w, cols, heads, aligns, -1, false);
-            V2.empty(c, tr("gui.module_shop_mobdrop.empty_rules"), x, y + V2.HEAD, w, Math.max(20.0F, tableH - V2.HEAD));
+            V2.tableHead(c, ix, y, iw, cols, heads, aligns, -1, false);
+            V2.empty(c, tr("gui.module_shop_mobdrop.empty_rules"), ix, y + V2.HEAD, iw, Math.max(20.0F, tableH - V2.HEAD));
             return;
         }
         ADMIN_TABLE.render(c, null, f.mouseX(), f.mouseY(), f.dtMs(), rules.size(), (cv, rowIdx, ry, hover) -> {
@@ -624,12 +645,12 @@ public final class MobDropPage implements AddonPage {
             if (r.id.equals(MobDropClientState.editingRuleId)) {
                 ADMIN_TABLE.selected(cv, ry);
             }
-            float cy = ry + V2.ROW / 2.0F;
+            float cy = ry + V2.ROW * 0.5F;
             V2.text(cv, friendlyTargetName(r), V2.FS_S, r.enabled ? ShopTheme.text() : ShopTheme.text3(),
                     cols[0][0], cy, cols[0][1], Text.Align.LEFT);
             String rng = r.minAmount == r.maxAmount ? String.valueOf(r.minAmount) : r.minAmount + "~" + r.maxAmount;
-            V2.bold(cv, rng, V2.FS_S, r.enabled ? ShopTheme.gold() : ShopTheme.text3(),
-                    cols[1][0], cy, cols[1][1], Text.Align.RIGHT);
+            int rngColor = r.enabled ? ShopTheme.adaptiveAccent(ShopTheme.gold()) : ShopTheme.text3();
+            V2.semibold(cv, rng, V2.FS_S, rngColor, cols[1][0], cy, cols[1][1], Text.Align.RIGHT);
             V2.text(cv, Math.round(r.chance * 100.0D) + "%", V2.FS_XS, ShopTheme.text2(),
                     cols[2][0], cy, cols[2][1], Text.Align.RIGHT);
 
@@ -648,18 +669,23 @@ public final class MobDropPage implements AddonPage {
     // ------------------------------------------------------------------ Tab 2：死亡掉落星币管理（OP）
 
     private void drawDeathAdmin(Canvas c, AddonFrame f, float x, float top, float w, float h, String starCurrency) {
-        float lw = Math.max(180.0F, Math.min(246.0F, w * 0.45F));
+        float lw = Math.max(176.0F, Math.min(240.0F, (w - ShopTheme.STAGE_PAD) * 0.45F));
+        float rx = x + lw + ShopTheme.STAGE_PAD;
+        float rw = Math.max(80.0F, w - lw - ShopTheme.STAGE_PAD);
+
+        ShopTheme.stageCard(c, x, top, lw, h, ShopTheme.STAGE_CARD_R, 0.0F);
         drawDeathLeft(c, f, x, top, lw, h);
-        Draw.fill(c, x + lw - 0.5F, top, 0.5F, h, 0, ShopTheme.borderDim());
-        drawDeathRight(c, f, x + lw, top, w - lw, h, starCurrency);
+
+        ShopTheme.stageCard(c, rx, top, rw, h, ShopTheme.STAGE_CARD_R, 0.0F);
+        drawDeathRight(c, f, rx, top, rw, h, starCurrency);
     }
 
     private void drawDeathLeft(Canvas c, AddonFrame f, float x, float top, float w, float h) {
-        float ix = x + PAD;
-        float iw = w - PAD * 2.0F;
-        float y = top + 6.0F;
+        float ix = x + PANE_PAD;
+        float iw = Math.max(24.0F, w - PANE_PAD * 2.0F);
+        float y = top + PANE_PAD;
 
-        V2.bold(c, tr("gui.module_shop_mobdrop.death_sec_switch"), V2.FS_S, ShopTheme.text(), ix, y + 4.5F, iw, Text.Align.LEFT);
+        V2.semibold(c, tr("gui.module_shop_mobdrop.death_sec_switch"), V2.FS_S, ShopTheme.text(), ix, y + 4.5F, iw, Text.Align.LEFT);
         y += 13.0F;
 
         float rowH = 13.5F;
@@ -700,61 +726,58 @@ public final class MobDropPage implements AddonPage {
                 });
 
         y += 5.0F;
-        Draw.hairline(c, ix, y, iw, ShopTheme.borderDim());
+        Draw.hairline(c, ix, y, iw, Draw.alpha(ShopTheme.borderDim(), 0.55F));
         y += 6.0F;
 
-        // 掉落模式自由切换：百分比 / 固定数值 / 随机区间
         V2.text(c, tr("gui.module_shop_mobdrop.death_lbl_mode"), V2.FS_XS, ShopTheme.text3(), ix, y + 3.5F, iw, Text.Align.LEFT);
         y += 9.5F;
         LossMode curMode = LossMode.parse(MobDropClientState.deathDraftMode);
-        float mw = (iw - GAP * 2.0F) / 3.0F;
+        float mw = (iw - ShopTheme.CTRL_GAP * 2.0F) / 3.0F;
         drawToggleChip(c, f, ix, y, mw, V2.CTRL, tr("gui.module_shop_mobdrop.death_mode_percent"),
                 curMode == LossMode.PERCENT, () -> {
                     MobDropClientState.deathDraftMode = "PERCENT";
                     MobDropClientState.deathDraftDirty = true;
                 });
-        drawToggleChip(c, f, ix + mw + GAP, y, mw, V2.CTRL, tr("gui.module_shop_mobdrop.death_mode_fixed"),
+        drawToggleChip(c, f, ix + mw + ShopTheme.CTRL_GAP, y, mw, V2.CTRL, tr("gui.module_shop_mobdrop.death_mode_fixed"),
                 curMode == LossMode.FIXED, () -> {
                     MobDropClientState.deathDraftMode = "FIXED";
                     MobDropClientState.deathDraftDirty = true;
                 });
-        drawToggleChip(c, f, ix + (mw + GAP) * 2.0F, y, mw, V2.CTRL, tr("gui.module_shop_mobdrop.death_mode_range"),
+        drawToggleChip(c, f, ix + (mw + ShopTheme.CTRL_GAP) * 2.0F, y, mw, V2.CTRL, tr("gui.module_shop_mobdrop.death_mode_range"),
                 curMode == LossMode.RANGE, () -> {
                     MobDropClientState.deathDraftMode = "RANGE";
                     MobDropClientState.deathDraftDirty = true;
                 });
 
-        // 底部保存 / 重载 / 恢复默认按钮
-        float btnY = top + h - V2.CTRL - 6.0F;
-        float saveW = Math.max(66.0F, iw * 0.44F);
-        float otherW = (iw - saveW - GAP * 2.0F) / 2.0F;
+        float btnY = top + h - V2.CTRL - PANE_PAD;
+        float saveW = Math.max(60.0F, iw * 0.44F);
+        float otherW = Math.max(24.0F, (iw - saveW - ShopTheme.CTRL_GAP * 2.0F) * 0.5F);
         drawActionButton(c, f, ix, btnY, saveW, V2.CTRL,
                 tr("gui.module_shop_mobdrop.btn_save_death"), V2.Btn.PRIMARY, this::submitDeathSettings);
-        drawActionButton(c, f, ix + saveW + GAP, btnY, otherW, V2.CTRL,
+        drawActionButton(c, f, ix + saveW + ShopTheme.CTRL_GAP, btnY, otherW, V2.CTRL,
                 tr("gui.module_shop_mobdrop.btn_reload"), V2.Btn.NORMAL, MobDropClientState::sendReload);
-        drawActionButton(c, f, ix + saveW + otherW + GAP * 2.0F, btnY, otherW, V2.CTRL,
+        drawActionButton(c, f, ix + saveW + otherW + ShopTheme.CTRL_GAP * 2.0F, btnY, otherW, V2.CTRL,
                 tr("gui.module_shop_mobdrop.btn_reset"), V2.Btn.DANGER, MobDropClientState::sendReset);
     }
 
     private void drawDeathRight(Canvas c, AddonFrame f, float x, float top, float w, float h, String starCurrency) {
-        float ix = x + PAD;
-        float iw = w - PAD * 2.0F;
-        float y = top + 6.0F;
+        float ix = x + PANE_PAD;
+        float iw = Math.max(24.0F, w - PANE_PAD * 2.0F);
+        float y = top + PANE_PAD;
 
-        V2.bold(c, tr("gui.module_shop_mobdrop.death_sec_values"), V2.FS_S, ShopTheme.text(), ix, y + 4.5F, iw, Text.Align.LEFT);
+        V2.semibold(c, tr("gui.module_shop_mobdrop.death_sec_values"), V2.FS_S, ShopTheme.text(), ix, y + 4.5F, iw, Text.Align.LEFT);
         y += 14.0F;
 
-        // 第 1 排：按模式展示可手填的百分比 / 固定数值 / 随机区间输入框
         LossMode curMode = LossMode.parse(MobDropClientState.deathDraftMode);
         if (curMode == LossMode.PERCENT) {
             if (this.deathFixedField != null) this.deathFixedField.visible(false);
-            float thirdW = (iw - GAP * 2.0F) / 3.0F;
+            float thirdW = (iw - ShopTheme.CTRL_GAP * 2.0F) / 3.0F;
             drawLabeledField(c, f, this.deathPercentField, MobDropClientState.deathDraftPercent,
                     tr("gui.module_shop_mobdrop.death_lbl_percent"), ix, y, thirdW);
             drawLabeledField(c, f, this.deathMinField, MobDropClientState.deathDraftMin,
-                    tr("gui.module_shop_mobdrop.death_lbl_min"), ix + thirdW + GAP, y, thirdW);
+                    tr("gui.module_shop_mobdrop.death_lbl_min"), ix + thirdW + ShopTheme.CTRL_GAP, y, thirdW);
             drawLabeledField(c, f, this.deathMaxField, MobDropClientState.deathDraftMax,
-                    tr("gui.module_shop_mobdrop.death_lbl_max"), ix + (thirdW + GAP) * 2.0F, y, thirdW);
+                    tr("gui.module_shop_mobdrop.death_lbl_max"), ix + (thirdW + ShopTheme.CTRL_GAP) * 2.0F, y, thirdW);
         } else if (curMode == LossMode.FIXED) {
             if (this.deathPercentField != null) this.deathPercentField.visible(false);
             if (this.deathMinField != null) this.deathMinField.visible(false);
@@ -764,35 +787,38 @@ public final class MobDropPage implements AddonPage {
         } else {
             if (this.deathPercentField != null) this.deathPercentField.visible(false);
             if (this.deathFixedField != null) this.deathFixedField.visible(false);
-            float halfW = (iw - GAP) / 2.0F;
+            float halfW = (iw - ShopTheme.CTRL_GAP) * 0.5F;
             drawLabeledField(c, f, this.deathMinField, MobDropClientState.deathDraftMin,
                     tr("gui.module_shop_mobdrop.death_lbl_range_min"), ix, y, halfW);
             drawLabeledField(c, f, this.deathMaxField, MobDropClientState.deathDraftMax,
-                    tr("gui.module_shop_mobdrop.death_lbl_range_max"), ix + halfW + GAP, y, halfW);
+                    tr("gui.module_shop_mobdrop.death_lbl_range_max"), ix + halfW + ShopTheme.CTRL_GAP, y, halfW);
         }
         y += 26.0F;
 
-        // 第 2 排：通用自由化数值（保底余额 / PvP 转移比例 / 连死冷却）
-        float thirdW = (iw - GAP * 2.0F) / 3.0F;
+        float thirdW = (iw - ShopTheme.CTRL_GAP * 2.0F) / 3.0F;
         drawLabeledField(c, f, this.deathProtectedField, MobDropClientState.deathDraftProtected,
                 tr("gui.module_shop_mobdrop.death_lbl_protected"), ix, y, thirdW);
         drawLabeledField(c, f, this.deathPvpRatioField, MobDropClientState.deathDraftPvpRatioPct,
-                tr("gui.module_shop_mobdrop.death_lbl_pvp_ratio"), ix + thirdW + GAP, y, thirdW);
+                tr("gui.module_shop_mobdrop.death_lbl_pvp_ratio"), ix + thirdW + ShopTheme.CTRL_GAP, y, thirdW);
         drawLabeledField(c, f, this.deathCooldownField, MobDropClientState.deathDraftCooldownSec,
-                tr("gui.module_shop_mobdrop.death_lbl_cooldown"), ix + (thirdW + GAP) * 2.0F, y, thirdW);
+                tr("gui.module_shop_mobdrop.death_lbl_cooldown"), ix + (thirdW + ShopTheme.CTRL_GAP) * 2.0F, y, thirdW);
         y += 28.0F;
 
-        // 第 3 块：实时试算预览卡片
+        // 实时试算预览块（轻量平面底，严禁在 stageCard 内再嵌套玻璃）
         DeathLossConfig preview = MobDropClientState.buildDeathDraftPreview();
-        float cardH = Math.min(82.0F, Math.max(54.0F, (top + h) - y - 6.0F));
-        Draw.fill(c, ix, y, iw, cardH, V2.R, ShopTheme.card());
-        Draw.stroke(c, ix, y, iw, cardH, V2.R, 0.5F,
-                preview.enabled ? Draw.alpha(ShopTheme.red(), 0.45F) : ShopTheme.borderDim());
+        float cardH = Math.min(84.0F, Math.max(54.0F, (top + h - PANE_PAD) - y));
+        int previewBg = Draw.alpha(preview.enabled ? ShopTheme.red() : ShopTheme.borderDim(),
+                ShopTheme.dark() ? 0.14F : 0.08F);
+        int previewBd = preview.enabled
+                ? Draw.alpha(ShopTheme.adaptiveAccent(ShopTheme.red()), 0.40F)
+                : Draw.alpha(ShopTheme.borderDim(), 0.55F);
+        Draw.fill(c, ix, y, iw, cardH, ShopTheme.STAGE_CARD_R, previewBg);
+        Draw.stroke(c, ix, y, iw, cardH, ShopTheme.STAGE_CARD_R, 0.55F, previewBd);
 
-        float py = y + 7.5F;
-        V2.bold(c, tr("gui.module_shop_mobdrop.death_preview_title"), V2.FS_XS,
+        float py = y + 8.0F;
+        V2.semibold(c, tr("gui.module_shop_mobdrop.death_preview_title"), V2.FS_XS,
                 preview.enabled ? ShopTheme.text() : ShopTheme.text3(),
-                ix + 7.0F, py, iw - 14.0F, Text.Align.LEFT);
+                ix + 7.0F, py, Math.max(12.0F, iw - 14.0F), Text.Align.LEFT);
         py += 12.5F;
 
         long[] samples = {100L, 1_000L, 10_000L};
@@ -806,8 +832,9 @@ public final class MobDropPage implements AddonPage {
                     : V2.money(rng[0]) + "~" + V2.money(rng[1]);
             String line = tr("gui.module_shop_mobdrop.death_preview_row",
                     V2.money(sample), dropText, starCurrency);
-            V2.text(c, line, V2.FS_S, preview.enabled ? ShopTheme.gold() : ShopTheme.text3(),
-                    ix + 7.0F, py, iw - 14.0F, Text.Align.LEFT);
+            V2.medium(c, line, V2.FS_S,
+                    preview.enabled ? ShopTheme.adaptiveAccent(ShopTheme.gold()) : ShopTheme.text3(),
+                    ix + 7.0F, py, Math.max(12.0F, iw - 14.0F), Text.Align.LEFT);
             py += 11.5F;
         }
 
@@ -817,7 +844,7 @@ public final class MobDropPage implements AddonPage {
         String noteLine = tr("gui.module_shop_mobdrop.death_preview_note",
                 V2.money(preview.protectedBalance), starCurrency, pvpNote);
         V2.text(c, noteLine, V2.FS_XS, ShopTheme.text3(),
-                ix + 7.0F, y + cardH - 8.0F, iw - 14.0F, Text.Align.LEFT);
+                ix + 7.0F, y + cardH - 8.0F, Math.max(12.0F, iw - 14.0F), Text.Align.LEFT);
     }
 
     // ------------------------------------------------------------------ 小组件辅助
@@ -826,19 +853,19 @@ public final class MobDropPage implements AddonPage {
                                String label, boolean checked, Runnable onToggle) {
         boolean hover = f.mouseX() >= x && f.mouseX() < x + w && f.mouseY() >= y && f.mouseY() < y + rowH;
         if (hover) {
-            Draw.fill(c, x - 2.0F, y, w + 4.0F, rowH, 2.5F, Draw.alpha(ShopTheme.rowHover(), 0.7F));
+            Draw.fill(c, x - 2.0F, y, w + 4.0F, rowH, 3.0F, Draw.alpha(ShopTheme.rowHover(), 0.75F));
         }
-        V2.check(c, label, checked, x, y + rowH / 2.0F, w, null);
+        V2.check(c, label, checked, x, y + rowH * 0.5F, w, null);
         this.hitZones.add(new HitZone(x - 2.0F, y, w + 4.0F, rowH, onToggle));
         return y + rowH;
     }
 
     private void drawLabeledField(Canvas c, AddonFrame f, SkiaTextField field, String stateVal,
                                   String label, float x, float y, float w) {
-        V2.text(c, label, V2.FS_XS, ShopTheme.text3(), x, y + 3.5F, w, Text.Align.LEFT);
+        V2.text(c, label, V2.FS_XS, ShopTheme.text3(), x, y + 3.5F, Math.max(8.0F, w), Text.Align.LEFT);
         if (field != null) {
             syncField(field, stateVal);
-            field.visible(true).bounds(x, y + 7.5F, w, 13.5F);
+            field.visible(true).bounds(x, y + 7.5F, Math.max(16.0F, w), 14.0F);
             field.render(c, f.mouseX(), f.mouseY(), f.dtMs());
         }
     }
@@ -853,20 +880,48 @@ public final class MobDropPage implements AddonPage {
     private void drawToggleChip(Canvas c, AddonFrame f, float x, float y, float w, float h,
                                 String label, boolean on, Runnable onClick) {
         boolean hover = f.mouseX() >= x && f.mouseX() < x + w && f.mouseY() >= y && f.mouseY() < y + h;
-        int bg = on ? Draw.alpha(ShopTheme.accent(), hover ? 0.30F : 0.22F)
-                : (hover ? ShopTheme.rowHover() : ShopTheme.card());
-        int bd = on ? ShopTheme.accent() : ShopTheme.borderDim();
-        Draw.fill(c, x, y, w, h, V2.R, bg);
-        Draw.stroke(c, x, y, w, h, V2.R, 0.6F, bd);
-        V2.bold(c, label, V2.FS_XS, on ? ShopTheme.accent() : ShopTheme.text2(), x, y + h / 2.0F, w, Text.Align.CENTER);
+        float r = h * 0.5F;
+        int accent = ShopTheme.adaptiveAccent(ShopTheme.accent());
+        int bg = on
+                ? Draw.alpha(accent, hover ? 0.28F : 0.20F)
+                : (hover ? Draw.alpha(ShopTheme.rowHover(), 0.90F)
+                : Draw.alpha(ShopTheme.borderDim(), ShopTheme.dark() ? 0.16F : 0.12F));
+        int bd = on ? Draw.alpha(accent, 0.72F) : Draw.alpha(ShopTheme.borderDim(), 0.65F);
+        Draw.fill(c, x, y, w, h, r, bg);
+        Draw.stroke(c, x, y, w, h, r, 0.6F, bd);
+        if (on) {
+            V2.semibold(c, label, V2.FS_XS, accent, x, y + h * 0.5F, w, Text.Align.CENTER);
+        } else {
+            V2.medium(c, label, V2.FS_XS, ShopTheme.text2(), x, y + h * 0.5F, w, Text.Align.CENTER);
+        }
         this.hitZones.add(new HitZone(x, y, w, h, onClick));
     }
 
-    private static void drawFooter(Canvas c, float x, float y, float w, String left, String right, int rightColor) {
-        Draw.fill(c, x, y, w, V2.FOOT, 0, ShopTheme.sidebar());
-        Draw.hairline(c, x, y, w, ShopTheme.borderDim());
-        V2.text(c, left, V2.FS_S, ShopTheme.text2(), x + PAD, y + V2.FOOT / 2.0F, w * 0.52F, Text.Align.LEFT);
-        V2.text(c, right, V2.FS_XS, rightColor, x + w * 0.52F, y + V2.FOOT / 2.0F, w * 0.48F - PAD, Text.Align.RIGHT);
+    private static void drawStageFooter(Canvas c, float stageX, float footY, float stageW,
+                                        String leftFoot, String rightFoot, String notice, boolean noticeOk) {
+        if (notice == null || notice.isEmpty()) {
+            V2.footInStage(c, stageX, footY, stageW, leftFoot, rightFoot);
+            return;
+        }
+        V2.footInStage(c, stageX, footY, stageW, leftFoot, "");
+        float leftW = (leftFoot == null || leftFoot.isBlank())
+                ? 0.0F
+                : Math.min(Math.max(40.0F, stageW * 0.48F),
+                V2.width(leftFoot, V2.FS_S, ShopTheme.medium()) + 14.0F) + ShopTheme.STAGE_PAD;
+        float rightEdge = stageX + stageW - ShopTheme.STAGE_PAD;
+        float avail = Math.max(0.0F, rightEdge - (stageX + ShopTheme.STAGE_PAD + leftW));
+        if (avail <= 28.0F) {
+            return;
+        }
+        float pillW = Math.min(avail, V2.width(notice, V2.FS_XS, ShopTheme.medium()) + 14.0F);
+        float pillX = rightEdge - pillW;
+        int sem = ShopTheme.adaptiveAccent(noticeOk ? ShopTheme.green() : ShopTheme.red());
+        int bg = Draw.alpha(sem, ShopTheme.dark() ? 0.22F : 0.14F);
+        int bd = Draw.alpha(sem, ShopTheme.dark() ? 0.50F : 0.42F);
+        Draw.fill(c, pillX, footY, pillW, FOOT_PILL_H, ShopTheme.STAGE_CARD_R, bg);
+        Draw.stroke(c, pillX, footY, pillW, FOOT_PILL_H, ShopTheme.STAGE_CARD_R, 0.55F, bd);
+        V2.medium(c, notice, V2.FS_XS, sem, pillX + 7.0F, footY + FOOT_PILL_H * 0.5F,
+                Math.max(8.0F, pillW - 14.0F), Text.Align.CENTER);
     }
 
     // ------------------------------------------------------------------ 表单提交

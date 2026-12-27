@@ -22,8 +22,10 @@ public final class StockMarketClient {
                         () -> Component.translatable("tab.module_shop_stock.market"),
                         StockMarketPage::new,
                         StockMarketFallbackScreen::new)));
+        StockMarketHomeWidget.init(modBus);
         MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
             StockMarketState.reset();
+            StockMarketHomeWidget.reset();
             StockMarketNetwork.forgetClient();
         });
         if (StockRealTour.enabled()) {

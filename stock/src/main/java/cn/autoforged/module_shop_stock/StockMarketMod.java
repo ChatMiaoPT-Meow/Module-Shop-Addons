@@ -20,7 +20,7 @@ import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.fml.loading.FMLEnvironment;
 
-/** 模组商店附属 · 虚拟股市（v2.4 Forge 1.20.1 订单簿做市撮合 + 多空双向交易 + 24股/120新闻版）。 */
+/** 模组商店附属 · 虚拟股市（v2.5 Forge 1.20.1 液态玻璃 UI + 首页小组件 + 订单簿做市撮合 + 多空双向交易 + 24股/120新闻版）。 */
 @Mod(StockMarketMod.MODID)
 public class StockMarketMod {
     public static final String MODID = "module_shop_stock";
@@ -58,13 +58,13 @@ public class StockMarketMod {
 
     static void checkApiVersion() {
         try {
-            if (!cn.autoforged.module_shop.api.ApiVersion.atLeast(1, 5)) {
-                throw new IllegalStateException("股市附属需要 Module-Shop >= 1.8.1 或 Module-Shop-Eco >= 2.7.1（API >= 1.5.0），当前版本："
+            if (!cn.autoforged.module_shop.api.ApiVersion.atLeast(1, 9)) {
+                throw new IllegalStateException("股市附属需要 Module-Shop >= 2.1.0（API >= 1.9.0），当前版本："
                         + cn.autoforged.module_shop.api.ApiVersion.describe());
             }
         } catch (LinkageError e) {
             throw new IllegalStateException(
-                    "当前附属需要 Module-Shop >= 1.8.1 或 Module-Shop-Eco >= 2.7.1（API >= 1.5.0），请升级模块商店本体！", e);
+                    "当前附属需要 Module-Shop >= 2.1.0（API >= 1.9.0），请升级模块商店本体！", e);
         }
     }
 }

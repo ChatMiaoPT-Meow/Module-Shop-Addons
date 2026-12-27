@@ -30,13 +30,13 @@ description='''
 [[dependencies.module_shop_redpacket]]
     modId="module_shop"
     mandatory=true
-    versionRange="[1.8.0,)"
+    versionRange="${module_shop_version_range}"
     ordering="AFTER"
     side="BOTH"
 
 [[dependencies.module_shop_redpacket]]
     modId="atomlib"
     mandatory=true
-    versionRange="[0.1.0-beta,)"
+    versionRange="${atomlib_version_range}"
     ordering="AFTER"
     side="CLIENT"

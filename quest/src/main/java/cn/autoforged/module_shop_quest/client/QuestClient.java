@@ -35,12 +35,15 @@ public final class QuestClient {
     }
 
     private static void onClientSetup(FMLClientSetupEvent event) {
-        event.enqueueWork(() -> ShopModules.registerPage(
-                QuestMod.MODID,
-                QuestClient::sidebarTitle,
-                QuestAddonPage::new,
-                QuestFallbackScreen::new
-        ));
+        event.enqueueWork(() -> {
+            ShopModules.registerPage(
+                    QuestMod.MODID,
+                    QuestClient::sidebarTitle,
+                    QuestAddonPage::new,
+                    QuestFallbackScreen::new
+            );
+            QuestHomeWidget.register();
+        });
     }
 
     private static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {

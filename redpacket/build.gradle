@@ -26,6 +26,7 @@ minecraft {
 
 repositories {
     mavenLocal()
+    mavenCentral()
     maven { name = 'MinecraftForge'; url = 'https://maven.minecraftforge.net/' }
     // libs/：AtomLib 与可选的模块商店 jar
     flatDir { dirs 'libs' }
@@ -98,7 +99,11 @@ def shopVersion = "${module_shop_version}-forge-${minecraft_version}"
 def pick = { String key, String fallback -> (project.findProperty(key) ?: fallback).toString() }
 def shopRootProp = project.findProperty('module_shop_root')
 def shopLibs = shopRootProp ? new File(file(shopRootProp.toString()), 'build/libs') : file('libs')
-def shopApiJar = pick('module_shop_api_jar', new File(shopLibs, "module_shop-${shopVersion}-api.jar").path)
+def shopApiDefault = new File(shopLibs, "module_shop-${module_shop_version}-api.jar")
+if (!shopApiDefault.isFile()) {
+    shopApiDefault = new File(shopLibs, "module_shop-${shopVersion}-api.jar")
+}
+def shopApiJar = pick('module_shop_api_jar', shopApiDefault.path)
 def shopJar = pick('module_shop_jar', new File(shopLibs, "Module-Shop-${module_shop_version}-for-Forge-${minecraft_version}.jar").path)
 
 tasks.named('compileJava').configure {
@@ -107,7 +112,7 @@ tasks.named('compileJava').configure {
     doFirst {
         if (!new File(apiJar).isFile()) {
             throw new GradleException("找不到模块商店公共 API jar：${apiJar}\n" +
-                    "请把 module_shop-${shopVersion}-api.jar 放进 libs/，或用 -Pmodule_shop_root=<模块商店 1.20.1 目录> 指向已构建的主仓库。")
+                    "请把 module_shop-${module_shop_version}-api.jar 放进 libs/，或用 -Pmodule_shop_root=<模块商店 1.20.1 目录> 指向已构建的主仓库。")
         }
     }
 }
@@ -124,13 +129,22 @@ dependencies {
         runtimeOnly fg.deobf(files(shopJar))
     }
     runtimeOnly fg.deobf("local:atomlib-1.20.1-forge:${atomlib_version}")
+    testImplementation files(shopApiJar)
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
+    testCompileOnly files(sourceSets.main.compileClasspath)
+}
+
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
 }
 
 tasks.named('processResources', ProcessResources).configure {
     def props = [
-            mod_version          : mod_version,
-            minecraft_version    : minecraft_version,
-            atomlib_version_range: atomlib_version_range
+            mod_version              : mod_version,
+            minecraft_version        : minecraft_version,
+            module_shop_version_range: module_shop_version_range,
+            atomlib_version_range    : atomlib_version_range
     ]
     inputs.properties props
     filesMatching(['META-INF/mods.toml']) { expand props }
