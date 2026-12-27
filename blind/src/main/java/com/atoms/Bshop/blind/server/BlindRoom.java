@@ -48,6 +48,8 @@ final class BlindRoom {
         final String name;
         final int role;
         final long feePaid;
+        /** 纯真人联机局高水位竞拍托管额（已从玩家账户预扣，开仓结算时统一多退少补）。 */
+        long escrowed = 0L;
         /** 每件藏品的已知程度：0 未知 / 1 轮廓 / 2 轮廓+品质 / 3 全部信息。 */
         int[] know = new int[0];
         final boolean[] knownEmpty = new boolean[BlindCatalog.CELLS];
@@ -94,6 +96,12 @@ final class BlindRoom {
     final VaultZone zone;
     final boolean practice;
     final VaultTheme theme;
+    /** 纯真人联机局开局时锁定的币种标识（空串表示默认星币，非空表示对应实体货币档位键）。 */
+    final String currencyTierKey;
+    /** 本局锁定的货币显示名（纯真人局为开局时锁定的币名，演练局为演练筹码标识）。 */
+    final String currencyName;
+    /** 本局单枚货币换算的星币面值（虚拟主货币或面值 1 的基础实体币为 1）。 */
+    final long unitScale;
     final List<Placed> items;
     final int[] owner = new int[BlindCatalog.CELLS];
     /** 系统公开揭示给所有人的已知程度（同 Seat.know）。 */
@@ -111,11 +119,15 @@ final class BlindRoom {
     int resultTtl;
     CompoundTag result;
 
-    BlindRoom(int id, VaultZone zone, boolean practice, VaultTheme theme, List<Placed> items) {
+    BlindRoom(int id, VaultZone zone, boolean practice, VaultTheme theme, List<Placed> items,
+              String currencyTierKey, String currencyName, long unitScale) {
         this.id = id;
         this.zone = zone;
         this.practice = practice;
         this.theme = theme;
+        this.currencyTierKey = currencyTierKey == null ? "" : currencyTierKey;
+        this.currencyName = (currencyName == null || currencyName.isBlank()) ? "星币" : currencyName;
+        this.unitScale = Math.max(1L, unitScale);
         this.items = items;
         this.pub = new int[items.size()];
         Arrays.fill(owner, -1);
@@ -125,6 +137,10 @@ final class BlindRoom {
             }
         }
         computeSetSynergy();
+    }
+
+    long scale(long raw) {
+        return BlindCatalog.scaleAmount(raw, unitScale);
     }
 
     private void computeSetSynergy() {

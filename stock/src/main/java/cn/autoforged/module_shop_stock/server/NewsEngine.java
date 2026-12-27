@@ -1,5 +1,6 @@
 package cn.autoforged.module_shop_stock.server;
 
+import cn.autoforged.module_shop.api.ModuleShopApi;
 import cn.autoforged.module_shop_stock.StockMarketConfig;
 import cn.autoforged.module_shop_stock.data.StockMarketSavedData;
 import cn.autoforged.module_shop_stock.market.AuditEntry;
@@ -231,7 +232,12 @@ public final class NewsEngine {
             percent = tpl.positive ? 5 : -5;
         }
 
-        applyNewsImpact(server, data, target, percent, tpl.headline, "AUTO_NEWS");
+        String currency = ModuleShopApi.economy().currencyName();
+        if (currency == null || currency.isBlank()) {
+            currency = "星币";
+        }
+        String headline = tpl.headline.replace("星币", currency);
+        applyNewsImpact(server, data, target, percent, headline, "AUTO_NEWS");
     }
 
     public static void applyNewsImpact(MinecraftServer server, StockMarketSavedData data, StockDef def,

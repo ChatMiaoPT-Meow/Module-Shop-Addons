@@ -66,11 +66,13 @@ public final class BlindAuctionPage implements AddonPage {
         return System.currentTimeMillis() - lastRenderAt < 250L ? visible : null;
     }
 
-    boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         return view.keyPressed(keyCode, scanCode, modifiers);
     }
 
-    boolean charTyped(char c, int modifiers) {
+    @Override
+    public boolean charTyped(char c, int modifiers) {
         return view.charTyped(c, modifiers);
     }
 }

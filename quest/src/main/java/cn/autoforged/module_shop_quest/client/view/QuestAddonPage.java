@@ -48,7 +48,7 @@ public final class QuestAddonPage implements AddonPage {
     private static final int GOLD_BRIGHT = 0xFFF2C15A;
     private static final int GOLD_BORDER_LIGHT = 0xFFDC9B2E;
     private static final int GOLD_TEXT_LIGHT = 0xFF7A4706;
-    private static final int GOLD_BTN_TEXT = 0xFF2B1C0C;
+    private static final int GOLD_BTN_TEXT = 0xFF111827;
 
     private static final ScrollController PASS_H_SCROLL = new ScrollController(false);
     private static final ScrollController DAILY_V_SCROLL = new ScrollController(false);
@@ -140,24 +140,33 @@ public final class QuestAddonPage implements AddonPage {
         ONLINE_DAILY_H_SCROLL.update();
         ONLINE_WEEKLY_H_SCROLL.update();
 
-        float x = f.x();
-        float y = f.y();
-        float w = f.w();
-        float h = f.h();
         float mx = f.mouseX();
         float my = f.mouseY();
         float dt = f.dtMs();
         ItemOverlay items = f.host().items();
 
-        renderTopBar(c, f, x, y, w, mx, my, dt);
+        float stageX = f.x() + ShopTheme.GAP;
+        float stageRight = f.x() + f.w() - ShopTheme.GAP;
+        float stageW = Math.max(40.0F, stageRight - stageX);
+        float barY = f.y() + ShopTheme.GAP;
+        float stageY = f.y() + V2.BAR;
+        float stageBottom = f.y() + f.h() - ShopTheme.GAP;
+        float stageH = Math.max(40.0F, stageBottom - stageY);
+        float footY = f.y() + f.h() - V2.FOOT;
 
-        float bodyY = y + V2.BAR + 2.0F;
-        float footTop = y + h - V2.FOOT;
-        float bodyH = Math.max(80.0F, footTop - bodyY - 2.0F);
+        renderTopBar(c, f, stageX, barY, stageW, mx, my, dt);
+
+        // Tier 4 统一柔雾内容舞台（R = 12u，四边外边距均为 8u）
+        ShopTheme.contentStage(c, stageX, stageY, stageW, stageH);
+
+        float innerX = stageX + ShopTheme.STAGE_PAD;
+        float innerW = Math.max(40.0F, stageW - ShopTheme.STAGE_PAD * 2.0F);
+        float bodyY = stageY + ShopTheme.STAGE_PAD;
+        float bodyH = Math.max(60.0F, footY - bodyY - 4.0F);
 
         if (!QuestClientState.received()) {
-            V2.empty(c, tr("gui.module_shop_quest.loading"), x, bodyY, w, bodyH);
-            V2.foot(c, x, footTop, w,
+            V2.empty(c, tr("gui.module_shop_quest.loading"), innerX, bodyY, innerW, bodyH);
+            V2.footInStage(c, stageX, footY, stageW,
                     tr("gui.module_shop_quest.foot_balance", V2.money(f.host().activeBalance()), f.host().activeCurrencyName()),
                     "");
             return;
@@ -171,94 +180,107 @@ public final class QuestAddonPage implements AddonPage {
         }
 
         if (subView == SUBVIEW_ADMIN) {
-            adminView.render(c, f, items, x, bodyY, w, bodyH, mx, my, dt);
-            renderFootBar(c, f, x, footTop, w);
+            adminView.render(c, f, items, innerX, bodyY, innerW, bodyH, mx, my, dt);
+            renderFootBar(c, f, stageX, footY, stageW);
             return;
         }
         adminView.closeInlineEditor();
         if (subView == SUBVIEW_UNLOCK) {
-            renderUnlockShowcaseView(c, f, items, x, bodyY, w, bodyH, mx, my, dt);
-            renderFootBar(c, f, x, footTop, w);
+            renderUnlockShowcaseView(c, f, items, innerX, bodyY, innerW, bodyH, mx, my, dt);
+            renderFootBar(c, f, stageX, footY, stageW);
             return;
         }
         if (subView == SUBVIEW_BUY_LEVEL) {
-            renderBuyLevelView(c, f, items, x, bodyY, w, bodyH, mx, my, dt);
-            renderFootBar(c, f, x, footTop, w);
+            renderBuyLevelView(c, f, items, innerX, bodyY, innerW, bodyH, mx, my, dt);
+            renderFootBar(c, f, stageX, footY, stageW);
             return;
         }
 
         switch (activeTab) {
-            case TAB_PASS -> renderBattlePassView(c, f, items, x, bodyY, w, bodyH, mx, my, dt);
+            case TAB_PASS -> renderBattlePassView(c, f, items, innerX, bodyY, innerW, bodyH, mx, my, dt);
             case TAB_DAILY -> renderCommissionGridView(c, f, items, DAILY_V_SCROLL,
-                    QuestClientState.dailyRows(), true, x, bodyY, w, bodyH, mx, my, dt);
+                    QuestClientState.dailyRows(), true, innerX, bodyY, innerW, bodyH, mx, my, dt);
             case TAB_WEEKLY -> renderCommissionGridView(c, f, items, WEEKLY_V_SCROLL,
-                    QuestClientState.weeklyRows(), false, x, bodyY, w, bodyH, mx, my, dt);
-            case TAB_ONLINE -> renderOnlineTimelineView(c, f, items, x, bodyY, w, bodyH, mx, my, dt);
+                    QuestClientState.weeklyRows(), false, innerX, bodyY, innerW, bodyH, mx, my, dt);
+            case TAB_ONLINE -> renderOnlineTimelineView(c, f, items, innerX, bodyY, innerW, bodyH, mx, my, dt);
             default -> {
             }
         }
 
-        renderFootBar(c, f, x, footTop, w);
+        renderFootBar(c, f, stageX, footY, stageW);
     }
 
-    // ================================================================ 动态皮肤适配色板（完美兼容樱花粉亮色与暗色皮肤）
+    // ================================================================ 液态玻璃半透明色板（自适应浅/深与实景透视）
 
     private static int goldAccentText() {
-        return ShopTheme.dark() ? GOLD_BRIGHT : GOLD_TEXT_LIGHT;
+        return ShopTheme.adaptiveAccent(ShopTheme.gold());
     }
 
     private static int goldBorder() {
-        return ShopTheme.dark() ? Draw.alpha(GOLD_BRIGHT, 0.72F) : Draw.alpha(GOLD_BORDER_LIGHT, 0.68F);
+        return Draw.alpha(ShopTheme.adaptiveAccent(ShopTheme.gold()), ShopTheme.dark() ? 0.56F : 0.48F);
+    }
+
+    private static int accentText() {
+        return ShopTheme.adaptiveAccent(ShopTheme.accent());
+    }
+
+    private static int greenText() {
+        return ShopTheme.adaptiveAccent(ShopTheme.green());
+    }
+
+    private static int redText() {
+        return ShopTheme.adaptiveAccent(ShopTheme.red());
     }
 
     private static int featuredTop() {
-        return ShopTheme.dark()
-                ? 0xFF282036
-                : Draw.lerp(ShopTheme.card(), 0xFFFFECC0, 0.42F);
+        return Draw.alpha(ShopTheme.gold(), ShopTheme.dark() ? 0.14F : 0.11F);
     }
 
     private static int featuredBot() {
-        return ShopTheme.dark()
-                ? 0xFF1C1626
-                : Draw.lerp(ShopTheme.card(), ShopTheme.accentTint(), 0.48F);
+        return Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.08F : 0.05F);
     }
 
     private static int medalTop() {
-        return ShopTheme.dark()
-                ? 0xFF34231A
-                : Draw.lerp(ShopTheme.card(), 0xFFFFE5AD, 0.52F);
+        return Draw.alpha(ShopTheme.gold(), ShopTheme.dark() ? 0.20F : 0.16F);
     }
 
     private static int medalBot() {
-        return ShopTheme.dark()
-                ? 0xFF221610
-                : Draw.lerp(ShopTheme.card(), 0xFFFFD89E, 0.36F);
+        return Draw.alpha(ShopTheme.gold(), ShopTheme.dark() ? 0.06F : 0.05F);
     }
 
     private static int softSubCardTop() {
-        return ShopTheme.dark()
-                ? 0xFF241F32
-                : Draw.lerp(ShopTheme.card(), ShopTheme.accentTint(), 0.35F);
+        return Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.11F : 0.07F);
     }
 
     private static int softSubCardBot() {
-        return ShopTheme.dark()
-                ? 0xFF1C1828
-                : Draw.lerp(ShopTheme.card(), ShopTheme.accentTint(), 0.18F);
+        return Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.03F : 0.02F);
     }
 
-    // ================================================================ 1. 顶部导航栏
+    /** 舞台内轻卡片（Tier 4 内层，零额外模糊，绝不玻璃叠玻璃） */
+    private static void drawStagePanel(Canvas c, float x, float y, float w, float h, float r, float hover) {
+        ShopTheme.stageCard(c, x, y, w, h, r, hover);
+    }
 
-    private void renderTopBar(Canvas c, AddonFrame f, float x, float y, float w,
+    private static void drawStagePanelTinted(Canvas c, float x, float y, float w, float h, float r,
+                                             int tintTop, int tintBot, int strokeColor, float strokeW) {
+        ShopTheme.stageCard(c, x, y, w, h, r, 0.0F);
+        Draw.gradientV(c, x, y, w, h, r, tintTop, tintBot);
+        if (strokeColor != 0) {
+            Draw.stroke(c, x, y, w, h, r, strokeW, strokeColor);
+        }
+    }
+
+    // ================================================================ 1. 顶部工具条（无底线，直接悬浮于壁纸/实景之上）
+
+    private void renderTopBar(Canvas c, AddonFrame f, float stageX, float barY, float stageW,
                               float mx, float my, float dt) {
-        float cy = y + V2.BAR / 2.0F;
-        float ctrlY = cy - V2.CTRL / 2.0F;
-        Draw.hairline(c, x, y + V2.BAR - 0.5F, w, ShopTheme.borderDim());
+        float cy = barY + V2.CTRL * 0.5F;
+        float ctrlY = barY;
 
-        float cursorX = x + 8.0F;
+        float cursorX = stageX;
         if (subView != SUBVIEW_MAIN) {
             String backLbl = tr("gui.module_shop_quest.btn_back_pass");
-            float bw = V2.buttonWidth(backLbl) + 8.0F;
+            float bw = V2.buttonWidth(backLbl) + 6.0F;
             boolean overBack = inRect(mx, my, cursorX, ctrlY, bw, V2.CTRL);
             backSubHover = Motion.hover(backSubHover, overBack, dt);
             V2.button(c, backLbl, V2.Btn.NORMAL, cursorX, ctrlY, bw, V2.CTRL, backSubHover);
@@ -267,7 +289,7 @@ public final class QuestAddonPage implements AddonPage {
                 subView = SUBVIEW_MAIN;
                 QuestClient.playClickSound(0.98F);
             });
-            cursorX += bw + 10.0F;
+            cursorX += bw + ShopTheme.GAP;
 
             String subTitle = switch (subView) {
                 case SUBVIEW_UNLOCK -> "解锁" + QuestClientState.premiumTrackName() + " / " + QuestClientState.deluxeTrackName();
@@ -275,7 +297,7 @@ public final class QuestAddonPage implements AddonPage {
                 case SUBVIEW_ADMIN -> "通行证与任务配置管理";
                 default -> "";
             };
-            V2.bold(c, subTitle, V2.FS_T, ShopTheme.text(), cursorX, cy, Math.max(60.0F, x + w - cursorX - 150.0F), Text.Align.LEFT);
+            V2.bold(c, subTitle, V2.FS_T, ShopTheme.text(), cursorX, cy, Math.max(60.0F, stageX + stageW - cursorX - 150.0F), Text.Align.LEFT);
             segRects = null;
         } else {
             String[] labels = {
@@ -297,14 +319,14 @@ public final class QuestAddonPage implements AddonPage {
             segRects = V2.segmented(c, labels, activeTab, cursorX, ctrlY, segHovers);
         }
 
-        // 右侧按钮：一键领取 + OP 可视化配置管理
-        float rightCursor = x + w - 8.0F;
+        // 右侧按钮：一键领取 + OP 可视化配置管理（间距 ShopTheme.CTRL_GAP = 5u）
+        float rightCursor = stageX + stageW;
         if (subView != SUBVIEW_ADMIN) {
             int totalClaimable = QuestClientState.totalClaimable();
             String claimAllLabel = totalClaimable > 0
                     ? tr("gui.module_shop_quest.btn_claim_all_count", totalClaimable)
                     : tr("gui.module_shop_quest.btn_claim_all");
-            float claimW = V2.buttonWidth(claimAllLabel) + 10.0F;
+            float claimW = V2.buttonWidth(claimAllLabel) + 6.0F;
             float claimX = rightCursor - claimW;
             boolean overClaim = totalClaimable > 0 && inRect(mx, my, claimX, ctrlY, claimW, V2.CTRL);
             claimAllHover = Motion.hover(claimAllHover, overClaim, dt);
@@ -314,12 +336,12 @@ public final class QuestAddonPage implements AddonPage {
             } else {
                 V2.button(c, claimAllLabel, V2.Btn.DISABLED, claimX, ctrlY, claimW, V2.CTRL, 0.0F);
             }
-            rightCursor = claimX - 6.0F;
+            rightCursor = claimX - ShopTheme.CTRL_GAP;
         }
 
         if (QuestClientState.isOp() && subView != SUBVIEW_ADMIN) {
             String cfgLabel = tr("gui.module_shop_quest.btn_config");
-            float cw = V2.buttonWidth(cfgLabel) + 8.0F;
+            float cw = V2.buttonWidth(cfgLabel) + 4.0F;
             float cx = rightCursor - cw;
             boolean overCfg = inRect(mx, my, cx, ctrlY, cw, V2.CTRL);
             configBtnHover = Motion.hover(configBtnHover, overCfg, dt);
@@ -343,52 +365,49 @@ public final class QuestAddonPage implements AddonPage {
             return;
         }
 
-        float pad = 8.0F;
-        float innerX = x + pad;
-        float innerW = w - pad * 2.0F;
+        float innerX = x;
+        float innerW = w;
 
-        float heroH = clamp(h * 0.165F, 48.0F, 60.0F);
-        renderPassHeroHeader(c, f, innerX, y + 1.0F, innerW, heroH, mx, my, dt);
+        float heroH = clamp(h * 0.17F, 48.0F, 58.0F);
+        renderPassHeroHeader(c, f, innerX, y, innerW, heroH, mx, my, dt);
 
-        float mainY = y + heroH + 7.0F;
-        float mainH = Math.max(120.0F, h - heroH - 9.0F);
+        float mainY = y + heroH + ShopTheme.STAGE_PAD;
+        float mainH = Math.max(120.0F, h - heroH - ShopTheme.STAGE_PAD);
 
         boolean showShowcase = innerW >= 460.0F;
         float rightW = showShowcase ? clamp(innerW * 0.24F, 140.0F, 184.0F) : 0.0F;
-        float matrixW = showShowcase ? (innerW - rightW - 8.0F) : innerW;
+        float matrixW = showShowcase ? (innerW - rightW - ShopTheme.STAGE_PAD) : innerW;
 
         renderHorizontalPassMatrix(c, f, items, innerX, mainY, matrixW, mainH, mx, my, dt, rows);
 
         if (showShowcase) {
-            renderSeasonSpotlightPanel(c, f, items, innerX + matrixW + 8.0F, mainY, rightW, mainH, mx, my, dt, rows);
+            renderSeasonSpotlightPanel(c, f, items, innerX + matrixW + ShopTheme.STAGE_PAD, mainY, rightW, mainH, mx, my, dt, rows);
         }
     }
 
     private void renderPassHeroHeader(Canvas c, AddonFrame f, float x, float y, float w, float h,
                                       float mx, float my, float dt) {
-        Draw.outerShadow(c, x, y, w, h, 6.0F, 5.0F, 1.5F, Draw.alpha(ShopTheme.shadow(), 0.20F));
-        Draw.gradientH(c, x, y, w, h, 6.0F, softSubCardTop(), ShopTheme.card());
-        Draw.stroke(c, x, y, w, h, 6.0F, 0.7F, ShopTheme.borderDim());
+        drawStagePanelTinted(c, x, y, w, h, ShopTheme.STAGE_CARD_R, softSubCardTop(), 0, 0, 0.0F);
 
         int lv = QuestClientState.currentLevel();
         int maxLv = QuestClientState.maxLevel();
-        float badgeR = Math.min(20.5F, h * 0.40F);
+        float badgeR = Math.min(20.0F, h * 0.39F);
         float badgeCx = x + 12.0F + badgeR;
         float badgeCy = y + h / 2.0F;
 
         Draw.gradientV(c, badgeCx - badgeR, badgeCy - badgeR, badgeR * 2.0F, badgeR * 2.0F, badgeR,
                 featuredTop(), featuredBot());
-        Draw.stroke(c, badgeCx - badgeR, badgeCy - badgeR, badgeR * 2.0F, badgeR * 2.0F, badgeR, 1.6F, goldBorder());
-        V2.bold(c, String.valueOf(lv), 12.5F, ShopTheme.text(),
+        Draw.stroke(c, badgeCx - badgeR, badgeCy - badgeR, badgeR * 2.0F, badgeR * 2.0F, badgeR, 1.3F, goldBorder());
+        V2.bold(c, String.valueOf(lv), 12.0F, ShopTheme.text(),
                 badgeCx - badgeR, badgeCy - 2.2F, badgeR * 2.0F, Text.Align.CENTER);
-        V2.text(c, "Lv", 5.0F, ShopTheme.text2(),
+        V2.medium(c, "Lv", 5.0F, ShopTheme.text2(),
                 badgeCx - badgeR, badgeCy + badgeR * 0.50F, badgeR * 2.0F, Text.Align.CENTER);
 
         float rightEdge = x + w - 10.0F;
         if (QuestClientState.allowBuyLevels() && lv < maxLv) {
             String buyLbl = tr("gui.module_shop_quest.btn_buy_level");
-            float bw = V2.width(buyLbl, V2.FS, true) + 16.0F;
-            float bh = 18.0F;
+            float bw = V2.width(buyLbl, V2.FS, ShopTheme.semibold()) + 16.0F;
+            float bh = V2.CTRL;
             float bx = rightEdge - bw;
             float by = y + (h - bh) / 2.0F;
             boolean over = inRect(mx, my, bx, by, bw, bh);
@@ -399,18 +418,18 @@ public final class QuestAddonPage implements AddonPage {
                 subView = SUBVIEW_BUY_LEVEL;
                 QuestClient.playClickSound(1.06F);
             });
-            rightEdge = bx - 8.0F;
+            rightEdge = bx - ShopTheme.CTRL_GAP;
         }
 
         if (QuestClientState.prevSeasonUnclaimed() > 0) {
             String gLbl = tr("gui.module_shop_quest.btn_prev_grace", QuestClientState.prevSeasonUnclaimed());
-            float gw = V2.buttonWidth(gLbl) + 8.0F;
-            float gh = 18.0F;
+            float gw = V2.buttonWidth(gLbl) + 6.0F;
+            float gh = V2.CTRL;
             float gx = rightEdge - gw;
             float gy = y + (h - gh) / 2.0F;
             V2.button(c, gLbl, V2.Btn.PRIMARY, gx, gy, gw, gh, inRect(mx, my, gx, gy, gw, gh) ? 1.0F : 0.0F);
             registerHit(gx, gy, gw, gh, QuestClient::sendClaimAll);
-            rightEdge = gx - 8.0F;
+            rightEdge = gx - ShopTheme.CTRL_GAP;
         }
 
         float midX = badgeCx + badgeR + 12.0F;
@@ -419,7 +438,7 @@ public final class QuestAddonPage implements AddonPage {
         float barY = y + h * 0.54F;
         float row3Cy = y + h * 0.80F;
 
-        float snW = V2.bold(c, QuestClientState.seasonName(), 8.4F, ShopTheme.text(),
+        float snW = V2.semibold(c, QuestClientState.seasonName(), 8.4F, ShopTheme.text(),
                 midX, row1Cy, midW * 0.52F, Text.Align.LEFT);
         String remStr = tr("gui.module_shop_quest.season_remain",
                 QuestClientState.formatCountdown(QuestClientState.secondsUntilSeasonEnd()));
@@ -435,14 +454,14 @@ public final class QuestAddonPage implements AddonPage {
         String xpRight = lv >= maxLv
                 ? tr("gui.module_shop_quest.pass_maxed", V2.money(pts))
                 : (V2.money(Math.max(0L, pts - prevReq)) + " / " + V2.money(Math.max(1L, nextReq - prevReq)));
-        V2.bold(c, xpRight, 7.0F, goldAccentText(), midX, row1Cy, midW, Text.Align.RIGHT);
+        V2.medium(c, xpRight, 6.8F, goldAccentText(), midX, row1Cy, midW, Text.Align.RIGHT);
 
-        float barH = 5.2F;
+        float barH = 5.0F;
         Draw.fill(c, midX, barY - barH / 2.0F, midW, barH, barH / 2.0F,
                 Draw.alpha(ShopTheme.text3(), ShopTheme.dark() ? 0.24F : 0.14F));
         if (pct > 0.005F) {
             float fillW = Math.max(barH, midW * pct);
-            Draw.gradientH(c, midX, barY - barH / 2.0F, fillW, barH, barH / 2.0F, ShopTheme.accent(), GOLD_BRIGHT);
+            Draw.gradientH(c, midX, barY - barH / 2.0F, fillW, barH, barH / 2.0F, ShopTheme.accent(), ShopTheme.gold());
         }
 
         V2.text(c, "本季积分：" + V2.money(pts), V2.FS_XS, ShopTheme.text2(), midX, row3Cy, midW * 0.48F, Text.Align.LEFT);
@@ -454,9 +473,7 @@ public final class QuestAddonPage implements AddonPage {
     private void renderHorizontalPassMatrix(Canvas c, AddonFrame f, ItemOverlay items,
                                             float x, float y, float w, float h,
                                             float mx, float my, float dt, List<PassRow> rows) {
-        Draw.outerShadow(c, x, y, w, h, 6.0F, 5.0F, 1.5F, Draw.alpha(ShopTheme.shadow(), 0.18F));
-        Draw.fill(c, x, y, w, h, 6.0F, ShopTheme.card());
-        Draw.stroke(c, x, y, w, h, 6.0F, 0.7F, ShopTheme.borderDim());
+        drawStagePanel(c, x, y, w, h, ShopTheme.STAGE_CARD_R, 0.0F);
 
         float pad = 5.0F;
         float scrollerBarH = 13.0F;
@@ -549,13 +566,14 @@ public final class QuestAddonPage implements AddonPage {
                                           float freeY, float freeH, float spineY, float spineH,
                                           float premY, float premH) {
         Draw.fill(c, x, headY, w, headH - 1.5F, 4.0F, Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.14F : 0.08F));
-        V2.bold(c, "等级奖励", V2.FS_S, ShopTheme.text2(), x, headY + (headH - 1.5F) / 2.0F, w, Text.Align.CENTER);
+        V2.medium(c, "等级奖励", V2.FS_S, ShopTheme.text2(), x, headY + (headH - 1.5F) / 2.0F, w, Text.Align.CENTER);
 
-        // 免费奖励头卡
-        Draw.gradientV(c, x, freeY, w, freeH, 5.0F, ShopTheme.card(), softSubCardBot());
-        Draw.stroke(c, x, freeY, w, freeH, 5.0F, 0.7F, ShopTheme.border());
-        drawVectorGiftEmblem(c, x + w / 2.0F, freeY + freeH * 0.38F, Math.min(12.5F, freeH * 0.21F), ShopTheme.accent());
-        V2.bold(c, QuestClientState.freeTrackName(), 6.6F, ShopTheme.text(),
+        // 免费奖励头卡（轻透玻璃面 + 微弱主题色）
+        Draw.gradientV(c, x, freeY, w, freeH, 5.0F,
+                Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.06F : 0.04F), softSubCardBot());
+        Draw.stroke(c, x, freeY, w, freeH, 5.0F, 0.65F, ShopTheme.borderDim());
+        drawVectorGiftEmblem(c, x + w / 2.0F, freeY + freeH * 0.38F, Math.min(12.5F, freeH * 0.21F), accentText());
+        V2.semibold(c, QuestClientState.freeTrackName(), 6.6F, ShopTheme.text(),
                 x + 3.0F, freeY + freeH * 0.74F, w - 6.0F, Text.Align.CENTER);
 
         // 脊线
@@ -563,21 +581,21 @@ public final class QuestAddonPage implements AddonPage {
         Draw.line(c, x + 6.0F, sCy, x + w - 6.0F, sCy, 1.0F, ShopTheme.borderDim());
         drawDiamond(c, x + w / 2.0F, sCy, 2.6F, goldBorder());
 
-        // 进阶通行证头卡（亮色模式柔和香槟樱粉渐变，暗色模式深紫鎏金渐变）
+        // 进阶通行证头卡（柔和半透明琥珀玻璃渐变）
         Draw.gradientV(c, x, premY, w, premH, 5.0F, featuredTop(), featuredBot());
-        Draw.stroke(c, x, premY, w, premH, 5.0F, 0.9F, goldBorder());
+        Draw.stroke(c, x, premY, w, premH, 5.0F, 0.85F, goldBorder());
 
         drawVectorCrestEmblem(c, x + w / 2.0F, premY + premH * 0.36F, Math.min(14.0F, premH * 0.19F),
                 goldAccentText(), false);
-        V2.bold(c, QuestClientState.premiumTrackName(), 6.6F, ShopTheme.text(),
+        V2.semibold(c, QuestClientState.premiumTrackName(), 6.6F, ShopTheme.text(),
                 x + 3.0F, premY + premH * 0.70F, w - 6.0F, Text.Align.CENTER);
 
         String subState = !QuestClientState.premiumEnabled()
                 ? "未开放"
                 : (QuestClientState.deluxeUnlocked() ? "典藏已解锁"
                 : (QuestClientState.premiumUnlocked() ? "已解锁" : "未解锁 · 点击查看"));
-        int subCol = QuestClientState.premiumUnlocked() ? ShopTheme.green() : goldAccentText();
-        V2.bold(c, subState, 5.1F, subCol, x + 3.0F, premY + premH * 0.85F, w - 6.0F, Text.Align.CENTER);
+        int subCol = QuestClientState.premiumUnlocked() ? greenText() : goldAccentText();
+        V2.medium(c, subState, 5.1F, subCol, x + 3.0F, premY + premH * 0.85F, w - 6.0F, Text.Align.CENTER);
 
         if (QuestClientState.premiumEnabled() && !QuestClientState.deluxeUnlocked()) {
             registerHit(x, premY, w, premH, () -> {
@@ -598,24 +616,27 @@ public final class QuestAddonPage implements AddonPage {
         boolean isCurrent = r.level() == curLv;
         boolean milestone = r.highlight();
 
-        // 1. 等级头
+        // 1. 等级头（全半透明自适应）
         int headBg = milestone
-                ? (ShopTheme.dark() ? 0xFF42311A : 0xFFFFECC2)
-                : (reached ? Draw.lerp(ShopTheme.card(), ShopTheme.accentTint(), 0.38F)
-                : Draw.alpha(ShopTheme.text3(), 0.08F));
+                ? Draw.alpha(ShopTheme.gold(), ShopTheme.dark() ? 0.22F : 0.18F)
+                : (reached ? Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.18F : 0.12F)
+                : Draw.alpha(ShopTheme.text3(), ShopTheme.dark() ? 0.10F : 0.06F));
         Draw.fill(c, cx, headY, colW, headH - 1.5F, 4.0F, headBg);
         if (pinnedPreview || milestone || isCurrent) {
-            Draw.stroke(c, cx, headY, colW, headH - 1.5F, 4.0F, isCurrent ? 1.1F : 0.7F,
-                    milestone || pinnedPreview ? goldBorder() : ShopTheme.accent());
+            Draw.stroke(c, cx, headY, colW, headH - 1.5F, 4.0F, isCurrent ? 1.0F : 0.65F,
+                    milestone || pinnedPreview ? goldBorder() : Draw.alpha(ShopTheme.accent(), 0.72F));
         }
         String lvStr = (milestone ? "★ " : "") + r.level() + "级";
         int lvCol = milestone ? goldAccentText() : (reached ? ShopTheme.text() : ShopTheme.text2());
-        V2.bold(c, lvStr, 6.1F, lvCol, cx, headY + (headH - 1.5F) / 2.0F, colW, Text.Align.CENTER);
+        V2.semibold(c, lvStr, 6.1F, lvCol, cx, headY + (headH - 1.5F) / 2.0F, colW, Text.Align.CENTER);
 
-        // 2. 免费格（支持 1~15+ 项物品与星币完整展示 + 格内分页翻看，绝不截断！）
-        int freeBg = reached ? ShopTheme.card() : Draw.alpha(ShopTheme.text3(), ShopTheme.dark() ? 0.08F : 0.04F);
+        // 2. 免费格（轻量半透明玻璃格，零实心块）
+        int freeBg = reached
+                ? Draw.alpha(ShopTheme.dark() ? 0xFFFFFFFF : 0xFFFFFFFF, ShopTheme.dark() ? 0.06F : 0.28F)
+                : Draw.alpha(ShopTheme.text3(), ShopTheme.dark() ? 0.06F : 0.04F);
         Draw.fill(c, cx, freeY, colW, freeH, 4.0F, freeBg);
-        Draw.stroke(c, cx, freeY, colW, freeH, 4.0F, 0.6F, isCurrent ? ShopTheme.accent() : ShopTheme.borderDim());
+        Draw.stroke(c, cx, freeY, colW, freeH, 4.0F, 0.6F,
+                isCurrent ? Draw.alpha(ShopTheme.accent(), 0.75F) : ShopTheme.borderDim());
 
         ItemStack coinIcon = currencyIconStack(f.host());
         List<SlotVisual> freeVisuals = buildPaidSlotVisuals(r.freeReward(), currency, coinIcon);
@@ -888,9 +909,7 @@ public final class QuestAddonPage implements AddonPage {
     private void renderSeasonSpotlightPanel(Canvas c, AddonFrame f, ItemOverlay items,
                                             float x, float y, float w, float h,
                                             float mx, float my, float dt, List<PassRow> rows) {
-        Draw.outerShadow(c, x, y, w, h, 6.0F, 6.0F, 1.5F, Draw.alpha(ShopTheme.shadow(), 0.20F));
-        Draw.gradientV(c, x, y, w, h, 6.0F, featuredTop(), featuredBot());
-        Draw.stroke(c, x, y, w, h, 6.0F, 0.9F, goldBorder());
+        drawStagePanelTinted(c, x, y, w, h, ShopTheme.STAGE_CARD_R, featuredTop(), featuredBot(), goldBorder(), 0.85F);
 
         List<PassRow> milestones = new ArrayList<>();
         for (PassRow r : rows) {
@@ -918,9 +937,9 @@ public final class QuestAddonPage implements AddonPage {
         String spotTitle = spot.level() == rows.get(rows.size() - 1).level()
                 ? (spot.level() + " 级满级奖励")
                 : (spot.level() + " 级重点奖励");
-        V2.bold(c, spotTitle, 7.0F, ShopTheme.text(), x + 22.0F, topCy, w - 44.0F, Text.Align.CENTER);
+        V2.semibold(c, spotTitle, 7.0F, ShopTheme.text(), x + 22.0F, topCy, w - 44.0F, Text.Align.CENTER);
 
-        float ctaH = 22.0F;
+        float ctaH = 20.0F;
         float bottomAreaTop = y + h - ctaH - 8.0F;
         float showcaseCenterY = y + 26.0F + (bottomAreaTop - (y + 26.0F)) * 0.43F;
         float cardW = Math.min(w - 32.0F, 88.0F);
@@ -928,11 +947,10 @@ public final class QuestAddonPage implements AddonPage {
         float cardX = x + (w - cardW) / 2.0F;
         float cardY = showcaseCenterY - cardH / 2.0F;
 
-        Draw.glow(c, x + w / 2.0F, showcaseCenterY, Math.max(cardW, cardH) * 0.75F,
-                Draw.alpha(GOLD_BRIGHT, ShopTheme.dark() ? 0.28F : 0.22F));
-        Draw.stroke(c, cardX + 3.0F, cardY - 2.5F, cardW, cardH, 6.0F, 0.7F, goldBorder());
-        Draw.gradientV(c, cardX, cardY, cardW, cardH, 6.0F, medalTop(), ShopTheme.card());
-        Draw.stroke(c, cardX, cardY, cardW, cardH, 6.0F, 1.2F, goldBorder());
+        Draw.glow(c, x + w / 2.0F, showcaseCenterY, Math.max(cardW, cardH) * 0.65F,
+                Draw.alpha(ShopTheme.gold(), ShopTheme.dark() ? 0.16F : 0.12F));
+        Draw.gradientV(c, cardX, cardY, cardW, cardH, ShopTheme.STAGE_CARD_R, medalTop(), medalBot());
+        Draw.stroke(c, cardX, cardY, cardW, cardH, ShopTheme.STAGE_CARD_R, 1.0F, goldBorder());
 
         RewardView spotReward = spot.premReward().hasAny() ? spot.premReward() : spot.freeReward();
         ItemStack heroStack = !spotReward.items().isEmpty() ? spotReward.items().get(0) : currencyIconStack(f.host());
@@ -1010,33 +1028,30 @@ public final class QuestAddonPage implements AddonPage {
     private void renderUnlockShowcaseView(Canvas c, AddonFrame f, ItemOverlay items,
                                           float x, float y, float w, float h,
                                           float mx, float my, float dt) {
-        float pad = 8.0F;
-        float ix = x + pad;
-        float iw = w - pad * 2.0F;
+        float ix = x;
+        float iw = w;
         String currency = f.host().activeCurrencyName();
         long balance = f.host().activeBalance();
 
         boolean showLeftArt = iw >= 480.0F;
         float leftW = showLeftArt ? clamp(iw * 0.32F, 156.0F, 228.0F) : 0.0F;
-        float rightX = showLeftArt ? (ix + leftW + 10.0F) : ix;
-        float rightW = showLeftArt ? (iw - leftW - 10.0F) : iw;
+        float rightX = showLeftArt ? (ix + leftW + ShopTheme.GAP) : ix;
+        float rightW = showLeftArt ? (iw - leftW - ShopTheme.GAP) : iw;
 
         if (showLeftArt) {
-            Draw.outerShadow(c, ix, y, leftW, h, 7.0F, 6.0F, 1.5F, Draw.alpha(ShopTheme.shadow(), 0.22F));
-            Draw.gradientV(c, ix, y, leftW, h, 7.0F, featuredTop(), ShopTheme.card());
-            Draw.stroke(c, ix, y, leftW, h, 7.0F, 1.0F, goldBorder());
+            drawStagePanelTinted(c, ix, y, leftW, h, ShopTheme.STAGE_CARD_R, featuredTop(), featuredBot(), goldBorder(), 0.85F);
 
             float centerX = ix + leftW / 2.0F;
             float centerY = y + h * 0.39F;
-            Draw.glow(c, centerX, centerY, Math.min(leftW, h) * 0.50F, Draw.alpha(GOLD_BRIGHT, 0.26F));
+            Draw.glow(c, centerX, centerY, Math.min(leftW, h) * 0.46F, Draw.alpha(ShopTheme.gold(), 0.16F));
 
             float cw = Math.min(leftW * 0.54F, 102.0F);
             float ch = cw * 1.16F;
-            Draw.gradientD(c, centerX - cw * 0.40F, centerY - ch * 0.50F, cw, ch, 6.0F, softSubCardTop(), ShopTheme.card());
-            Draw.stroke(c, centerX - cw * 0.40F, centerY - ch * 0.50F, cw, ch, 6.0F, 0.8F, ShopTheme.border());
+            Draw.gradientD(c, centerX - cw * 0.40F, centerY - ch * 0.50F, cw, ch, ShopTheme.STAGE_CARD_R, softSubCardTop(), softSubCardBot());
+            Draw.stroke(c, centerX - cw * 0.40F, centerY - ch * 0.50F, cw, ch, ShopTheme.STAGE_CARD_R, 0.65F, ShopTheme.borderDim());
 
-            Draw.gradientV(c, centerX - cw * 0.54F, centerY - ch * 0.42F, cw, ch, 6.0F, medalTop(), ShopTheme.card());
-            Draw.stroke(c, centerX - cw * 0.54F, centerY - ch * 0.42F, cw, ch, 6.0F, 1.3F, goldBorder());
+            Draw.gradientV(c, centerX - cw * 0.54F, centerY - ch * 0.42F, cw, ch, ShopTheme.STAGE_CARD_R, medalTop(), medalBot());
+            Draw.stroke(c, centerX - cw * 0.54F, centerY - ch * 0.42F, cw, ch, ShopTheme.STAGE_CARD_R, 1.05F, goldBorder());
 
             List<PassRow> passRows = QuestClientState.passRows();
             ItemStack finaleItem = (!passRows.isEmpty() && !passRows.get(passRows.size() - 1).premReward().items().isEmpty())
@@ -1049,18 +1064,18 @@ public final class QuestAddonPage implements AddonPage {
                 }
             }
 
-            V2.bold(c, QuestClientState.seasonName(), 8.0F, ShopTheme.text(),
+            V2.bold(c, QuestClientState.seasonName(), 8.2F, ShopTheme.text(),
                     ix + 10.0F, y + h * 0.74F, leftW - 20.0F, Text.Align.CENTER);
             String desc = "解锁后立即激活 1–" + QuestClientState.maxLevel() + " 级进阶奖励，之前已升到的等级也会全部补发。";
             var tl = Text.wrapped(desc, ShopTheme.regular(), 5.8F, ShopTheme.text2(), leftW - 22.0F, 3);
             Text.draw(c, tl, ix + 11.0F, y + h * 0.80F);
 
             String balLine = "当前余额：" + V2.money(balance) + " " + currency;
-            V2.bold(c, balLine, 6.2F, ShopTheme.green(), ix + 10.0F, y + h - 12.0F, leftW - 20.0F, Text.Align.CENTER);
+            V2.medium(c, balLine, 6.2F, greenText(), ix + 10.0F, y + h - 12.0F, leftW - 20.0F, Text.Align.CENTER);
         }
 
         boolean hasDeluxe = QuestClientState.deluxeEnabled();
-        float gap = 8.0F;
+        float gap = ShopTheme.GAP;
         float tier1H = hasDeluxe ? (h - gap) * 0.46F : Math.min(h, 210.0F);
         float tier2H = hasDeluxe ? (h - gap - tier1H) : 0.0F;
 
@@ -1073,9 +1088,8 @@ public final class QuestAddonPage implements AddonPage {
     private void renderStandardTierCard(Canvas c, AddonFrame f, ItemOverlay items,
                                         float x, float y, float w, float h,
                                         long balance, String currency, float mx, float my, float dt) {
-        Draw.outerShadow(c, x, y, w, h, 7.0F, 6.0F, 1.5F, Draw.alpha(ShopTheme.shadow(), 0.20F));
-        Draw.gradientH(c, x, y, w, h, 7.0F, softSubCardTop(), ShopTheme.card());
-        Draw.stroke(c, x, y, w, h, 7.0F, 1.0F, Draw.alpha(ShopTheme.accent(), 0.45F));
+        drawStagePanelTinted(c, x, y, w, h, ShopTheme.STAGE_CARD_R, softSubCardTop(), softSubCardBot(),
+                Draw.alpha(ShopTheme.accent(), 0.38F), 0.85F);
 
         float leftBadgeW = clamp(w * 0.25F, 84.0F, 114.0F);
         float bannerW = 34.0F;
@@ -1134,9 +1148,7 @@ public final class QuestAddonPage implements AddonPage {
     private void renderDeluxeMedalCard(Canvas c, AddonFrame f, ItemOverlay items,
                                        float x, float y, float w, float h,
                                        long balance, String currency, float mx, float my, float dt) {
-        Draw.outerShadow(c, x, y, w, h, 7.0F, 7.0F, 1.5F, Draw.alpha(ShopTheme.shadow(), 0.24F));
-        Draw.gradientH(c, x, y, w, h, 7.0F, medalTop(), medalBot());
-        Draw.stroke(c, x, y, w, h, 7.0F, 1.3F, goldBorder());
+        drawStagePanelTinted(c, x, y, w, h, ShopTheme.STAGE_CARD_R, medalTop(), medalBot(), goldBorder(), 1.05F);
 
         float leftBadgeW = clamp(w * 0.25F, 84.0F, 114.0F);
         float bannerW = 38.0F;
@@ -1209,9 +1221,8 @@ public final class QuestAddonPage implements AddonPage {
     private void renderBuyLevelView(Canvas c, AddonFrame f, ItemOverlay items,
                                     float x, float y, float w, float h,
                                     float mx, float my, float dt) {
-        float pad = 8.0F;
-        float ix = x + pad;
-        float iw = w - pad * 2.0F;
+        float ix = x;
+        float iw = w;
 
         int curLv = QuestClientState.currentLevel();
         int maxLv = QuestClientState.maxLevel();
@@ -1224,8 +1235,7 @@ public final class QuestAddonPage implements AddonPage {
         int targetLv = curLv + buyLevelDelta;
 
         float topH = clamp(h * 0.28F, 68.0F, 90.0F);
-        Draw.fill(c, ix, y, iw, topH, 6.0F, ShopTheme.card());
-        Draw.stroke(c, ix, y, iw, topH, 6.0F, 0.8F, goldBorder());
+        drawStagePanelTinted(c, ix, y, iw, topH, ShopTheme.STAGE_CARD_R, featuredTop(), featuredBot(), goldBorder(), 0.75F);
 
         String transTxt = "Lv." + curLv + "   ───▶   Lv." + targetLv + "  （+" + buyLevelDelta + " 级）";
         V2.bold(c, transTxt, 11.0F, ShopTheme.text(), ix, y + topH * 0.40F, iw, Text.Align.CENTER);
@@ -1250,15 +1260,14 @@ public final class QuestAddonPage implements AddonPage {
         }
 
         float botBarH = 38.0F;
-        float previewY = y + topH + 7.0F;
-        float previewH = Math.max(60.0F, h - topH - botBarH - 14.0F);
-        Draw.fill(c, ix, previewY, iw, previewH, 6.0F, ShopTheme.card());
-        Draw.stroke(c, ix, previewY, iw, previewH, 6.0F, 0.7F, ShopTheme.borderDim());
+        float previewY = y + topH + ShopTheme.STAGE_PAD;
+        float previewH = Math.max(60.0F, h - topH - botBarH - ShopTheme.STAGE_PAD * 2.0F);
+        drawStagePanel(c, ix, previewY, iw, previewH, ShopTheme.STAGE_CARD_R, 0.0F);
 
         String unlockedNote = QuestClientState.premiumUnlocked()
                 ? "购买后可立即领取以下免费 + 进阶奖励："
                 : "购买后可立即领取以下免费奖励：";
-        V2.bold(c, unlockedNote, 6.8F, ShopTheme.text(), ix + 12.0F, previewY + 13.0F, iw - 24.0F, Text.Align.LEFT);
+        V2.semibold(c, unlockedNote, 6.8F, ShopTheme.text(), ix + 12.0F, previewY + 13.0F, iw - 24.0F, Text.Align.LEFT);
 
         List<SlotVisual> previewVisuals = collectRangeRewardVisuals(
                 curLv + 1, targetLv, QuestClientState.premiumUnlocked(), f.host().activeCurrencyName(), currencyIconStack(f.host()));
@@ -1273,9 +1282,8 @@ public final class QuestAddonPage implements AddonPage {
                     startSx + i * (slotSz + 6.0F), slotsStartY, slotSz, false, false, false, mx, my, ix, ix + iw);
         }
 
-        float footCardY = previewY + previewH + 7.0F;
-        Draw.fill(c, ix, footCardY, iw, botBarH, 6.0F, ShopTheme.card());
-        Draw.stroke(c, ix, footCardY, iw, botBarH, 6.0F, 0.7F, ShopTheme.borderDim());
+        float footCardY = previewY + previewH + ShopTheme.STAGE_PAD;
+        drawStagePanel(c, ix, footCardY, iw, botBarH, ShopTheme.STAGE_CARD_R, 0.0F);
 
         long totalCost = QuestClientState.buyLevelCost() * buyLevelDelta;
         long bal = f.host().activeBalance();
@@ -1289,7 +1297,7 @@ public final class QuestAddonPage implements AddonPage {
 
         String costInfo = V2.money(QuestClientState.buyLevelCost()) + " × " + buyLevelDelta + " 级  =  "
                 + V2.money(totalCost) + " " + currency;
-        V2.bold(c, costInfo, 7.5F, enough ? goldAccentText() : ShopTheme.red(),
+        V2.semibold(c, costInfo, 7.5F, enough ? goldAccentText() : redText(),
                 ix + 14.0F, footCardY + botBarH / 2.0F, Math.max(60.0F, okX - (ix + 14.0F) - 8.0F), Text.Align.LEFT);
 
         if (enough) {
@@ -1313,20 +1321,19 @@ public final class QuestAddonPage implements AddonPage {
                                           ScrollController scroll, List<QuestRow> rows, boolean isDaily,
                                           float x, float y, float w, float h,
                                           float mx, float my, float dt) {
-        float pad = 8.0F;
-        float ix = x + pad;
-        float iw = w - pad * 2.0F;
+        float ix = x;
+        float iw = w;
 
-        float dashH = clamp(h * 0.165F, 48.0F, 58.0F);
-        renderQuestDashboardBanner(c, f, rows, isDaily, ix, y + 1.0F, iw, dashH, mx, my);
+        float dashH = clamp(h * 0.165F, 48.0F, 56.0F);
+        renderQuestDashboardBanner(c, f, rows, isDaily, ix, y, iw, dashH, mx, my);
 
         if (rows.isEmpty()) {
-            V2.empty(c, tr("gui.module_shop_quest.empty_quests"), ix, y + dashH + 6.0F, iw, h - dashH - 8.0F);
+            V2.empty(c, tr("gui.module_shop_quest.empty_quests"), ix, y + dashH + ShopTheme.STAGE_PAD, iw, h - dashH - ShopTheme.STAGE_PAD);
             return;
         }
 
-        float gridY = y + dashH + 7.0F;
-        float gridH = Math.max(80.0F, h - dashH - 9.0F);
+        float gridY = y + dashH + ShopTheme.STAGE_PAD;
+        float gridH = Math.max(80.0F, h - dashH - ShopTheme.STAGE_PAD);
         questViewportX = ix;
         questViewportY = gridY;
         questViewportW = iw;
@@ -1335,8 +1342,8 @@ public final class QuestAddonPage implements AddonPage {
         int cols = iw >= 430.0F ? 2 : 1;
         int numRows = (rows.size() + cols - 1) / cols;
 
-        float gapX = 8.0F;
-        float gapY = 8.0F;
+        float gapX = ShopTheme.STAGE_PAD;
+        float gapY = ShopTheme.STAGE_PAD;
         float cardW = (iw - gapX * (cols - 1)) / cols;
         boolean hasMulti = false;
         for (QuestRow r : rows) {
@@ -1385,9 +1392,7 @@ public final class QuestAddonPage implements AddonPage {
 
     private void renderQuestDashboardBanner(Canvas c, AddonFrame f, List<QuestRow> rows, boolean isDaily,
                                             float x, float y, float w, float h, float mx, float my) {
-        Draw.outerShadow(c, x, y, w, h, 6.0F, 5.0F, 1.5F, Draw.alpha(ShopTheme.shadow(), 0.18F));
-        Draw.gradientH(c, x, y, w, h, 6.0F, softSubCardTop(), ShopTheme.card());
-        Draw.stroke(c, x, y, w, h, 6.0F, 0.7F, ShopTheme.borderDim());
+        drawStagePanelTinted(c, x, y, w, h, ShopTheme.STAGE_CARD_R, softSubCardTop(), softSubCardBot(), 0, 0.0F);
 
         int done = 0;
         long totalPts = 0L;
@@ -1402,10 +1407,10 @@ public final class QuestAddonPage implements AddonPage {
         float ringCx = x + 12.0F + ringR;
         float ringCy = y + h / 2.0F;
         boolean allDone = !rows.isEmpty() && done >= rows.size();
-        int ringColor = allDone ? ShopTheme.green() : ShopTheme.accent();
+        int ringColor = allDone ? greenText() : accentText();
 
-        Draw.fill(c, ringCx - ringR, ringCy - ringR, ringR * 2.0F, ringR * 2.0F, ringR, Draw.alpha(ringColor, 0.12F));
-        Draw.stroke(c, ringCx - ringR, ringCy - ringR, ringR * 2.0F, ringR * 2.0F, ringR, 1.8F, ringColor);
+        Draw.fill(c, ringCx - ringR, ringCy - ringR, ringR * 2.0F, ringR * 2.0F, ringR, Draw.alpha(ringColor, 0.14F));
+        Draw.stroke(c, ringCx - ringR, ringCy - ringR, ringR * 2.0F, ringR * 2.0F, ringR, 1.5F, ringColor);
         V2.bold(c, done + "/" + rows.size(), 8.2F, ringColor, ringCx - ringR, ringCy, ringR * 2.0F, Text.Align.CENTER);
 
         float midX = ringCx + ringR + 12.0F;
@@ -1415,7 +1420,7 @@ public final class QuestAddonPage implements AddonPage {
         String title = isDaily
                 ? tr("gui.module_shop_quest.daily_progress_stat", done, rows.size())
                 : tr("gui.module_shop_quest.weekly_progress_stat", done, rows.size());
-        float tw = V2.bold(c, title, 8.0F, ShopTheme.text(), midX, y + h * 0.32F, midW * 0.58F, Text.Align.LEFT);
+        float tw = V2.semibold(c, title, 8.0F, ShopTheme.text(), midX, y + h * 0.32F, midW * 0.58F, Text.Align.LEFT);
 
         String resetTxt = isDaily
                 ? tr("gui.module_shop_quest.daily_reset_in",
@@ -1429,14 +1434,14 @@ public final class QuestAddonPage implements AddonPage {
         V2.text(c, poolYield, 6.0F, ShopTheme.text2(), midX, y + h * 0.68F, midW, Text.Align.LEFT);
 
         if (rightCardW > 0.0F) {
-            float rx = x + w - rightCardW - 8.0F;
-            float ry = y + 7.0F;
-            float rh = h - 14.0F;
+            float rx = x + w - rightCardW - 7.0F;
+            float ry = y + 6.0F;
+            float rh = h - 12.0F;
             Draw.gradientH(c, rx, ry, rightCardW, rh, 5.0F, featuredTop(), featuredBot());
             Draw.stroke(c, rx, ry, rightCardW, rh, 5.0F, 0.7F, goldBorder());
-            V2.bold(c, "通行证 Lv." + QuestClientState.currentLevel() + "/" + QuestClientState.maxLevel(),
+            V2.semibold(c, "通行证 Lv." + QuestClientState.currentLevel() + "/" + QuestClientState.maxLevel(),
                     6.5F, ShopTheme.text(), rx + 8.0F, ry + rh * 0.36F, rightCardW - 16.0F, Text.Align.LEFT);
-            V2.text(c, "查看等级奖励 →", 5.4F, goldAccentText(),
+            V2.medium(c, "查看等级奖励 →", 5.4F, goldAccentText(),
                     rx + 8.0F, ry + rh * 0.72F, rightCardW - 16.0F, Text.Align.LEFT);
             registerHit(rx, ry, rightCardW, rh, () -> {
                 activeTab = TAB_PASS;
@@ -1451,16 +1456,12 @@ public final class QuestAddonPage implements AddonPage {
         boolean canClaim = r.claimable();
         int catColor = sourceColor(r.requiredMod(), r.period());
 
-        Draw.outerShadow(c, x, y, w, h, 6.0F, canClaim ? 7.0F : 4.5F, canClaim ? 0.0F : 1.5F,
-                canClaim ? Draw.alpha(GOLD_BRIGHT, 0.25F) : Draw.alpha(ShopTheme.shadow(), 0.16F));
-        Draw.fill(c, x, y, w, h, 6.0F,
-                over ? Draw.lerp(ShopTheme.card(), ShopTheme.rowHover(), 0.45F) : ShopTheme.card());
-        Draw.stroke(c, x, y, w, h, 6.0F, canClaim ? 1.1F : 0.7F,
-                canClaim ? goldBorder() : (over ? ShopTheme.border() : ShopTheme.borderDim()));
+        ShopTheme.stageCard(c, x, y, w, h, ShopTheme.STAGE_CARD_R, over ? 1.0F : 0.0F);
+        if (canClaim) {
+            Draw.stroke(c, x, y, w, h, ShopTheme.STAGE_CARD_R, 1.0F, goldBorder());
+        }
 
-        Draw.fill(c, x + 2.5F, y + 7.0F, 2.8F, h - 14.0F, 1.4F, catColor);
-
-        float innerX = x + 11.0F;
+        float innerX = x + 10.0F;
         float topCy = y + 14.0F;
         float tagW = V2.tag(c, sourceLabel(r.requiredMod(), r.period()), catColor, innerX, topCy);
 
@@ -1481,7 +1482,7 @@ public final class QuestAddonPage implements AddonPage {
         }
 
         float textMaxW = Math.max(60.0F, rStartX - (innerX + tagW + 6.0F) - 6.0F);
-        V2.bold(c, r.title(), 8.0F, r.invalidated() ? ShopTheme.text3() : ShopTheme.text(),
+        V2.semibold(c, r.title(), 7.8F, r.invalidated() ? ShopTheme.text3() : ShopTheme.text(),
                 innerX + tagW + 5.0F, topCy, textMaxW, Text.Align.LEFT);
 
         float descTop = y + 24.0F;
@@ -1526,10 +1527,10 @@ public final class QuestAddonPage implements AddonPage {
                 if (chipY + 12.0F > maxChipBottom) {
                     break;
                 }
-                int col = tp.completed() ? ShopTheme.green() : ShopTheme.accent();
-                Draw.fill(c, chipX, chipY, cw, 11.5F, 3.0F, Draw.alpha(col, ShopTheme.dark() ? 0.22F : 0.12F));
-                Draw.stroke(c, chipX, chipY, cw, 11.5F, 3.0F, 0.5F, Draw.alpha(col, 0.45F));
-                V2.bold(c, txt, 5.0F, tp.completed() ? ShopTheme.green() : ShopTheme.text(),
+                int col = tp.completed() ? greenText() : accentText();
+                Draw.fill(c, chipX, chipY, cw, 11.5F, 3.0F, Draw.alpha(col, ShopTheme.dark() ? 0.20F : 0.12F));
+                Draw.stroke(c, chipX, chipY, cw, 11.5F, 3.0F, 0.5F, Draw.alpha(col, 0.40F));
+                V2.medium(c, txt, 5.0F, tp.completed() ? greenText() : ShopTheme.text(),
                         chipX + 3.0F, chipY + 5.75F, cw - 6.0F, Text.Align.LEFT);
                 chipX += cw + 3.5F;
                 shown++;
@@ -1545,7 +1546,7 @@ public final class QuestAddonPage implements AddonPage {
         float barCy = btnY + btnH * 0.68F;
         float pct = clamp((float) r.progress() / (float) Math.max(1, r.target()), 0.0F, 1.0F);
 
-        V2.bold(c, r.progress() + " / " + r.target(), 5.8F, r.completed() ? ShopTheme.green() : ShopTheme.text2(),
+        V2.medium(c, r.progress() + " / " + r.target(), 5.8F, r.completed() ? greenText() : ShopTheme.text2(),
                 barX, btnY + 3.0F, barW, Text.Align.LEFT);
 
         Draw.fill(c, barX, barCy - 2.3F, barW, 4.6F, 2.3F,
@@ -1596,16 +1597,15 @@ public final class QuestAddonPage implements AddonPage {
             else daily.add(r);
         }
 
-        float pad = 8.0F;
-        float ix = x + pad;
-        float iw = w - pad * 2.0F;
+        float ix = x;
+        float iw = w;
 
-        float teleH = clamp(h * 0.18F, 44.0F, 62.0F);
-        renderOnlineTelemetryHeader(c, ix, y + 1.0F, iw, teleH, daily, weekly, graceCount, mx, my);
+        float teleH = clamp(h * 0.18F, 44.0F, 60.0F);
+        renderOnlineTelemetryHeader(c, ix, y, iw, teleH, daily, weekly, graceCount, mx, my);
 
-        float remY = y + teleH + 6.0F;
-        float remH = Math.max(110.0F, h - teleH - 8.0F);
-        float rowGap = h < 230.0F ? 6.0F : 8.0F;
+        float remY = y + teleH + ShopTheme.STAGE_PAD;
+        float remH = Math.max(110.0F, h - teleH - ShopTheme.STAGE_PAD);
+        float rowGap = h < 230.0F ? 5.0F : ShopTheme.STAGE_PAD;
         float trackH = (remH - rowGap) / 2.0F;
 
         renderOnlineTrackRow(c, f, items, "每日在线奖励", daily, false, ix, remY, iw, trackH, mx, my);
@@ -1615,13 +1615,11 @@ public final class QuestAddonPage implements AddonPage {
     private void renderOnlineTelemetryHeader(Canvas c, float x, float y, float w, float h,
                                              List<OnlineRow> daily, List<OnlineRow> weekly,
                                              int graceCount, float mx, float my) {
-        float gap = 8.0F;
+        float gap = ShopTheme.STAGE_PAD;
         float cardW = (w - gap) / 2.0F;
 
-        // 左卡：今日在线
-        Draw.outerShadow(c, x, y, cardW, h, 6.0F, 4.5F, 1.5F, Draw.alpha(ShopTheme.shadow(), 0.18F));
-        Draw.gradientH(c, x, y, cardW, h, 6.0F, softSubCardTop(), ShopTheme.card());
-        Draw.stroke(c, x, y, cardW, h, 6.0F, 0.7F, ShopTheme.borderDim());
+        // 左卡：今日在线（Tier 4 内层轻卡，零玻璃叠玻璃）
+        drawStagePanelTinted(c, x, y, cardW, h, ShopTheme.STAGE_CARD_R, softSubCardTop(), softSubCardBot(), 0, 0.0F);
 
         int dayMin = QuestClientState.dailyMinutes();
         int dayMaxTarget = daily.isEmpty() ? 60 : daily.get(daily.size() - 1).reqMin();
@@ -1645,7 +1643,7 @@ public final class QuestAddonPage implements AddonPage {
 
         float dPct = clamp((float) dayMin / (float) Math.max(1, dayMaxTarget), 0.0F, 1.0F);
         float dBarW = graceCount > 0 ? (cardW - 102.0F) : (cardW - 24.0F);
-        Draw.fill(c, x + 12.0F, y + h * 0.60F, dBarW, 4.5F, 2.2F, Draw.alpha(ShopTheme.text3(), 0.15F));
+        Draw.fill(c, x + 12.0F, y + h * 0.60F, dBarW, 4.5F, 2.2F, Draw.alpha(ShopTheme.text3(), 0.16F));
         if (dPct > 0.005F) {
             Draw.gradientH(c, x + 12.0F, y + h * 0.60F, Math.max(4.5F, dBarW * dPct), 4.5F, 2.2F,
                     ShopTheme.green(), ShopTheme.accent());
@@ -1654,11 +1652,9 @@ public final class QuestAddonPage implements AddonPage {
                 QuestClientState.formatCountdown(QuestClientState.secondsUntilDailyReset()));
         V2.text(c, dReset, 5.2F, ShopTheme.text3(), x + 12.0F, y + h * 0.83F, dBarW, Text.Align.LEFT);
 
-        // 右卡：本周在线（亮色皮肤同系柔和香槟色调，告别突兀黑块）
+        // 右卡：本周在线（柔和琥珀玻璃）
         float rx = x + cardW + gap;
-        Draw.outerShadow(c, rx, y, cardW, h, 6.0F, 4.5F, 1.5F, Draw.alpha(ShopTheme.shadow(), 0.18F));
-        Draw.gradientH(c, rx, y, cardW, h, 6.0F, featuredTop(), ShopTheme.card());
-        Draw.stroke(c, rx, y, cardW, h, 6.0F, 0.7F, goldBorder());
+        drawStagePanelTinted(c, rx, y, cardW, h, ShopTheme.STAGE_CARD_R, featuredTop(), featuredBot(), goldBorder(), 0.7F);
 
         int weekMin = QuestClientState.weeklyMinutes();
         int weekMaxTarget = weekly.isEmpty() ? 360 : weekly.get(weekly.size() - 1).reqMin();
@@ -1667,10 +1663,10 @@ public final class QuestAddonPage implements AddonPage {
 
         float wPct = clamp((float) weekMin / (float) Math.max(1, weekMaxTarget), 0.0F, 1.0F);
         float wBarW = cardW - 24.0F;
-        Draw.fill(c, rx + 12.0F, y + h * 0.60F, wBarW, 4.5F, 2.2F, Draw.alpha(ShopTheme.text3(), 0.15F));
+        Draw.fill(c, rx + 12.0F, y + h * 0.60F, wBarW, 4.5F, 2.2F, Draw.alpha(ShopTheme.text3(), 0.16F));
         if (wPct > 0.005F) {
             Draw.gradientH(c, rx + 12.0F, y + h * 0.60F, Math.max(4.5F, wBarW * wPct), 4.5F, 2.2F,
-                    ShopTheme.accent(), GOLD_BRIGHT);
+                    ShopTheme.accent(), ShopTheme.gold());
         }
         String wReset = tr("gui.module_shop_quest.weekly_reset_in",
                 QuestClientState.formatCountdown(QuestClientState.secondsUntilWeeklyReset()));
@@ -1680,13 +1676,10 @@ public final class QuestAddonPage implements AddonPage {
     private void renderOnlineTrackRow(Canvas c, AddonFrame f, ItemOverlay items,
                                       String sectionTitle, List<OnlineRow> tiers, boolean isWeekly,
                                       float x, float y, float w, float h, float mx, float my) {
-        Draw.outerShadow(c, x, y, w, h, 6.0F, 4.5F, 1.5F, Draw.alpha(ShopTheme.shadow(), 0.16F));
         if (isWeekly) {
-            Draw.gradientV(c, x, y, w, h, 6.0F, featuredTop(), ShopTheme.card());
-            Draw.stroke(c, x, y, w, h, 6.0F, 0.8F, goldBorder());
+            drawStagePanelTinted(c, x, y, w, h, ShopTheme.STAGE_CARD_R, featuredTop(), featuredBot(), goldBorder(), 0.75F);
         } else {
-            Draw.fill(c, x, y, w, h, 6.0F, ShopTheme.card());
-            Draw.stroke(c, x, y, w, h, 6.0F, 0.7F, ShopTheme.borderDim());
+            drawStagePanel(c, x, y, w, h, ShopTheme.STAGE_CARD_R, 0.0F);
         }
 
         ScrollController hScroll = isWeekly ? ONLINE_WEEKLY_H_SCROLL : ONLINE_DAILY_H_SCROLL;
@@ -1773,10 +1766,10 @@ public final class QuestAddonPage implements AddonPage {
             float lmy = allowHover ? my : -9999.0F;
 
             int cBg = done
-                    ? Draw.lerp(ShopTheme.card(), ShopTheme.accentTint(), 0.30F)
-                    : Draw.alpha(ShopTheme.card(), 0.90F);
+                    ? Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.14F : 0.10F)
+                    : Draw.alpha(ShopTheme.dark() ? 0xFFFFFFFF : 0xFFFFFFFF, ShopTheme.dark() ? 0.05F : 0.24F);
             Draw.fill(c, cx, cardsTop, cardW, cardsH, 5.5F, cBg);
-            Draw.stroke(c, cx, cardsTop, cardW, cardsH, 5.5F, canClaim ? 1.2F : 0.7F,
+            Draw.stroke(c, cx, cardsTop, cardW, cardsH, 5.5F, canClaim ? 1.0F : 0.6F,
                     canClaim ? goldBorder() : ShopTheme.borderDim());
 
             // 卡片内严格裁剪：杜绝任何奖励图标戳出卡片边界或遮挡按钮！
@@ -1793,7 +1786,7 @@ public final class QuestAddonPage implements AddonPage {
             float titleFs = compactCard ? 5.8F : 6.4F;
             drawDiamond(c, nodeCx - V2.width(minLbl, titleFs, true) / 2.0F - 5.5F, nodeY,
                     2.2F, done ? GOLD_BRIGHT : ShopTheme.text3());
-            V2.bold(c, minLbl, titleFs, done ? ShopTheme.accent() : ShopTheme.text(),
+            V2.semibold(c, minLbl, titleFs, done ? accentText() : ShopTheme.text(),
                     cx + 5.0F, nodeY, cardW - 10.0F, Text.Align.CENTER);
 
             float btnH = clamp(cardsH * 0.24F, 13.0F, 18.0F);
@@ -2112,40 +2105,35 @@ public final class QuestAddonPage implements AddonPage {
 
         if (dark) {
             switch (sv.rarity) {
-                case 5 -> { topCol = 0xFF6E481C; botCol = 0xFFB87F2D; rimCol = 0xFFFFDC85; pillBg = 0xBB16111D; pillFg = 0xFFFFEAB0; }
-                case 4 -> { topCol = 0xFF452C73; botCol = 0xFF7449BD; rimCol = 0xFFD5B3FF; pillBg = 0xBB16111D; pillFg = 0xFFEEE0FF; }
-                case 3 -> { topCol = 0xFF224573; botCol = 0xFF3A70B8; rimCol = 0xFF9BCEFF; pillBg = 0xBB16111D; pillFg = 0xFFDDF0FF; }
-                default -> { topCol = 0xFF205448; botCol = 0xFF348772; rimCol = 0xFF9AEBD5; pillBg = 0xBB16111D; pillFg = 0xFFDDFBF2; }
+                case 5 -> { topCol = 0x55B87F2D; botCol = 0x336E481C; rimCol = 0xFFFFDC85; pillBg = 0x8814101A; pillFg = 0xFFFFEAB0; }
+                case 4 -> { topCol = 0x557449BD; botCol = 0x33452C73; rimCol = 0xFFD5B3FF; pillBg = 0x8814101A; pillFg = 0xFFEEE0FF; }
+                case 3 -> { topCol = 0x553A70B8; botCol = 0x33224573; rimCol = 0xFF9BCEFF; pillBg = 0x8814101A; pillFg = 0xFFDDF0FF; }
+                default -> { topCol = 0x55348772; botCol = 0x33205448; rimCol = 0xFF9AEBD5; pillBg = 0x8814101A; pillFg = 0xFFDDFBF2; }
             }
         } else {
-            // 亮色皮肤清透浅色宝石品质卡（柔和融入樱花粉/白色卡片，绝不发黑发脏）
+            // 浅色玻璃透色品质卡（通透融入液态玻璃与实景透视，零死白/死黑方块）
             switch (sv.rarity) {
-                case 5 -> { topCol = 0xFFFFF8E5; botCol = 0xFFFFE4A3; rimCol = 0xFFDF9B28; pillBg = 0xDDFFF2CC; pillFg = 0xFF734205; }
-                case 4 -> { topCol = 0xFFF8F2FF; botCol = 0xFFE8D5FF; rimCol = 0xFF9664EB; pillBg = 0xDDF0E3FF; pillFg = 0xFF4B218A; }
-                case 3 -> { topCol = 0xFFEEF7FF; botCol = 0xFFD2E8FF; rimCol = 0xFF4B8CE0; pillBg = 0xDDE0F0FF; pillFg = 0xFF18498A; }
-                default -> { topCol = 0xFFEEFCF7; botCol = 0xFFCDF3E4; rimCol = 0xFF30A882; pillBg = 0xDDD9F7EB; pillFg = 0xFF115E46; }
+                case 5 -> { topCol = 0x55FFD678; botCol = 0x33FFB83D; rimCol = 0xFFCE8A1E; pillBg = 0x88FFF4D8; pillFg = 0xFF5C3504; }
+                case 4 -> { topCol = 0x55C7A4FF; botCol = 0x33A478EB; rimCol = 0xFF7B4EC9; pillBg = 0x88F0E5FF; pillFg = 0xFF3E1A73; }
+                case 3 -> { topCol = 0x5594C8FF; botCol = 0x3368A7ED; rimCol = 0xFF3B76C4; pillBg = 0x88E3F2FF; pillFg = 0xFF143E75; }
+                default -> { topCol = 0x5584DFC0; botCol = 0x3353C49E; rimCol = 0xFF288D6C; pillBg = 0x88DEFAF0; pillFg = 0xFF0E4D39; }
             }
         }
 
         if (claimed) {
-            topCol = Draw.lerp(topCol, ShopTheme.card(), 0.62F);
-            botCol = Draw.lerp(botCol, ShopTheme.card(), 0.62F);
-            pillBg = Draw.alpha(ShopTheme.green(), dark ? 0.28F : 0.16F);
-            pillFg = ShopTheme.green();
+            topCol = Draw.alpha(ShopTheme.text3(), dark ? 0.12F : 0.08F);
+            botCol = Draw.alpha(ShopTheme.text3(), dark ? 0.06F : 0.04F);
+            pillBg = Draw.alpha(ShopTheme.green(), dark ? 0.24F : 0.15F);
+            pillFg = greenText();
         }
 
         boolean hovered = mx >= Math.max(x, clipMinX) && mx < Math.min(x + size, clipMaxX)
                 && my >= y && my < y + size;
 
-        if (claimable) {
-            Draw.outerShadow(c, x, y, size, size, 4.5F, 5.0F, 0.0F, Draw.alpha(GOLD_BRIGHT, 0.50F));
-        }
         Draw.gradientV(c, x, y, size, size, 4.5F, topCol, botCol);
         Draw.fill(c, x + 1.0F, y + size - 8.5F, size - 2.0F, 7.5F, 2.5F, pillBg);
-        Draw.line(c, x + 2.5F, y + size - 8.8F, x + size - 2.5F, y + size - 8.8F, 0.8F,
-                claimed ? Draw.alpha(ShopTheme.green(), 0.45F) : Draw.alpha(rimCol, 0.65F));
-        Draw.stroke(c, x, y, size, size, 4.5F, claimable ? 1.3F : (hovered ? 1.1F : 0.7F),
-                claimable ? GOLD_BORDER_LIGHT : (hovered ? ShopTheme.accent() : Draw.alpha(rimCol, 0.68F)));
+        Draw.stroke(c, x, y, size, size, 4.5F, claimable ? 1.15F : (hovered ? 0.95F : 0.65F),
+                claimable ? goldBorder() : (hovered ? ShopTheme.accent() : Draw.alpha(rimCol, 0.60F)));
 
         float iconSz = clamp(size * 0.52F, 13.0F, 19.0F);
         float ix = x + (size - iconSz) / 2.0F;
@@ -2162,7 +2150,7 @@ public final class QuestAddonPage implements AddonPage {
         }
 
         String tagTxt = claimed ? "✓ 已领" : sv.bottomTag;
-        V2.bold(c, tagTxt, 5.0F, pillFg, x + 1.0F, y + size - 4.6F, size - 2.0F, Text.Align.CENTER);
+        V2.medium(c, tagTxt, 5.0F, pillFg, x + 1.0F, y + size - 4.6F, size - 2.0F, Text.Align.CENTER);
 
         // 右上角/左上角状态小徽标（避开中央 3D 物品渲染区，绝不被遮挡！）
         if (claimed) {
@@ -2220,44 +2208,45 @@ public final class QuestAddonPage implements AddonPage {
                                              float hover, boolean glow) {
         float r = h / 2.0F;
         if (glow) {
-            Draw.outerShadow(c, x, y, w, h, r, 5.0F + hover * 2.0F, 0.0F, Draw.alpha(GOLD_BRIGHT, 0.34F + hover * 0.18F));
+            Draw.outerShadow(c, x, y, w, h, r, 4.0F + hover * 2.0F, 0.0F, Draw.alpha(GOLD_BRIGHT, 0.22F + hover * 0.14F));
         }
-        int cTop = Draw.lerp(0xFFFBE398, 0xFFFFEEB2, hover);
-        int cBot = Draw.lerp(0xFFE6AC40, 0xFFF2BC52, hover);
+        int cTop = Draw.lerp(0xFFFDE68A, 0xFFFEF08A, hover);
+        int cBot = Draw.lerp(0xFFFBBF24, 0xFFF59E0B, hover);
         Draw.gradientV(c, x, y, w, h, r, cTop, cBot);
-        Draw.stroke(c, x, y, w, h, r, 0.8F, 0xFFE29D2B);
-        V2.bold(c, label, 6.6F, GOLD_BTN_TEXT, x + 6.0F, y + h / 2.0F, w - 12.0F, Text.Align.CENTER);
+        Draw.stroke(c, x, y, w, h, r, 0.7F, Draw.alpha(0xFFD97706, 0.85F));
+        V2.semibold(c, label, 6.4F, GOLD_BTN_TEXT, x + 6.0F, y + h / 2.0F, w - 12.0F, Text.Align.CENTER);
     }
 
     private static void renderGoldPriceStrikeButton(Canvas c, String mainPrice, String strikePrice,
                                                     float x, float y, float w, float h, float hover) {
         float r = h / 2.0F;
-        Draw.outerShadow(c, x, y, w, h, r, 5.5F + hover * 2.0F, 0.0F, Draw.alpha(GOLD_BRIGHT, 0.38F + hover * 0.18F));
-        int cTop = Draw.lerp(0xFFFBE398, 0xFFFFEEB2, hover);
-        int cBot = Draw.lerp(0xFFE6AC40, 0xFFF2BC52, hover);
+        Draw.outerShadow(c, x, y, w, h, r, 4.5F + hover * 2.0F, 0.0F, Draw.alpha(GOLD_BRIGHT, 0.26F + hover * 0.14F));
+        int cTop = Draw.lerp(0xFFFDE68A, 0xFFFEF08A, hover);
+        int cBot = Draw.lerp(0xFFFBBF24, 0xFFF59E0B, hover);
         Draw.gradientV(c, x, y, w, h, r, cTop, cBot);
-        Draw.stroke(c, x, y, w, h, r, 0.9F, 0xFFE29D2B);
+        Draw.stroke(c, x, y, w, h, r, 0.8F, Draw.alpha(0xFFD97706, 0.85F));
 
         float cy = y + h / 2.0F;
         if (strikePrice == null || strikePrice.isBlank()) {
-            V2.bold(c, mainPrice, 7.4F, GOLD_BTN_TEXT, x + 6.0F, cy, w - 12.0F, Text.Align.CENTER);
+            V2.semibold(c, mainPrice, 7.2F, GOLD_BTN_TEXT, x + 6.0F, cy, w - 12.0F, Text.Align.CENTER);
             return;
         }
-        float wMain = V2.width(mainPrice, 7.4F, true);
-        float wOld = V2.width(strikePrice, 6.5F, false);
+        float wMain = V2.width(mainPrice, 7.2F, ShopTheme.semibold());
+        float wOld = V2.width(strikePrice, 6.4F, false);
         float totalW = wMain + 7.0F + wOld;
         float startX = x + (w - totalW) / 2.0F;
-        V2.bold(c, mainPrice, 7.4F, GOLD_BTN_TEXT, startX, cy, wMain + 4.0F, Text.Align.LEFT);
+        V2.semibold(c, mainPrice, 7.2F, GOLD_BTN_TEXT, startX, cy, wMain + 4.0F, Text.Align.LEFT);
         float oldX = startX + wMain + 7.0F;
-        V2.text(c, strikePrice, 6.5F, 0xB8593E18, oldX, cy, wOld + 4.0F, Text.Align.LEFT);
-        Draw.line(c, oldX - 1.0F, cy + 0.3F, oldX + wOld + 1.0F, cy + 0.3F, 1.1F, 0xCC593E18);
+        V2.text(c, strikePrice, 6.4F, 0xB8374151, oldX, cy, wOld + 4.0F, Text.Align.LEFT);
+        Draw.line(c, oldX - 1.0F, cy + 0.3F, oldX + wOld + 1.0F, cy + 0.3F, 1.0F, 0xCC374151);
     }
 
     private static void drawMiniStepBtn(Canvas c, String label, float x, float y, float w, float h, boolean over) {
-        Draw.fill(c, x, y, w, h, 3.0F,
-                over ? Draw.alpha(ShopTheme.accent(), 0.20F) : Draw.alpha(ShopTheme.text3(), 0.10F));
-        Draw.stroke(c, x, y, w, h, 3.0F, 0.6F, over ? ShopTheme.accent() : ShopTheme.borderDim());
-        V2.bold(c, label, 5.4F, over ? ShopTheme.accent() : ShopTheme.text2(), x, y + h / 2.0F, w, Text.Align.CENTER);
+        Draw.fill(c, x, y, w, h, h * 0.5F,
+                over ? Draw.alpha(ShopTheme.accent(), 0.22F) : Draw.alpha(ShopTheme.text3(), 0.11F));
+        Draw.stroke(c, x, y, w, h, h * 0.5F, 0.6F, over ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : ShopTheme.borderDim());
+        V2.medium(c, label, 5.4F, over ? ShopTheme.adaptiveAccent(ShopTheme.accent()) : ShopTheme.text2(),
+                x, y + h / 2.0F, w, Text.Align.CENTER);
     }
 
     private static void drawVectorGiftEmblem(Canvas c, float cx, float cy, float r, int color) {
@@ -2314,7 +2303,7 @@ public final class QuestAddonPage implements AddonPage {
 
     // ================================================================ 8. 底栏与鼠标/滚轮/拖拽交互路由
 
-    private void renderFootBar(Canvas c, AddonFrame f, float x, float footTop, float w) {
+    private void renderFootBar(Canvas c, AddonFrame f, float stageX, float footY, float stageW) {
         String leftInfo = tr("gui.module_shop_quest.foot_summary",
                 V2.money(f.host().activeBalance()),
                 f.host().activeCurrencyName(),
@@ -2324,17 +2313,20 @@ public final class QuestAddonPage implements AddonPage {
 
         String banner = QuestClientState.activeBanner();
         if (!banner.isBlank()) {
-            V2.foot(c, x, footTop, w, leftInfo, "");
-            int color = QuestClientState.bannerOk() ? ShopTheme.green() : ShopTheme.red();
-            V2.bold(c, banner, V2.FS_XS, color, x + w * 0.42F, footTop + V2.FOOT / 2.0F,
-                    w * 0.58F - 8.0F, Text.Align.RIGHT);
+            V2.footInStage(c, stageX, footY, stageW, leftInfo, "");
+            int color = QuestClientState.bannerOk() ? greenText() : redText();
+            V2.medium(c, banner, V2.FS_XS, color,
+                    stageX + ShopTheme.STAGE_PAD + stageW * 0.42F,
+                    footY + 6.0F,
+                    Math.max(40.0F, stageW * 0.58F - ShopTheme.STAGE_PAD * 2.0F - 6.0F),
+                    Text.Align.RIGHT);
             return;
         }
 
         String rightHint = subView == SUBVIEW_ADMIN
                 ? "配置文件目录：config/module_shop_quest/（点击右上角保存即刻全服生效）"
                 : "";
-        V2.foot(c, x, footTop, w, leftInfo, rightHint);
+        V2.footInStage(c, stageX, footY, stageW, leftInfo, rightHint);
     }
 
     @Override
@@ -2614,12 +2606,12 @@ public final class QuestAddonPage implements AddonPage {
     }
 
     private static int sourceColor(String requiredMod, String period) {
-        if ("prev_daily".equals(period)) return ShopTheme.gold();
-        if ("module_shop_stock".equals(requiredMod)) return ShopTheme.gold();
-        if ("module_shop_blind".equals(requiredMod)) return 0xFF9B6BFF;
-        if ("lottery".equals(requiredMod)) return 0xFFE86A92;
-        if ("minecraft".equals(requiredMod)) return ShopTheme.green();
-        return ShopTheme.accent();
+        if ("prev_daily".equals(period)) return ShopTheme.adaptiveAccent(ShopTheme.gold());
+        if ("module_shop_stock".equals(requiredMod)) return ShopTheme.adaptiveAccent(ShopTheme.gold());
+        if ("module_shop_blind".equals(requiredMod)) return ShopTheme.adaptiveAccent(0xFF9B6BFF);
+        if ("lottery".equals(requiredMod)) return ShopTheme.adaptiveAccent(0xFFE86A92);
+        if ("minecraft".equals(requiredMod)) return ShopTheme.adaptiveAccent(ShopTheme.green());
+        return ShopTheme.adaptiveAccent(ShopTheme.accent());
     }
 
     private static String sourceLabel(String requiredMod, String period) {

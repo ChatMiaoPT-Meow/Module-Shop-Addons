@@ -48,4 +48,14 @@ public final class SkiaGfx implements Gfx {
                     Text.Align.CENTER);
         }
     }
+
+    @Override
+    public void stageCard(float x, float y, float w, float h, float radius, float hover) {
+        if (w > 0 && h > 0) ShopTheme.stageCard(canvas, x, y, w, h, radius, hover);
+    }
+
+    @Override
+    public void popupPanel(float x, float y, float w, float h, float radius) {
+        if (w > 0 && h > 0) ShopTheme.popupPanel(canvas, x, y, w, h, radius);
+    }
 }

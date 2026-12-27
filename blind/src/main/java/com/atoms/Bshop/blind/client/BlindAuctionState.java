@@ -23,7 +23,7 @@ public final class BlindAuctionState {
 
     public record SeatResult(String name, boolean human, boolean winner, long[] bids, long dividend) {}
 
-    public record Result(String zone, boolean practice, int theme, int comboSet, long comboBonus,
+    public record Result(String zone, String currency, boolean practice, int theme, int comboSet, long comboBonus,
                          boolean flop, String winner, boolean human, long bid, long truth, long tax,
                          long profit, boolean instant, boolean defaulted, int rounds, String topItem, long topValue,
                          long at, List<SeatResult> seats) {
@@ -35,7 +35,7 @@ public final class BlindAuctionState {
                 seats.add(new SeatResult(s.getString("n"), s.getBoolean("h"), s.getBoolean("w"), s.getLongArray("bids"),
                         s.getLong("div")));
             }
-            return new Result(t.getString("zone"), t.getBoolean("practice"), t.getInt("theme"),
+            return new Result(t.getString("zone"), t.getString("currency"), t.getBoolean("practice"), t.getInt("theme"),
                     t.getInt("comboSet"), t.getLong("comboBonus"), t.getBoolean("flop"),
                     t.getString("winner"), t.getBoolean("human"), t.getLong("bid"), t.getLong("truth"),
                     t.getLong("tax"), t.getLong("profit"), t.getBoolean("instant"), t.getBoolean("defaulted"),
@@ -46,6 +46,8 @@ public final class BlindAuctionState {
     private static boolean received;
     private static Phase phase = Phase.LOADOUT;
     private static long balance;
+    private static String currency = "星币";
+    private static long unitScale = 1L;
     private static double tax = 0.05D;
     private static double dividend = 0.3D;
 
@@ -59,6 +61,7 @@ public final class BlindAuctionState {
 
     private static boolean matchPractice;
     private static long practiceCap = 120_000L;
+    private static long myEscrowed;
     private static int vaultTheme;
     private static int comboSet;
     private static long comboBonus;
@@ -106,6 +109,9 @@ public final class BlindAuctionState {
         }
         phase = next;
         balance = t.getLong("balance");
+        String cur = t.getString("currency");
+        if (!cur.isEmpty()) currency = cur;
+        unitScale = Math.max(1L, t.getLong("unitScale"));
         tax = t.getDouble("tax");
         dividend = t.getDouble("dividend");
 
@@ -127,6 +133,7 @@ public final class BlindAuctionState {
         }
 
         result = null;
+        myEscrowed = 0L;
         if (t.contains("match")) {
             CompoundTag m = t.getCompound("match");
             int nextRound = m.getInt("round");
@@ -137,6 +144,7 @@ public final class BlindAuctionState {
             zone = m.contains("zone") ? m.getInt("zone") : zone;
             matchPractice = m.getBoolean("practice");
             practiceCap = Math.max(1L, m.getLong("practiceCap"));
+            myEscrowed = Math.max(0L, m.getLong("escrowed"));
             vaultTheme = m.getInt("theme");
             comboSet = m.getInt("comboSet");
             comboBonus = m.getLong("comboBonus");
@@ -184,6 +192,9 @@ public final class BlindAuctionState {
     public static void reset() {
         received = false;
         phase = Phase.LOADOUT;
+        currency = "星币";
+        unitScale = 1L;
+        myEscrowed = 0L;
         keypadOpen = false;
         armedTool = -1;
         historyOpen = false;
@@ -206,6 +217,9 @@ public final class BlindAuctionState {
     public static boolean received() { return received; }
     public static Phase phase() { return phase; }
     public static long balance() { return balance; }
+    public static String currency() { return (currency == null || currency.isBlank()) ? "星币" : currency; }
+    public static long unitScale() { return unitScale; }
+    public static long myEscrowed() { return myEscrowed; }
     public static double tax() { return tax; }
     public static double dividend() { return dividend; }
     public static int zone() { return zone; }
@@ -216,7 +230,7 @@ public final class BlindAuctionState {
     public static int queueWait() { return queueWait; }
     public static boolean matchPractice() { return matchPractice; }
     public static long practiceCap() { return practiceCap; }
-    public static long effectiveBidCap() { return matchPractice ? practiceCap : balance; }
+    public static long effectiveBidCap() { return matchPractice ? practiceCap : (balance + myEscrowed); }
     public static int vaultTheme() { return vaultTheme; }
     public static int comboSet() { return comboSet; }
     public static long comboBonus() { return comboBonus; }

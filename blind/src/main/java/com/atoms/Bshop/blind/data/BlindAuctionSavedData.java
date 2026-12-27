@@ -13,8 +13,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
 
 /**
- * 盲仓存档：每位玩家的备战配置、最近成交记录、以及「已收门票但对局尚未结束」的台账。
- * 进行中的对局只在内存里；服务器异常退出后，台账里的门票会在下次开服时原路退回。
+ * 盲仓存档：每位玩家的备战配置、最近成交记录、以及「已收门票与高水位竞拍托管但对局尚未结束」的台账。
+ * 进行中的对局只在内存里；服务器异常退出后，台账里的门票与托管额会按原锁定币种在下次开服时原路退回。
  */
 public class BlindAuctionSavedData extends SavedData {
     private static final String DATA_NAME = "module_shop_blind_v2";
@@ -26,9 +26,16 @@ public class BlindAuctionSavedData extends SavedData {
         public boolean single = false;
     }
 
+    /** 托管台账键：按玩家 UUID + 锁定币种键 + 账目类型（门票 / 竞拍托管）隔离，避免热切货币后串账及国库误扣。 */
+    public record LedgerKey(UUID player, String currencyTierKey, boolean escrow) {
+        public LedgerKey {
+            currencyTierKey = currencyTierKey == null ? "" : currencyTierKey;
+        }
+    }
+
     private final Map<UUID, Loadout> loadouts = new LinkedHashMap<>();
     private final List<CompoundTag> history = new ArrayList<>();
-    private final Map<UUID, Long> feeLedger = new LinkedHashMap<>();
+    private final Map<LedgerKey, Long> feeLedger = new LinkedHashMap<>();
 
     public static BlindAuctionSavedData get(MinecraftServer server) {
         return server.overworld().getDataStorage().computeIfAbsent(
@@ -47,18 +54,19 @@ public class BlindAuctionSavedData extends SavedData {
         setDirty();
     }
 
-    public Map<UUID, Long> feeLedger() { return feeLedger; }
+    public Map<LedgerKey, Long> feeLedger() { return feeLedger; }
 
-    public void ledgerAdd(UUID player, long amount) {
+    public void ledgerAdd(UUID player, String currencyTierKey, boolean escrow, long amount) {
         if (amount <= 0L) return;
-        feeLedger.merge(player, amount, Long::sum);
+        feeLedger.merge(new LedgerKey(player, currencyTierKey, escrow), amount, Long::sum);
         setDirty();
     }
 
-    public void ledgerRemove(UUID player, long amount) {
+    public void ledgerRemove(UUID player, String currencyTierKey, boolean escrow, long amount) {
         if (amount <= 0L) return;
-        Long left = feeLedger.computeIfPresent(player, (k, v) -> v - amount);
-        if (left != null && left <= 0L) feeLedger.remove(player);
+        LedgerKey key = new LedgerKey(player, currencyTierKey, escrow);
+        Long left = feeLedger.computeIfPresent(key, (k, v) -> v - amount);
+        if (left != null && left <= 0L) feeLedger.remove(key);
         setDirty();
     }
 
@@ -79,7 +87,12 @@ public class BlindAuctionSavedData extends SavedData {
         ListTag fs = tag.getList("feeLedger", Tag.TAG_COMPOUND);
         for (int i = 0; i < fs.size(); i++) {
             CompoundTag e = fs.getCompound(i);
-            if (e.hasUUID("p") && e.getLong("a") > 0L) data.feeLedger.put(e.getUUID("p"), e.getLong("a"));
+            if (e.hasUUID("p") && e.getLong("a") > 0L) {
+                // 向后兼容旧版纯数字 NBT（不含 "t" 字段视作 "" 星币账本，不含 "e" 标记视作门票）
+                String tierKey = e.contains("t", Tag.TAG_STRING) ? e.getString("t") : "";
+                boolean escrow = e.getBoolean("e");
+                data.feeLedger.merge(new LedgerKey(e.getUUID("p"), tierKey, escrow), e.getLong("a"), Long::sum);
+            }
         }
         return data;
     }
@@ -101,9 +114,11 @@ public class BlindAuctionSavedData extends SavedData {
         for (CompoundTag h : history) hs.add(h.copy());
         tag.put("history", hs);
         ListTag fs = new ListTag();
-        for (Map.Entry<UUID, Long> en : feeLedger.entrySet()) {
+        for (Map.Entry<LedgerKey, Long> en : feeLedger.entrySet()) {
             CompoundTag e = new CompoundTag();
-            e.putUUID("p", en.getKey());
+            e.putUUID("p", en.getKey().player());
+            e.putString("t", en.getKey().currencyTierKey());
+            e.putBoolean("e", en.getKey().escrow());
             e.putLong("a", en.getValue());
             fs.add(e);
         }

@@ -27,7 +27,7 @@
   "gui.stock.title": "Virtual Stock Market",
   "gui.stock.currency_default": "Star Coins",
   "gui.stock.index": "Index %s %s",
-  "gui.stock.cash": "Cash %s",
+  "gui.stock.cash": "Cash %s %s",
   "gui.stock.assets": "Assets %s",
   "gui.stock.search": "Search",
   "gui.stock.quantity": "Qty",
@@ -447,5 +447,18 @@
   "gui.stock.v2.admin.foot_news": "Publish a news event",
   "gui.stock.v2.admin.foot_audit": "Latest %s admin actions",
   "gui.stock.v2.admin.status_ok": "Normal",
-  "gui.stock.v2.admin.fund": "Fee fund %s"
+  "gui.stock.v2.admin.fund": "Fee fund %s",
+  "widget.module_shop_stock.pulse": "Market Pulse",
+  "widget.module_shop_stock.pulse.hint": "Click to open quotes & K-line charts",
+  "widget.module_shop_stock.open": "Open Stocks",
+  "widget.module_shop_stock.refresh": "Refresh Quotes",
+  "widget.module_shop_stock.syncing": "Syncing",
+  "widget.module_shop_stock.loading": "Loading market data…",
+  "widget.module_shop_stock.index_label": "Market Index",
+  "widget.module_shop_stock.holdings": "Portfolio",
+  "widget.module_shop_stock.top_gainer": "Top Gainer",
+  "widget.module_shop_stock.top_loser": "Top Loser",
+  "widget.module_shop_stock.mover_line": "Mover %s %s",
+  "widget.module_shop_stock.tip_portfolio": "Index %s (%s) · Portfolio %s (%s)",
+  "widget.module_shop_stock.tip_mover": "Index %s (%s) · Mover %s %s"
 }

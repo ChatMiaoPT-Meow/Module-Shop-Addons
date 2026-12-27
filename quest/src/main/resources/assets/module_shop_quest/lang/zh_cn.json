@@ -126,5 +126,16 @@
   "gui.module_shop_quest.admin_apply_season_cycle_short": "保存赛季周期",
   "msg.module_shop_quest.set_duration_ok": "[星途纪行] 已更新赛季持续周数为 %s 周（共 %s 天），当前剩余 %s 天 %s 小时，已同步全服！",
   "msg.module_shop_quest.set_grace_days_ok": "[星途纪行] 已更新赛季结束领奖宽限期为 %s 天并热生效！",
-  "msg.module_shop_quest.save_season_failed": "保存赛季周期配置失败：%s"
+  "msg.module_shop_quest.save_season_failed": "保存赛季周期配置失败：%s",
+  "widget.module_shop_quest.pass_progress": "通行证",
+  "widget.module_shop_quest.pass_progress.tip": "点击查看赛季通行证、每日/每周任务与在线奖励",
+  "widget.module_shop_quest.open_pass": "打开通行证",
+  "widget.module_shop_quest.syncing": "同步中",
+  "widget.module_shop_quest.not_synced": "正在同步通行证进度…",
+  "widget.module_shop_quest.claimable_badge": "可领 %s",
+  "widget.module_shop_quest.claimable_short": "%s 项奖励可领取",
+  "widget.module_shop_quest.daily_short": "%s 个任务可领",
+  "widget.module_shop_quest.maxed_short": "已满级 · %s 积分",
+  "widget.module_shop_quest.click_to_open": "点击查看详情",
+  "widget.module_shop_quest.pts_label": "进度 %s / %s"
 }

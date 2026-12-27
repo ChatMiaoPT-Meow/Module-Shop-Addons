@@ -3,7 +3,7 @@ package cn.autoforged.module_shop_redpacket;
 import cn.autoforged.module_shop.api.ApiErrorCode;
 import cn.autoforged.module_shop.api.ApiResult;
 import cn.autoforged.module_shop.api.ModuleShopApi;
-import cn.autoforged.module_shop.api.view.BalanceView;
+import cn.autoforged.module_shop.api.view.CurrencyUnit;
 import cn.autoforged.module_shop_redpacket.data.RedPacket;
 import cn.autoforged.module_shop_redpacket.data.RedPacketSavedData;
 import cn.autoforged.module_shop_redpacket.data.RedPacketSplitter;
@@ -62,7 +62,9 @@ public final class RedPacketManager {
         int maxCount = RedPacketConfig.MAX_COUNT.get();
         long minTotal = RedPacketConfig.MIN_TOTAL.get();
         long maxTotal = RedPacketConfig.MAX_TOTAL.get();
-        String currency = currency(player.getUUID());
+        CurrencyUnit unit = ModuleShopApi.economy().activeCurrency();
+        String tierKey = unit != null && unit.physical() && unit.tierKey() != null ? unit.tierKey() : "";
+        String currency = currencyNameOf(unit);
         if (count < 1 || count > maxCount) {
             return Component.translatable("msg.module_shop_redpacket.bad_count", maxCount);
         }
@@ -93,21 +95,25 @@ public final class RedPacketManager {
 
         List<Long> amounts = lucky ? RedPacketSplitter.lucky(total, count, RANDOM) : RedPacketSplitter.even(total, count);
         String id = newId(data);
-        ApiResult<Long> taken = ModuleShopApi.economy().take(player.getUUID(), total, "红包 · 发出 #" + id);
+        ApiResult<Long> taken = ModuleShopApi.economy().take(player.getUUID(), unit, total, "红包 · 发出 #" + id);
         if (!taken.isOk()) {
             if (taken.code() == ApiErrorCode.INSUFFICIENT_FUNDS) {
                 return Component.translatable("msg.module_shop_redpacket.insufficient", total, currency,
-                        ModuleShopApi.economy().balance(player.getUUID()));
+                        ModuleShopApi.economy().balance(player.getUUID(), unit));
             }
             LOGGER.warn("take failed for {}: {} {}", player.getGameProfile().getName(), taken.code(), taken.message());
             return Component.translatable("msg.module_shop_redpacket.take_failed", taken.code().name());
         }
         long expiresAt = now + RedPacketConfig.EXPIRE_MINUTES.get() * 60_000L;
         RedPacket packet = new RedPacket(id, player.getUUID(), player.getGameProfile().getName(), total, count, lucky,
-                password, greeting, now, expiresAt, amounts);
+                password, greeting, now, expiresAt, amounts, tierKey, currency);
         data.put(packet);
         LAST_SEND.put(player.getUUID(), now);
-        broadcast(server, announcement(packet, currency));
+        Component fallback = announcement(packet, currency);
+        if (!AtomChatRedPacketBridge.sendPacket(server, player, packet, currency, packet.greeting, fallback)) {
+            broadcast(server, fallback);
+        }
+        broadcastStatus(server);
         return null;
     }
 
@@ -171,19 +177,23 @@ public final class RedPacketManager {
             tell(player, Component.translatable("msg.module_shop_redpacket.not_found").withStyle(ChatFormatting.GRAY));
             return;
         }
-        String currency = currency(packet.sender);
+        String currency = packetCurrency(packet);
         RedPacket.Claim mine = packet.claimOf(player.getUUID());
         if (mine != null) {
+            AtomChatRedPacketBridge.syncTerminalStateFor(player, packet,
+                    "已领取 · " + mine.amount() + " " + currency + "（点看详情）", "已领取");
             tell(player, Component.translatable("msg.module_shop_redpacket.already", mine.amount(), currency)
                     .withStyle(ChatFormatting.GRAY).append("  ").append(detailButton(packet.id)));
             return;
         }
         if (packet.refunded > 0L || (!packet.finished && System.currentTimeMillis() >= packet.expiresAt)) {
+            AtomChatRedPacketBridge.syncTerminalStateFor(player, packet, "红包已过期 · 点看详情", "已过期");
             tell(player, Component.translatable("msg.module_shop_redpacket.expired")
                     .withStyle(ChatFormatting.GRAY).append("  ").append(detailButton(packet.id)));
             return;
         }
         if (packet.isEmpty()) {
+            AtomChatRedPacketBridge.syncTerminalStateFor(player, packet, "红包已被抢光 · 点看手气最佳", "已领完");
             tell(player, Component.translatable("msg.module_shop_redpacket.empty")
                     .withStyle(ChatFormatting.GRAY).append("  ").append(detailButton(packet.id)));
             return;
@@ -199,7 +209,8 @@ public final class RedPacketManager {
             return;
         }
         long amount = packet.pending.remove(0);
-        ApiResult<?> added = payout(player.getUUID(), amount,
+        CurrencyUnit unit = ModuleShopApi.economy().resolveCurrency(packet.currencyTierKey);
+        ApiResult<?> added = payout(player.getUUID(), unit, amount,
                 "红包 · 领取 " + packet.senderName + " #" + packet.id,
                 "红包：" + packet.senderName + " 的红包（余额已满，转为邮件）");
         if (!added.isOk()) {
@@ -216,6 +227,7 @@ public final class RedPacketManager {
             packet.finishedAt = now;
         }
         data.setDirty();
+        AtomChatRedPacketBridge.onClaimed(player.server, player, packet, amount, currency);
         // 自己可见：领到多少。
         tell(player, Component.empty()
                 .append(Component.translatable("msg.module_shop_redpacket.tag").withStyle(s -> s.withColor(RED).withBold(true)))
@@ -228,6 +240,11 @@ public final class RedPacketManager {
                 .append(detailButton(packet.id)));
         if (packet.finished && RedPacketConfig.ANNOUNCE_FINISHED.get()) {
             broadcast(player.server, finishedAnnouncement(packet, currency));
+        }
+        if (packet.finished) {
+            broadcastStatus(player.server);
+        } else {
+            sendStatus(player);
         }
     }
 
@@ -309,7 +326,7 @@ public final class RedPacketManager {
         tag.putBoolean("lucky", packet.lucky);
         tag.putBoolean("hasPassword", packet.hasPassword());
         tag.putString("password", packet.password);
-        tag.putString("currency", currency(packet.sender));
+        tag.putString("currency", packetCurrency(packet));
         tag.putLong("createdAt", packet.createdAt);
         tag.putLong("expiresAt", packet.expiresAt);
         tag.putLong("finishedAt", packet.finishedAt);
@@ -332,17 +349,60 @@ public final class RedPacketManager {
         RedPacketNetwork.sendToPlayer(player, tag);
     }
 
-    /** 发红包界面打开时要的数据：余额、货币名、限制。 */
+    /** 发红包界面与首页小组件要的数据：余额、货币名、限制与当前可领取红包统计。 */
     public static void sendStatus(ServerPlayer player) {
+        CurrencyUnit unit = ModuleShopApi.economy().activeCurrency();
+        RedPacketSavedData data = RedPacketSavedData.get(player.server);
+        long now = System.currentTimeMillis();
+        boolean allowSelf = RedPacketConfig.ALLOW_SELF_CLAIM.get();
+        int activeTotal = 0;
+        int claimableCount = 0;
+        int passwordCount = 0;
+        String latestSender = "";
+        String latestGreeting = "";
+        long latestCreated = -1L;
+        for (RedPacket packet : data.all()) {
+            if (packet.finished || packet.refunded > 0L || now >= packet.expiresAt || packet.isEmpty()) {
+                continue;
+            }
+            activeTotal++;
+            boolean alreadyClaimed = packet.claimOf(player.getUUID()) != null;
+            boolean blockedSelf = packet.sender.equals(player.getUUID()) && !allowSelf;
+            if (!alreadyClaimed && !blockedSelf) {
+                claimableCount++;
+                if (packet.hasPassword()) {
+                    passwordCount++;
+                }
+                if (packet.createdAt >= latestCreated) {
+                    latestCreated = packet.createdAt;
+                    latestSender = packet.senderName;
+                    latestGreeting = packet.greeting;
+                }
+            }
+        }
         CompoundTag tag = new CompoundTag();
         tag.putString("type", "status");
-        tag.putLong("balance", ModuleShopApi.economy().balance(player.getUUID()));
-        tag.putString("currency", currency(player.getUUID()));
+        tag.putLong("balance", ModuleShopApi.economy().balanceActive(player.getUUID()));
+        tag.putString("currency", currencyNameOf(unit));
         tag.putInt("maxCount", RedPacketConfig.MAX_COUNT.get());
         tag.putLong("minTotal", RedPacketConfig.MIN_TOTAL.get());
         tag.putLong("maxTotal", RedPacketConfig.MAX_TOTAL.get());
         tag.putInt("expireMinutes", RedPacketConfig.EXPIRE_MINUTES.get());
+        tag.putInt("activeTotal", activeTotal);
+        tag.putInt("claimableCount", claimableCount);
+        tag.putInt("passwordCount", passwordCount);
+        tag.putString("latestSender", latestSender);
+        tag.putString("latestGreeting", latestGreeting);
         RedPacketNetwork.sendToPlayer(player, tag);
+    }
+
+    private static void broadcastStatus(MinecraftServer server) {
+        if (server == null) {
+            return;
+        }
+        for (ServerPlayer online : server.getPlayerList().getPlayers()) {
+            sendStatus(online);
+        }
     }
 
     // ================================================================ tick：过期退款 / 清理
@@ -363,6 +423,7 @@ public final class RedPacketManager {
         tickCounter = 0;
         RedPacketSavedData data = RedPacketSavedData.get(server);
         long now = System.currentTimeMillis();
+        boolean anyExpired = false;
         for (RedPacket packet : data.all()) {
             if (packet.finished || now < packet.expiresAt) {
                 continue;
@@ -372,7 +433,8 @@ public final class RedPacketManager {
                 left += amount;
             }
             if (left > 0L) {
-                ApiResult<?> back = payout(packet.sender, left, "红包 · 过期退回 #" + packet.id,
+                CurrencyUnit unit = ModuleShopApi.economy().resolveCurrency(packet.currencyTierKey);
+                ApiResult<?> back = payout(packet.sender, unit, left, "红包 · 过期退回 #" + packet.id,
                         "红包过期退回（余额已满，转为邮件）");
                 if (!back.isOk()) {
                     LOGGER.warn("refund failed for packet {}: {} {}", packet.id, back.code(), back.message());
@@ -382,13 +444,18 @@ public final class RedPacketManager {
             packet.pending.clear();
             packet.refunded = left;
             packet.finished = true;
+            anyExpired = true;
             data.setDirty();
+            AtomChatRedPacketBridge.onExpired(server, packet);
             ServerPlayer owner = server.getPlayerList().getPlayer(packet.sender);
             if (owner != null && left > 0L) {
                 tell(owner, Component.translatable("msg.module_shop_redpacket.refunded",
-                        packet.claims.size(), packet.count, left, currency(packet.sender))
+                        packet.claims.size(), packet.count, left, packetCurrency(packet))
                         .withStyle(ChatFormatting.GRAY).append("  ").append(detailButton(packet.id)));
             }
+        }
+        if (anyExpired) {
+            broadcastStatus(server);
         }
         data.prune(now, RedPacketConfig.KEEP_HISTORY_HOURS.get() * 3_600_000L);
     }
@@ -402,12 +469,12 @@ public final class RedPacketManager {
     // ================================================================ 工具
 
     /**
-     * 给玩家入账（只走公共 API）：优先 {@code economy().add}；余额已到上限（{@code LIMIT_EXCEEDED}）时
-     * 改发 {@code mail().sendMoneyMail}，玩家去邮箱领取 —— 钱不会卡在红包里。
+     * 给玩家入账（只走公共 API）：优先 {@code economy().add(target, unit, ...)}；
+     * 虚拟币若万一返回 {@code LIMIT_EXCEEDED} 时改发 {@code mail().sendMoneyMail} 兜底 —— 钱不会卡在红包里。
      */
-    private static ApiResult<?> payout(UUID target, long amount, String reason, String mailTitle) {
-        ApiResult<Long> added = ModuleShopApi.economy().add(target, amount, reason);
-        if (added.isOk() || added.code() != ApiErrorCode.LIMIT_EXCEEDED) {
+    private static ApiResult<?> payout(UUID target, CurrencyUnit unit, long amount, String reason, String mailTitle) {
+        ApiResult<Long> added = ModuleShopApi.economy().add(target, unit, amount, reason);
+        if (added.isOk() || (unit != null && unit.physical()) || added.code() != ApiErrorCode.LIMIT_EXCEEDED) {
             return added;
         }
         return ModuleShopApi.mail().sendMoneyMail(target, amount, mailTitle, reason);
@@ -419,10 +486,17 @@ public final class RedPacketManager {
                 : Component.literal(packet.greeting);
     }
 
-    static String currency(UUID player) {
-        BalanceView view = ModuleShopApi.economy().balanceView(player);
-        return view == null || view.currencyName() == null || view.currencyName().isBlank()
-                ? "星币" : view.currencyName();
+    private static String packetCurrency(RedPacket packet) {
+        if (packet != null && packet.currencyName != null && !packet.currencyName.isBlank()) {
+            return packet.currencyName;
+        }
+        String tierKey = packet == null ? "" : packet.currencyTierKey;
+        return currencyNameOf(ModuleShopApi.economy().resolveCurrency(tierKey));
+    }
+
+    private static String currencyNameOf(CurrencyUnit unit) {
+        return unit == null || unit.displayName() == null || unit.displayName().isBlank()
+                ? "星币" : unit.displayName();
     }
 
     private static String newId(RedPacketSavedData data) {

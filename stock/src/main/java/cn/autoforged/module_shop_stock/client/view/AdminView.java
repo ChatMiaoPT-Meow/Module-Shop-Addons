@@ -87,15 +87,14 @@ public final class AdminView implements StockView {
         if (!StockMarketState.admin) {
             return;
         }
-        float cy = y + V2.BAR / 2.0F;
+        float cy = y + V2.CTRL * 0.5F;
         String[] labels = {tr("gui.stock.admin_tab_stocks"), tr("gui.stock.admin_tab_new"),
                 tr("gui.stock.admin_tab_news"), tr("gui.stock.admin_tab_audit")};
-        this.modeY = cy - V2.CTRL / 2.0F;
+        this.modeY = y;
         this.modeRects = V2.segmented(c, labels, this.mode.ordinal(), x, this.modeY, null);
-        float[] last = this.modeRects[this.modeRects.length - 1];
-        float rx = last[0] + last[1] + 10.0F;
+        float rx = V2.segmentedRight(this.modeRects) + ShopTheme.GAP;
         if (x + w - rx > 30.0F) {
-            V2.text(c, tr("gui.stock.admin_stock_count", StockMarketState.adminStocks().size()), V2.FS_S,
+            V2.medium(c, tr("gui.stock.admin_stock_count", StockMarketState.adminStocks().size()), V2.FS_S,
                     ShopTheme.text3(), rx, cy, x + w - rx, Text.Align.RIGHT);
         }
     }
@@ -144,7 +143,8 @@ public final class AdminView implements StockView {
 
     private void renderList(Canvas c, AddonFrame b) {
         float x = b.x();
-        float tableH = b.h() - ACTION_H;
+        float tableH = Math.max(40.0F, b.h() - ACTION_H - ShopTheme.STAGE_PAD);
+        Ui.card(c, x, b.y(), b.w(), tableH);
         List<StockMarketState.AdminStock> stocks = StockMarketState.adminStocks();
         float[][] cols = V2.columns(x, b.w(), PAD, 4.0F, 46, 0, 44, 50, 44, 36, 48);
         String[] heads = {tr("gui.stock.v2.col.code"), tr("gui.stock.v2.col.name"), tr("gui.stock.v2.col.sector"),
@@ -164,15 +164,15 @@ public final class AdminView implements StockView {
                     STOCKS.selected(cv, ry);
                 }
                 float cy = ry + V2.ROW / 2.0F;
-                V2.bold(cv, s.symbol, V2.FS_S, ShopTheme.text(), cols[0][0], cy, cols[0][1], Text.Align.LEFT);
+                V2.semibold(cv, s.symbol, V2.FS_S, ShopTheme.text(), cols[0][0], cy, cols[0][1], Text.Align.LEFT);
                 V2.text(cv, s.name, V2.FS, s.enabled ? ShopTheme.text() : ShopTheme.text3(), cols[1][0], cy,
                         cols[1][1], Text.Align.LEFT);
                 V2.text(cv, s.sector, V2.FS_S, ShopTheme.text3(), cols[2][0], cy, cols[2][1], Text.Align.LEFT);
-                V2.bold(cv, V2.money(s.price), V2.FS_S, ShopTheme.text(), cols[3][0], cy, cols[3][1],
+                V2.medium(cv, V2.money(s.price), V2.FS_S, ShopTheme.text(), cols[3][0], cy, cols[3][1],
                         Text.Align.RIGHT);
-                V2.text(cv, String.valueOf(s.holders), V2.FS_S, ShopTheme.text2(), cols[4][0], cy, cols[4][1],
+                V2.medium(cv, String.valueOf(s.holders), V2.FS_S, ShopTheme.text2(), cols[4][0], cy, cols[4][1],
                         Text.Align.RIGHT);
-                V2.text(cv, String.valueOf(s.orders), V2.FS_S, ShopTheme.text2(), cols[5][0], cy, cols[5][1],
+                V2.medium(cv, String.valueOf(s.orders), V2.FS_S, ShopTheme.text2(), cols[5][0], cy, cols[5][1],
                         Text.Align.RIGHT);
                 float cursor = cols[6][0];
                 if (s.halted) {
@@ -186,12 +186,12 @@ public final class AdminView implements StockView {
             });
         }
 
-        // 操作条
-        float by = b.y() + tableH;
-        Draw.hairline(c, x, by, b.w(), ShopTheme.borderDim());
+        // 操作条（舞台内轻卡，统一 CTRL_GAP）
+        float by = b.y() + tableH + ShopTheme.STAGE_PAD;
+        Ui.card(c, x, by, b.w(), ACTION_H);
         float bx = x + PAD;
         float bh = V2.CTRL;
-        float cyBtn = by + (ACTION_H - bh) / 2.0F;
+        float cyBtn = by + (ACTION_H - bh) * 0.5F;
         StockMarketState.AdminStock current = currentStock();
         boolean has = current != null;
         boolean confirm = this.confirmRemoveAt > 0L && System.currentTimeMillis() - this.confirmRemoveAt < 4000L;
@@ -204,15 +204,16 @@ public final class AdminView implements StockView {
             float bw = Math.max(36.0F, V2.buttonWidth(labels[i]));
             V2.Btn kind = !has ? V2.Btn.DISABLED : i == 3 ? V2.Btn.DANGER : V2.Btn.NORMAL;
             Ui.button(c, this.hits, ids[i], labels[i], kind, bx, cyBtn, bw, bh, b.mouseX(), b.mouseY());
-            bx += bw + 4.0F;
+            bx += bw + ShopTheme.CTRL_GAP;
         }
-        bx += 6.0F;
+        bx += ShopTheme.CTRL_GAP;
         String dividend = tr("gui.stock.admin_dividend");
         float dw = Math.max(36.0F, V2.buttonWidth(dividend));
         Ui.button(c, this.hits, "dividend", dividend, StockMarketState.fund > 0L ? V2.Btn.PRIMARY : V2.Btn.DISABLED,
                 bx, cyBtn, dw, bh, b.mouseX(), b.mouseY());
-        V2.text(c, tr("gui.stock.v2.admin.fund", V2.money(StockMarketState.fund)), V2.FS_S, ShopTheme.text2(),
-                bx + dw + 8.0F, by + ACTION_H / 2.0F, x + b.w() - PAD - (bx + dw + 8.0F), Text.Align.LEFT);
+        V2.medium(c, tr("gui.stock.v2.admin.fund", V2.money(StockMarketState.fund)), V2.FS_S, ShopTheme.text2(),
+                bx + dw + ShopTheme.GAP, by + ACTION_H * 0.5F,
+                x + b.w() - PAD - (bx + dw + ShopTheme.GAP), Text.Align.LEFT);
     }
 
     private void placeField(Canvas c, AddonFrame b, SkiaTextField field, String caption, float x, float y, float w) {
@@ -222,12 +223,14 @@ public final class AdminView implements StockView {
     }
 
     private void renderForm(Canvas c, AddonFrame b) {
-        float x = b.x() + PAD;
-        float w = b.w() - PAD * 2.0F;
-        float gap = 8.0F;
+        Ui.card(c, b.x(), b.y(), b.w(), b.h());
+        float pad = 10.0F;
+        float x = b.x() + pad;
+        float w = b.w() - pad * 2.0F;
+        float gap = ShopTheme.GAP;
         float colW = (w - gap) / 2.0F;
-        float y = b.y() + 8.0F;
-        float row = 8.0F + V2.CTRL + 7.0F;
+        float y = b.y() + pad;
+        float row = 8.0F + V2.CTRL + 8.0F;
         this.symbol.enabled(!this.editing);
         placeField(c, b, this.symbol, tr("gui.stock.admin_symbol"), x, y, colW);
         placeField(c, b, this.name, tr("gui.stock.admin_name"), x + colW + gap, y, colW);
@@ -235,20 +238,22 @@ public final class AdminView implements StockView {
         placeField(c, b, this.base, tr("gui.stock.admin_base"), x + colW + gap, y + row, colW);
         placeField(c, b, this.vol, tr("gui.stock.admin_vol"), x, y + row * 2.0F, colW);
         placeField(c, b, this.depth, tr("gui.stock.v2.admin.depth"), x + colW + gap, y + row * 2.0F, colW);
-        float by = y + row * 3.0F + 2.0F;
+        float by = y + row * 3.0F + 4.0F;
         Ui.button(c, this.hits, "save", tr("gui.stock.admin_save"), V2.Btn.PRIMARY, x, by, colW, V2.CTRL,
                 b.mouseX(), b.mouseY());
         Ui.button(c, this.hits, "cancel", tr("gui.stock.admin_cancel"), V2.Btn.NORMAL, x + colW + gap, by, colW,
                 V2.CTRL, b.mouseX(), b.mouseY());
-        V2.text(c, tr("gui.stock.admin_form_hint"), V2.FS_S, ShopTheme.text3(), x, by + V2.CTRL + 9.0F, w,
+        V2.text(c, tr("gui.stock.admin_form_hint"), V2.FS_S, ShopTheme.text3(), x, by + V2.CTRL + 10.0F, w,
                 Text.Align.LEFT);
     }
 
     private void renderNews(Canvas c, AddonFrame b) {
-        float x = b.x() + PAD;
-        float w = b.w() - PAD * 2.0F;
-        float y = b.y() + 8.0F;
-        float gap = 6.0F;
+        Ui.card(c, b.x(), b.y(), b.w(), b.h());
+        float pad = 10.0F;
+        float x = b.x() + pad;
+        float w = b.w() - pad * 2.0F;
+        float y = b.y() + pad;
+        float gap = ShopTheme.CTRL_GAP;
         float sw = 80.0F;
         float iw = 56.0F;
         float pubW = Math.max(40.0F, V2.buttonWidth(tr("gui.stock.admin_publish")) + 12.0F);
@@ -256,13 +261,14 @@ public final class AdminView implements StockView {
         placeField(c, b, this.impact, tr("gui.stock.admin_impact"), x + sw + gap, y, iw);
         Ui.button(c, this.hits, "publish", tr("gui.stock.admin_publish"), V2.Btn.PRIMARY, x + sw + iw + gap * 2.0F,
                 y + 8.0F, pubW, V2.CTRL, b.mouseX(), b.mouseY());
-        float ny = y + 8.0F + V2.CTRL + 7.0F;
+        float ny = y + 8.0F + V2.CTRL + 8.0F;
         placeField(c, b, this.news, tr("gui.stock.admin_news"), x, ny, w);
-        V2.text(c, tr("gui.stock.admin_news_hint"), V2.FS_S, ShopTheme.text3(), x, ny + 8.0F + V2.CTRL + 9.0F, w,
+        V2.text(c, tr("gui.stock.admin_news_hint"), V2.FS_S, ShopTheme.text3(), x, ny + 8.0F + V2.CTRL + 10.0F, w,
                 Text.Align.LEFT);
     }
 
     private void renderAudit(Canvas c, AddonFrame b) {
+        Ui.card(c, b.x(), b.y(), b.w(), b.h());
         List<StockMarketState.AuditRow> rows = StockMarketState.audit();
         float[][] cols = V2.columns(b.x(), b.w(), PAD, 6.0F, 66, 70, 60, 0);
         String[] heads = {tr("gui.stock.v2.col.time"), tr("gui.stock.v2.col.actor"), tr("gui.stock.v2.col.action"),
@@ -280,8 +286,8 @@ public final class AdminView implements StockView {
             float cy = ry + V2.ROW / 2.0F;
             V2.text(cv, CLOCK.format(Instant.ofEpochMilli(r.time)), V2.FS_S, ShopTheme.text2(), cols[0][0], cy,
                     cols[0][1], Text.Align.LEFT);
-            V2.text(cv, r.actor, V2.FS_S, ShopTheme.text(), cols[1][0], cy, cols[1][1], Text.Align.LEFT);
-            V2.bold(cv, r.action, V2.FS_S, ShopTheme.text(), cols[2][0], cy, cols[2][1], Text.Align.LEFT);
+            V2.medium(cv, r.actor, V2.FS_S, ShopTheme.text(), cols[1][0], cy, cols[1][1], Text.Align.LEFT);
+            V2.semibold(cv, r.action, V2.FS_S, ShopTheme.text(), cols[2][0], cy, cols[2][1], Text.Align.LEFT);
             V2.text(cv, r.detail, V2.FS_S, ShopTheme.text2(), cols[3][0], cy, cols[3][1], Text.Align.LEFT);
         });
     }
