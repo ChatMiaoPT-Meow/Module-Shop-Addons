@@ -2,9 +2,12 @@ package cn.autoforged.module_shop_stock.server;
 
 import cn.autoforged.module_shop_stock.StockMarketConfig;
 import cn.autoforged.module_shop_stock.data.StockMarketSavedData;
+import cn.autoforged.module_shop_stock.market.FeedStatus;
 import cn.autoforged.module_shop_stock.market.Order;
 import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.market.StockDef;
+import cn.autoforged.module_shop_stock.market.feed.ExternalQuote;
+import cn.autoforged.module_shop_stock.market.feed.RealFeedPolicy;
 import cn.autoforged.module_shop_stock.market.model.ImpactModel;
 import cn.autoforged.module_shop_stock.market.model.PriceModelV3;
 import cn.autoforged.module_shop_stock.market.model.PriceParams;
@@ -26,6 +29,7 @@ public final class MarketEngine {
 
     public static void reset() {
         nextUpdateAt = 0L;
+        LiveFeedService.reset();
     }
 
     public static void tick(MinecraftServer server) {
@@ -45,6 +49,7 @@ public final class MarketEngine {
         StockMarketSavedData data = StockMarketSavedData.get(server);
         rollDayIfNeeded(data);
         StockMarketConfig.syncBarLimits(data.quotes().values());
+        LiveFeedService.syncTargets(data.defs().values());
 
         long nowSecond = now / 1000L;
         int barSeconds = StockMarketConfig.BAR_SECONDS.get();
@@ -55,6 +60,11 @@ public final class MarketEngine {
         PriceParams params = v3 ? StockMarketConfig.priceParams() : null;
         for (StockDef def : data.defs().values()) {
             Quote quote = quoteOf(data, def);
+            if (def.isRealFeed()) {
+                tickRealFeed(data, def, quote, nowSecond, barSeconds, barLimit);
+                continue;
+            }
+            quote.feedStatus = FeedStatus.SIMULATED;
             if (!open || !def.enabled || def.halted) {
                 quote.sample(nowSecond, barSeconds, barLimit);
                 MarketMakerEngine.rebuildOrderBook(data, def, quote);
@@ -206,8 +216,58 @@ public final class MarketEngine {
         MarketMakerEngine.rebuildOrderBook(data, def, quote);
     }
 
+    /** 实盘标的每个行情 tick 仅做 O(1) 无锁快照同步 + 历史回填消费，严禁主线程网络阻塞。 */
+    static void tickRealFeed(StockMarketSavedData data, StockDef def, Quote quote,
+            long nowSecond, int barSeconds, int barLimit) {
+        LiveFeedService.consumeBackfill(def, quote);
+        LiveFeedService.requestBackfillIfNeeded(def, quote);
+
+        LiveFeedService.SnapshotView snap = LiveFeedService.snapshotOf(def, nowSecond);
+        quote.feedStatus = snap.status();
+        if (snap.lastSuccessEpochSec() > 0L) {
+            quote.lastFeedEpochSec = snap.lastSuccessEpochSec();
+        }
+        ExternalQuote eq = snap.quote();
+        if (eq != null && eq.isValid()) {
+            boolean firstRealQuote = quote.rawExternalPrice <= 0.0D;
+            quote.rawExternalPrice = eq.price();
+            quote.feedProviderName = eq.providerName();
+
+            long nextPrice = eq.scaledPrice(def.priceScale);
+            long scaledPrevClose = eq.scaledPrevClose(def.priceScale, nextPrice);
+            long scaledDayOpen = eq.scaledDayOpen(def.priceScale, nextPrice);
+            long scaledDayHigh = Math.max(nextPrice, eq.scaledDayHigh(def.priceScale, nextPrice));
+            long scaledDayLow = Math.max(1L, Math.min(nextPrice, eq.scaledDayLow(def.priceScale, nextPrice)));
+
+            if (firstRealQuote) {
+                def.basePrice = Math.max(1L, scaledPrevClose);
+                quote.price = nextPrice;
+                quote.prevPrice = nextPrice;
+                quote.exact = nextPrice;
+                quote.fairPrice = nextPrice;
+            } else {
+                quote.moveTo(nextPrice);
+                quote.fairPrice = nextPrice;
+            }
+            quote.prevClose = scaledPrevClose;
+            quote.dayOpen = scaledDayOpen;
+            quote.dayHigh = scaledDayHigh;
+            quote.dayLow = scaledDayLow;
+
+            if (snap.status() == FeedStatus.LIVE || quote.bars.isEmpty()) {
+                quote.sample(nowSecond, barSeconds, barLimit);
+            }
+        }
+        MarketMakerEngine.rebuildOrderBook(data, def, quote);
+    }
+
     static void applyImpact(StockMarketSavedData data, StockDef def, Quote quote, long quantity, boolean buySide) {
         if (quantity <= 0L) {
+            return;
+        }
+        // 实盘标的价格由真实外盘驱动，玩家成交不人为扭曲外盘基准价，仅刷新盘口
+        if (def.isRealFeed()) {
+            MarketMakerEngine.rebuildOrderBook(data, def, quote);
             return;
         }
         if (isV3()) {
@@ -242,10 +302,18 @@ public final class MarketEngine {
     }
 
     static long lowerBound(StockDef def, Quote quote) {
+        if (def != null && def.isRealFeed()) {
+            return Math.max(1L, StockMarketConfig.MIN_PRICE.get());
+        }
         return Math.max(1L, Math.max(StockMarketConfig.MIN_PRICE.get(), def.basePrice / 4L));
     }
 
     static long upperBound(StockDef def, Quote quote) {
+        if (def != null && def.isRealFeed()) {
+            long ref = quote != null ? Math.max(quote.price, def.basePrice) : def.basePrice;
+            long dynamicMax = Math.min(RealFeedPolicy.MAX_SCALED_PRICE, Math.max(StockMarketConfig.MAX_PRICE.get(), ref * 2L));
+            return Math.max(lowerBound(def, quote), dynamicMax);
+        }
         long max = Math.min(StockMarketConfig.MAX_PRICE.get(), def.basePrice * 4L);
         return Math.max(lowerBound(def, quote), max);
     }
@@ -303,6 +371,32 @@ public final class MarketEngine {
 
     static boolean canMatch() {
         return StockMarketConfig.ENABLED.get() && sessionOpen();
+    }
+
+    /** 实时读取标的当前熔断状态并同步回 quote.feedStatus（O(1) 无锁，消除行情周期内陈旧价套利窗口）。 */
+    static FeedStatus liveFeedStatus(StockDef def, Quote quote) {
+        if (def == null || !def.isRealFeed()) {
+            if (quote != null) {
+                quote.feedStatus = FeedStatus.SIMULATED;
+            }
+            return FeedStatus.SIMULATED;
+        }
+        FeedStatus status = LiveFeedService.snapshotOf(def, nowMillis() / 1000L).status();
+        if (quote != null) {
+            quote.feedStatus = status;
+        }
+        return status;
+    }
+
+    /** 按单只标的判定当前是否允许订单簿撮合（加密货币 7×24、真实股市看实时开市状态、熔断禁撮合）。 */
+    static boolean canMatch(StockDef def, Quote quote) {
+        if (!StockMarketConfig.ENABLED.get() || def == null || !def.enabled || def.halted || quote == null) {
+            return false;
+        }
+        if (def.isRealFeed()) {
+            return StockMarketConfig.realFeedEnabled() && liveFeedStatus(def, quote) == FeedStatus.LIVE;
+        }
+        return sessionOpen();
     }
 
     public static long nowMillis() {

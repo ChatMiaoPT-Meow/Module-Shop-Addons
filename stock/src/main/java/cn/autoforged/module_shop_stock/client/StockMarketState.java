@@ -1,7 +1,10 @@
 package cn.autoforged.module_shop_stock.client;
 
+import cn.autoforged.module_shop_stock.market.FeedStatus;
+import cn.autoforged.module_shop_stock.market.PriceSource;
 import cn.autoforged.module_shop_stock.market.bars.BarPeriod;
 import cn.autoforged.module_shop_stock.network.StockMarketNetwork;
+import java.math.BigDecimal;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -40,6 +43,14 @@ public final class StockMarketState {
         public long depth;
         public boolean enabled = true;
         public boolean halted;
+        public PriceSource priceSource = PriceSource.SIMULATED;
+        public String externalSymbol = "";
+        public double priceScale = 1.0D;
+        public String providerOverride = "auto";
+
+        public boolean isRealFeed() {
+            return this.priceSource != null && this.priceSource.isRealFeed();
+        }
 
         public String label() {
             if (!this.name.isEmpty()) {
@@ -62,6 +73,10 @@ public final class StockMarketState {
         public long[] bidVolumes = new long[BOOK_LEVELS];
         public long[] askPrices = new long[BOOK_LEVELS];
         public long[] askVolumes = new long[BOOK_LEVELS];
+        public FeedStatus feedStatus = FeedStatus.SIMULATED;
+        public long lastFeedEpochSec;
+        public double rawExternalPrice;
+        public String feedProviderName = "";
 
         public long changeBps() {
             long base = this.prevClose > 0L ? this.prevClose : this.previous;
@@ -77,6 +92,28 @@ public final class StockMarketState {
         public long shortLocked;
         public long shortProceeds;
         public long shortMargin;
+        public long lastLongOpenAt;
+        public long lastShortOpenAt;
+
+        public long longCooldownRemainingSec(int minHoldSeconds) {
+            return remainingHoldSec(this.lastLongOpenAt, minHoldSeconds);
+        }
+
+        public long shortCooldownRemainingSec(int minHoldSeconds) {
+            return remainingHoldSec(this.lastShortOpenAt, minHoldSeconds);
+        }
+
+        private static long remainingHoldSec(long openAtMs, int minHoldSeconds) {
+            if (openAtMs <= 0L || minHoldSeconds <= 0) {
+                return 0L;
+            }
+            long elapsedMs = System.currentTimeMillis() - openAtMs;
+            long requiredMs = minHoldSeconds * 1000L;
+            if (elapsedMs >= requiredMs) {
+                return 0L;
+            }
+            return Math.max(1L, (requiredMs - elapsedMs + 999L) / 1000L);
+        }
 
         public long available() {
             return Math.max(0L, this.quantity - this.locked);
@@ -133,6 +170,24 @@ public final class StockMarketState {
         public int holders;
         public int orders;
         public long price;
+        public PriceSource priceSource = PriceSource.SIMULATED;
+        public String externalSymbol = "";
+        public double priceScale = 1.0D;
+        public String providerOverride = "auto";
+        public FeedStatus feedStatus = FeedStatus.SIMULATED;
+        public long lastFeedEpochSec;
+        public double rawExternalPrice;
+        public String feedProviderName = "";
+    }
+
+    public record TradeGuard(boolean allowed, String reasonKey, Object... reasonArgs) {
+        public static final TradeGuard OK = new TradeGuard(true, "");
+
+        public String reasonText() {
+            return this.reasonKey == null || this.reasonKey.isEmpty()
+                    ? ""
+                    : Component.translatable(this.reasonKey, this.reasonArgs).getString();
+        }
     }
 
     public static final class AuditRow {
@@ -257,6 +312,9 @@ public final class StockMarketState {
     public static long minFee = 1L;
     public static boolean enabled = true;
     public static boolean session = true;
+    public static boolean realFeedEnabled = true;
+    public static int realFeedMinHoldSeconds = 30;
+    public static int realFeedSpreadBps = 30;
     public static boolean admin;
     public static boolean hasSnapshot;
     public static String currency = "";
@@ -297,6 +355,8 @@ public final class StockMarketState {
 
     private static boolean pending;
     private static long pendingAt;
+    private static long pendingTimeoutMs = 5000L;
+    private static String pendingAction = "";
     private static long pendingNonce;
     private static long messageAt;
     private static String messageKey = "";
@@ -332,7 +392,12 @@ public final class StockMarketState {
         revision = 0L;
         lastSnapshotAt = 0L;
         hasSnapshot = false;
+        realFeedEnabled = true;
+        realFeedMinHoldSeconds = 30;
+        realFeedSpreadBps = 30;
         pending = false;
+        pendingTimeoutMs = 5000L;
+        pendingAction = "";
         messageKey = "";
         messageAt = 0L;
         currency = "";
@@ -544,7 +609,8 @@ public final class StockMarketState {
         String needle = query.trim().toLowerCase(Locale.ROOT);
         for (Def def : DEFS) {
             if (!needle.isEmpty()) {
-                String haystack = (def.symbol + " " + def.label() + " " + def.sector).toLowerCase(Locale.ROOT);
+                String haystack = (def.symbol + " " + def.label() + " " + def.sector + " " + def.externalSymbol)
+                        .toLowerCase(Locale.ROOT);
                 if (!haystack.contains(needle)) {
                     continue;
                 }
@@ -669,8 +735,17 @@ public final class StockMarketState {
         }
         Def def = selectedDef();
         Quote quote = selectedQuote();
+        if (def == null || quote == null) {
+            setMessage("msg.stock.failed", true);
+            return false;
+        }
+        TradeGuard guard = sideGuard(def, quote, position(def.symbol), side, limitMode);
+        if (!guard.allowed()) {
+            setMessage(guard.reasonKey(), true, guard.reasonArgs());
+            return false;
+        }
         long amount = parseLong(quantity, -1L);
-        if (def == null || quote == null || amount <= 0L || amount > maxTradeQuantity) {
+        if (amount <= 0L || amount > maxTradeQuantity) {
             setMessage("msg.stock.invalid_quantity", true, maxTradeQuantity);
             return false;
         }
@@ -681,6 +756,8 @@ public final class StockMarketState {
         }
         pending = true;
         pendingAt = System.currentTimeMillis();
+        pendingTimeoutMs = 5000L;
+        pendingAction = "trade";
         messageKey = "";
         pendingNonce = ThreadLocalRandom.current().nextLong();
         if (pendingNonce == 0L) {
@@ -705,6 +782,8 @@ public final class StockMarketState {
         }
         pending = true;
         pendingAt = System.currentTimeMillis();
+        pendingTimeoutMs = 5000L;
+        pendingAction = "cancel";
         pendingNonce = ThreadLocalRandom.current().nextLong();
         if (pendingNonce == 0L) {
             pendingNonce = 1L;
@@ -722,6 +801,8 @@ public final class StockMarketState {
         }
         pending = true;
         pendingAt = System.currentTimeMillis();
+        pendingTimeoutMs = "testFeed".equals(action) ? 12_000L : 5000L;
+        pendingAction = action == null ? "" : action;
         pendingNonce = ThreadLocalRandom.current().nextLong();
         if (pendingNonce == 0L) {
             pendingNonce = 1L;
@@ -733,10 +814,143 @@ public final class StockMarketState {
     }
 
     public static boolean isPending() {
-        if (pending && System.currentTimeMillis() - pendingAt > 5000L) {
+        if (pending && System.currentTimeMillis() - pendingAt > pendingTimeoutMs) {
             pending = false;
+            pendingAction = "";
         }
         return pending;
+    }
+
+    public static boolean isActionPending(String action) {
+        return isPending() && pendingAction.equals(action);
+    }
+
+    public static boolean hasAnyRealFeed() {
+        for (Def def : DEFS) {
+            if (def.isRealFeed()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static int realFeedCount() {
+        int n = 0;
+        for (Def def : DEFS) {
+            if (def.isRealFeed() && def.enabled) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    public static int realFeedLiveCount() {
+        if (!realFeedEnabled) {
+            return 0;
+        }
+        int n = 0;
+        for (Def def : DEFS) {
+            if (def.isRealFeed() && def.enabled && !def.halted) {
+                Quote q = QUOTES.get(def.symbol);
+                if (q != null && q.feedStatus == FeedStatus.LIVE) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** 市场与数据源级别的交易资格校验（与服务端 TradeService 保持一致）。 */
+    public static TradeGuard marketGuard(Def def, Quote quote, boolean limitOrder) {
+        if (def == null || quote == null) {
+            return new TradeGuard(false, "msg.stock.failed");
+        }
+        if (!enabled) {
+            return new TradeGuard(false, "msg.stock.closed");
+        }
+        if (def.halted) {
+            return new TradeGuard(false, "msg.stock.halted");
+        }
+        if (def.isRealFeed()) {
+            if (!realFeedEnabled) {
+                return new TradeGuard(false, "msg.stock.feed_disabled");
+            }
+            FeedStatus status = quote.feedStatus != null ? quote.feedStatus : FeedStatus.STALE_PAUSED;
+            if (status == FeedStatus.STALE_PAUSED) {
+                return new TradeGuard(false, "msg.stock.feed_stale_paused", def.symbol);
+            }
+            if (status == FeedStatus.MARKET_CLOSED && !limitOrder) {
+                return new TradeGuard(false, "msg.stock.feed_market_closed", def.symbol);
+            }
+            return TradeGuard.OK;
+        }
+        if (!session) {
+            return new TradeGuard(false, "msg.stock.session_closed");
+        }
+        return TradeGuard.OK;
+    }
+
+    /** 单方向按钮可用性与禁用原因校验（含下架、持仓数量与实盘防套利冷静期）。 */
+    public static TradeGuard sideGuard(Def def, Quote quote, Position pos, String side, boolean limitOrder) {
+        TradeGuard base = marketGuard(def, quote, limitOrder);
+        if (!base.allowed()) {
+            return base;
+        }
+        if (isPending()) {
+            return new TradeGuard(false, "gui.stock.pending");
+        }
+        return switch (side) {
+            case "buy", "short" -> def.enabled ? TradeGuard.OK : new TradeGuard(false, "msg.stock.delisted");
+            case "sell" -> {
+                if (pos == null || pos.available() <= 0L) {
+                    yield new TradeGuard(false, "gui.stock.v2.tip.no_long");
+                }
+                if (def.isRealFeed()) {
+                    long rem = pos.longCooldownRemainingSec(realFeedMinHoldSeconds);
+                    if (rem > 0L) {
+                        yield new TradeGuard(false, "msg.stock.hold_cooldown", def.symbol, rem);
+                    }
+                }
+                yield TradeGuard.OK;
+            }
+            case "cover" -> {
+                if (pos == null || pos.availableShort() <= 0L) {
+                    yield new TradeGuard(false, "gui.stock.v2.tip.no_short");
+                }
+                if (def.isRealFeed()) {
+                    long rem = pos.shortCooldownRemainingSec(realFeedMinHoldSeconds);
+                    if (rem > 0L) {
+                        yield new TradeGuard(false, "msg.stock.hold_cooldown", def.symbol, rem);
+                    }
+                }
+                yield TradeGuard.OK;
+            }
+            default -> TradeGuard.OK;
+        };
+    }
+
+    public static String formatExternalPrice(double raw) {
+        if (!Double.isFinite(raw) || raw <= 0.0D) {
+            return "—";
+        }
+        if (raw >= 100.0D) {
+            return String.format(Locale.ROOT, "%,.2f", raw);
+        }
+        if (raw >= 1.0D) {
+            return String.format(Locale.ROOT, "%,.3f", raw);
+        }
+        if (raw >= 0.01D) {
+            return String.format(Locale.ROOT, "%.4f", raw);
+        }
+        return String.format(Locale.ROOT, "%.6f", raw);
+    }
+
+    public static String formatScale(double scale) {
+        if (!Double.isFinite(scale) || scale <= 0.0D) {
+            return "1";
+        }
+        String plain = BigDecimal.valueOf(scale).stripTrailingZeros().toPlainString();
+        return plain.isEmpty() ? "1" : plain;
     }
 
     public static Component message() {
@@ -781,6 +995,11 @@ public final class StockMarketState {
         feeBps = Math.max(0, tag.getInt("feeBps"));
         barSeconds = Math.max(1, tag.getInt("barSeconds"));
         minFee = Math.max(0L, tag.getLong("minFee"));
+        realFeedEnabled = !tag.contains("realFeedEnabled") || tag.getBoolean("realFeedEnabled");
+        realFeedMinHoldSeconds = tag.contains("realFeedMinHoldSeconds")
+                ? Math.max(0, tag.getInt("realFeedMinHoldSeconds")) : 0;
+        realFeedSpreadBps = tag.contains("realFeedSpreadBps")
+                ? Math.max(0, tag.getInt("realFeedSpreadBps")) : 0;
 
         DEFS.clear();
         ListTag defs = tag.getList("defs", Tag.TAG_COMPOUND);
@@ -796,6 +1015,11 @@ public final class StockMarketState {
             def.depth = entry.getLong("depth");
             def.enabled = entry.getBoolean("enabled");
             def.halted = entry.getBoolean("halted");
+            def.priceSource = PriceSource.parse(entry.getString("priceSource"));
+            def.externalSymbol = entry.getString("externalSymbol");
+            def.priceScale = entry.contains("priceScale") ? entry.getDouble("priceScale") : 1.0D;
+            String prov = entry.getString("providerOverride");
+            def.providerOverride = prov.isEmpty() ? "auto" : prov;
             DEFS.add(def);
         }
 
@@ -811,6 +1035,8 @@ public final class StockMarketState {
             position.shortLocked = entry.getLong("shortLocked");
             position.shortProceeds = entry.getLong("shortProceeds");
             position.shortMargin = entry.getLong("shortMargin");
+            position.lastLongOpenAt = entry.getLong("lastLongOpenAt");
+            position.lastShortOpenAt = entry.getLong("lastShortOpenAt");
             POSITIONS.put(entry.getString("symbol"), position);
         }
 
@@ -894,6 +1120,20 @@ public final class StockMarketState {
                 quote.dayOpen = entry.getLong("dayOpen");
                 quote.dayHigh = entry.getLong("dayHigh");
                 quote.dayLow = entry.getLong("dayLow");
+            }
+            if (entry.contains("feedStatus")) {
+                quote.feedStatus = FeedStatus.parse(entry.getString("feedStatus"));
+            } else if (entry.contains("prevClose")) {
+                quote.feedStatus = FeedStatus.SIMULATED;
+            }
+            if (entry.contains("lastFeedEpochSec")) {
+                quote.lastFeedEpochSec = entry.getLong("lastFeedEpochSec");
+            }
+            if (entry.contains("rawExternalPrice")) {
+                quote.rawExternalPrice = entry.getDouble("rawExternalPrice");
+            }
+            if (entry.contains("feedProviderName")) {
+                quote.feedProviderName = entry.getString("feedProviderName");
             }
             if (quote.prevClose <= 0L) {
                 quote.prevClose = quote.previous;
@@ -1010,6 +1250,7 @@ public final class StockMarketState {
             return;
         }
         pending = false;
+        pendingAction = "";
         boolean ok = tag.getBoolean("ok");
         ListTag args = tag.getList("args", Tag.TAG_STRING);
         Object[] values = new Object[args.size()];
@@ -1052,6 +1293,16 @@ public final class StockMarketState {
             stock.holders = entry.getInt("holders");
             stock.orders = entry.getInt("orders");
             stock.price = entry.getLong("price");
+            stock.priceSource = PriceSource.parse(entry.getString("priceSource"));
+            stock.externalSymbol = entry.getString("externalSymbol");
+            stock.priceScale = entry.contains("priceScale") ? entry.getDouble("priceScale") : 1.0D;
+            String prov = entry.getString("providerOverride");
+            stock.providerOverride = prov.isEmpty() ? "auto" : prov;
+            stock.feedStatus = entry.contains("feedStatus")
+                    ? FeedStatus.parse(entry.getString("feedStatus")) : FeedStatus.SIMULATED;
+            stock.lastFeedEpochSec = entry.getLong("lastFeedEpochSec");
+            stock.rawExternalPrice = entry.getDouble("rawExternalPrice");
+            stock.feedProviderName = entry.getString("feedProviderName");
             ADMIN_STOCKS.add(stock);
         }
         AUDIT.clear();

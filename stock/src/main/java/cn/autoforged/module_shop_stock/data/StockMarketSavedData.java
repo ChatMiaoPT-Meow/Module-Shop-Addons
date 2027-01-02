@@ -4,10 +4,12 @@ import cn.autoforged.module_shop_stock.StockMarket;
 import cn.autoforged.module_shop_stock.StockMarketConfig;
 import cn.autoforged.module_shop_stock.market.AuditEntry;
 import cn.autoforged.module_shop_stock.market.Bar;
+import cn.autoforged.module_shop_stock.market.FeedStatus;
 import cn.autoforged.module_shop_stock.market.Order;
 import cn.autoforged.module_shop_stock.market.Position;
 import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.market.StockDef;
+import cn.autoforged.module_shop_stock.market.feed.RealFeedSavedCodec;
 import cn.autoforged.module_shop_stock.market.model.PriceModelV3;
 import cn.autoforged.module_shop_stock.market.model.PriceParams;
 import cn.autoforged.module_shop_stock.market.model.VolatilityMigration;
@@ -153,10 +155,15 @@ public final class StockMarketSavedData extends SavedData {
         if (quote == null) {
             long min = Math.max(1L, minPrice);
             long max = Math.max(min, maxPrice);
-            long price = Math.max(min, Math.min(max, def.basePrice));
+            long price = def.isRealFeed() ? Math.max(1L, def.basePrice) : Math.max(min, Math.min(max, def.basePrice));
             quote = new Quote(price);
-            seedBars(quote, def, price, def.symbol.hashCode());
-            finishBars(quote, def, true, true);
+            if (def.isRealFeed()) {
+                quote.feedStatus = FeedStatus.STALE_PAUSED;
+            } else {
+                quote.feedStatus = FeedStatus.SIMULATED;
+                seedBars(quote, def, price, def.symbol.hashCode());
+                finishBars(quote, def, true, true);
+            }
             MarketMakerEngine.rebuildOrderBook(this, def, quote);
             this.quotes.put(def.symbol, quote);
             markDirty();
@@ -514,6 +521,49 @@ public final class StockMarketSavedData extends SavedData {
         setDirty();
     }
 
+    private static RealFeedSavedCodec.TagReader readerOf(CompoundTag tag) {
+        return new RealFeedSavedCodec.TagReader() {
+            @Override
+            public boolean contains(String key) {
+                return tag.contains(key);
+            }
+
+            @Override
+            public String getString(String key) {
+                return tag.getString(key);
+            }
+
+            @Override
+            public long getLong(String key) {
+                return tag.getLong(key);
+            }
+
+            @Override
+            public double getDouble(String key) {
+                return tag.getDouble(key);
+            }
+        };
+    }
+
+    private static RealFeedSavedCodec.TagWriter writerOf(CompoundTag tag) {
+        return new RealFeedSavedCodec.TagWriter() {
+            @Override
+            public void putString(String key, String value) {
+                tag.putString(key, value);
+            }
+
+            @Override
+            public void putLong(String key, long value) {
+                tag.putLong(key, value);
+            }
+
+            @Override
+            public void putDouble(String key, double value) {
+                tag.putDouble(key, value);
+            }
+        };
+    }
+
     private static StockMarketSavedData load(CompoundTag tag, HolderLookup.Provider registries) {
         StockMarketSavedData data = new StockMarketSavedData();
         int version = tag.getInt("dataVersion");
@@ -583,6 +633,7 @@ public final class StockMarketSavedData extends SavedData {
                     loadDepth(entry));
             def.enabled = !entry.contains("enabled") || entry.getBoolean("enabled");
             def.halted = entry.getBoolean("halted");
+            RealFeedSavedCodec.readDefFields(readerOf(entry), def);
             this.defs.put(symbol, def);
         }
     }
@@ -612,6 +663,7 @@ public final class StockMarketSavedData extends SavedData {
             quote.sigma = entry.contains("sigma") ? Math.max(0.0D, entry.getDouble("sigma"))
                     : (quoteDef == null ? 0.0D : quoteDef.volatility);
             quote.mu = entry.contains("mu") ? entry.getDouble("mu") : 0.0D;
+            RealFeedSavedCodec.readQuoteFields(readerOf(entry), quoteDef, quote);
             StockDef def = quoteDef;
             boolean hasKline = entry.contains(KLINE_KEY, Tag.TAG_COMPOUND);
             if (hasKline) {
@@ -629,7 +681,11 @@ public final class StockMarketSavedData extends SavedData {
                     quote.bars.add(bar);
                 }
             }
-            if (quote.bars.isEmpty()) {
+            if (def != null && def.isRealFeed()) {
+                if (!quote.bars.isEmpty() && !hasKline) {
+                    quote.book.backfillFromSource();
+                }
+            } else if (quote.bars.isEmpty()) {
                 if (def == null) { seedBarsLegacy(quote, quote.price, 0.04D, symbol.hashCode()); } else { seedBars(quote, def, quote.price, symbol.hashCode()); }
                 finishBars(quote, def, true, !hasKline);
             } else if (!hasKline) {
@@ -661,6 +717,7 @@ public final class StockMarketSavedData extends SavedData {
             position.shortLocked = Math.max(0L, Math.min(shortQuantity, entry.getLong("shortLocked")));
             position.shortProceeds = Math.max(0L, entry.getLong(entry.contains("shortProceeds") ? "shortProceeds" : "shortCost"));
             position.shortMargin = Math.max(0L, entry.getLong("shortMargin"));
+            RealFeedSavedCodec.readPositionFields(readerOf(entry), position);
         }
     }
 
@@ -773,12 +830,19 @@ public final class StockMarketSavedData extends SavedData {
             Quote quote = this.quotes.get(def.symbol);
             if (quote == null) {
                 quote = new Quote(def.basePrice);
-                seedBars(quote, def, quote.price, def.symbol.hashCode());
-                finishBars(quote, def, true, true);
+                if (def.isRealFeed()) {
+                    quote.feedStatus = FeedStatus.STALE_PAUSED;
+                } else {
+                    quote.feedStatus = FeedStatus.SIMULATED;
+                    seedBars(quote, def, quote.price, def.symbol.hashCode());
+                    finishBars(quote, def, true, true);
+                }
                 this.quotes.put(def.symbol, quote);
-            } else {
+            } else if (!def.isRealFeed()) {
                 // 对已有存档自动补足分线/时线/日线种子深度（不改真实柱），确保旧档无需删档即可顺畅滚轮缩放
                 finishBars(quote, def, false, false);
+            } else {
+                quote.book.backfillFromSource();
             }
             MarketMakerEngine.rebuildOrderBook(this, def, quote);
         }
@@ -875,6 +939,7 @@ public final class StockMarketSavedData extends SavedData {
             out.putLong("depth", def.depth);
             out.putBoolean("enabled", def.enabled);
             out.putBoolean("halted", def.halted);
+            RealFeedSavedCodec.writeDefFields(def, writerOf(out));
             defList.add(out);
         }
         tag.put("defs", defList);
@@ -898,6 +963,7 @@ public final class StockMarketSavedData extends SavedData {
             out.putDouble("fair", quote.fairPrice);
             out.putDouble("sigma", quote.sigma);
             out.putDouble("mu", quote.mu);
+            RealFeedSavedCodec.writeQuoteFields(this.defs.get(entry.getKey()), quote, writerOf(out));
             out.put(KLINE_KEY, saveKline(quote));
             quoteList.add(out);
         }
@@ -920,6 +986,7 @@ public final class StockMarketSavedData extends SavedData {
                 out.putLong("shortLocked", Math.min(position.shortLocked, position.shortQuantity));
                 out.putLong("shortProceeds", position.shortProceeds);
                 out.putLong("shortMargin", position.shortMargin);
+                RealFeedSavedCodec.writePositionFields(position, writerOf(out));
                 positionList.add(out);
             }
         }

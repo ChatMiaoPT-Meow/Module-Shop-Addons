@@ -4,10 +4,17 @@ import cn.autoforged.module_shop_stock.StockMarket;
 import cn.autoforged.module_shop_stock.StockMarketConfig;
 import cn.autoforged.module_shop_stock.data.StockMarketSavedData;
 import cn.autoforged.module_shop_stock.market.AuditEntry;
+import cn.autoforged.module_shop_stock.market.FeedStatus;
 import cn.autoforged.module_shop_stock.market.Order;
 import cn.autoforged.module_shop_stock.market.Position;
+import cn.autoforged.module_shop_stock.market.PriceSource;
 import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.market.StockDef;
+import cn.autoforged.module_shop_stock.market.bars.BarPeriod;
+import cn.autoforged.module_shop_stock.market.feed.ExternalQuote;
+import cn.autoforged.module_shop_stock.market.feed.FeedSymbolNormalizer;
+import cn.autoforged.module_shop_stock.market.feed.RealFeedPolicy;
+import net.minecraft.nbt.Tag;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -51,6 +58,8 @@ public final class AdminService {
             case "toggleHalt" -> toggleHalt(player, server, data, tag, nonce);
             case "news" -> news(player, server, data, tag, nonce);
             case "dividend" -> dividend(player, server, data, nonce);
+            case "refreshFeed" -> refreshFeed(player, data, tag, nonce);
+            case "testFeed" -> testFeed(player, server, tag, nonce);
             default -> StockServer.reply(player, nonce, false, "msg.stock.failed");
         }
     }
@@ -76,10 +85,18 @@ public final class AdminService {
         quote.dayOpen = quote.price;
         quote.dayHigh = quote.price;
         quote.dayLow = quote.price;
+        if (def.isRealFeed()) {
+            LiveFeedService.syncTargets(data.defs().values());
+            LiveFeedService.requestBackfillIfNeeded(def, quote);
+            LiveFeedService.triggerImmediateRefresh(def.symbol);
+        }
         MarketEngine.recomputeIndex(data);
         data.revision++;
         data.markDirty();
-        audit(server, player, "add", def.logName() + " 基准价 " + def.basePrice);
+        String sourceDesc = def.isRealFeed()
+                ? " [" + def.priceSource.name() + " " + def.externalSymbol + " x" + def.priceScale + "]"
+                : "";
+        audit(server, player, "add", def.logName() + " 基准价 " + def.basePrice + sourceDesc);
         StockServer.reply(player, nonce, true, "msg.stock.added", symbol, def.basePrice);
         StockServer.afterAdminChange(server, data);
     }
@@ -98,24 +115,55 @@ public final class AdminService {
         }
         edited.enabled = existing.enabled;
         edited.halted = existing.halted;
+        boolean feedChanged = existing.priceSource != edited.priceSource
+                || !java.util.Objects.equals(existing.externalSymbol, edited.externalSymbol)
+                || Double.compare(existing.priceScale, edited.priceScale) != 0
+                || !java.util.Objects.equals(existing.providerOverride, edited.providerOverride);
         data.putDef(edited);
 
         Quote quote = data.quote(symbol);
         if (quote != null) {
-            long min = MarketEngine.lowerBound(edited, quote);
-            long max = MarketEngine.upperBound(edited, quote);
-            long clamped = Math.max(min, Math.min(max, quote.price));
-            if (clamped != quote.price) {
-                quote.moveTo(clamped);
+            if (feedChanged) {
+                LiveFeedService.invalidateSymbol(symbol);
+                if (edited.isRealFeed()) {
+                    quote.feedStatus = FeedStatus.STALE_PAUSED;
+                    quote.rawExternalPrice = 0.0D;
+                    quote.feedProviderName = "";
+                    quote.lastFeedEpochSec = 0L;
+                    for (BarPeriod period : BarPeriod.all()) {
+                        quote.book.series(period).clear();
+                    }
+                } else {
+                    quote.feedStatus = FeedStatus.SIMULATED;
+                    quote.rawExternalPrice = 0.0D;
+                    quote.feedProviderName = "";
+                    quote.lastFeedEpochSec = 0L;
+                }
             }
-            quote.prevClose = Math.max(1L, Math.min(quote.prevClose, edited.basePrice * 4L));
+            if (!edited.isRealFeed()) {
+                long min = MarketEngine.lowerBound(edited, quote);
+                long max = MarketEngine.upperBound(edited, quote);
+                long clamped = Math.max(min, Math.min(max, quote.price));
+                if (clamped != quote.price) {
+                    quote.moveTo(clamped);
+                }
+                quote.prevClose = Math.max(1L, Math.min(quote.prevClose, edited.basePrice * 4L));
+            }
             MarketMakerEngine.rebuildOrderBook(data, edited, quote);
+        }
+        LiveFeedService.syncTargets(data.defs().values());
+        if (edited.isRealFeed() && quote != null) {
+            LiveFeedService.requestBackfillIfNeeded(edited, quote);
+            LiveFeedService.triggerImmediateRefresh(symbol);
         }
         MarketEngine.recomputeIndex(data);
         data.revision++;
         data.markDirty();
+        String sourceDesc = edited.isRealFeed()
+                ? " [" + edited.priceSource.name() + " " + edited.externalSymbol + " x" + edited.priceScale + "]"
+                : "";
         audit(server, player, "edit", edited.logName() + " 基准价 " + edited.basePrice
-                + " 波动 " + String.format("%.3f", edited.volatility) + " 深度 " + edited.depth);
+                + " 波动 " + String.format("%.3f", edited.volatility) + " 深度 " + edited.depth + sourceDesc);
         StockServer.reply(player, nonce, true, "msg.stock.updated", symbol);
         StockServer.afterAdminChange(server, data);
     }
@@ -131,22 +179,62 @@ public final class AdminService {
             StockServer.reply(player, nonce, false, "msg.stock.sector_invalid", SECTOR_MAX);
             return null;
         }
-        long base = parseLong(tag.getString("base"), -1L);
-        if (base < 1L || base > 1_000_000L) {
+        PriceSource priceSource = PriceSource.parse(tag.getString("priceSource"));
+        String externalSymbol = "";
+        double priceScale = 1.0D;
+        String providerOverride = "auto";
+        if (priceSource.isRealFeed()) {
+            externalSymbol = FeedSymbolNormalizer.normalize(priceSource, tag.getString("externalSymbol"));
+            if (externalSymbol.isEmpty()) {
+                StockServer.reply(player, nonce, false, "msg.stock.external_symbol_invalid");
+                return null;
+            }
+            priceScale = readPriceScale(tag);
+            if (!Double.isFinite(priceScale)
+                    || priceScale < StockDef.MIN_PRICE_SCALE
+                    || priceScale > StockDef.MAX_PRICE_SCALE) {
+                StockServer.reply(player, nonce, false, "msg.stock.scale_invalid");
+                return null;
+            }
+            String rawOverride = tag.getString("providerOverride").trim();
+            if (!rawOverride.isEmpty()) {
+                providerOverride = rawOverride;
+            }
+        }
+
+        String baseRaw = tag.getString("base").trim();
+        long base = (priceSource.isRealFeed() && baseRaw.isEmpty()) ? 100L : parseLong(baseRaw, -1L);
+        long maxBase = priceSource.isRealFeed() ? RealFeedPolicy.MAX_SCALED_PRICE : 1_000_000L;
+        if (base < 1L || base > maxBase) {
             StockServer.reply(player, nonce, false, "msg.stock.base_invalid");
             return null;
         }
-        double volatility = parseDouble(tag.getString("vol"), -1.0D);
+        String volRaw = tag.getString("vol").trim();
+        double volatility = (priceSource.isRealFeed() && volRaw.isEmpty()) ? 0.03D : parseDouble(volRaw, -1.0D);
         if (volatility < 0.002D || volatility > 0.35D) {
             StockServer.reply(player, nonce, false, "msg.stock.vol_invalid");
             return null;
         }
-        long depth = parseLong(tag.getString("depth"), -1L);
+        String depthRaw = tag.getString("depth").trim();
+        long depth = (priceSource.isRealFeed() && depthRaw.isEmpty()) ? 5_000L : parseLong(depthRaw, -1L);
         if (depth < 100L || depth > 1_000_000L) {
             StockServer.reply(player, nonce, false, "msg.stock.depth_invalid");
             return null;
         }
-        return new StockDef(symbol, name, null, sector, base, volatility, depth);
+        return new StockDef(symbol, name, null, sector, base, volatility, depth,
+                priceSource, externalSymbol, priceScale, providerOverride);
+    }
+
+    private static double readPriceScale(CompoundTag tag) {
+        if (!tag.contains("priceScale")) {
+            return 1.0D;
+        }
+        if (tag.contains("priceScale", Tag.TAG_STRING)) {
+            String raw = tag.getString("priceScale").trim();
+            return raw.isEmpty() ? 1.0D : parseDouble(raw, -1.0D);
+        }
+        double value = tag.getDouble("priceScale");
+        return Double.isFinite(value) ? value : -1.0D;
     }
 
     private static void toggleEnabled(ServerPlayer player, MinecraftServer server, StockMarketSavedData data,
@@ -160,6 +248,14 @@ public final class AdminService {
         def.enabled = !def.enabled;
         if (!def.enabled) {
             cancelOrdersOf(server, data, symbol, "msg.stock.order_cancelled_delist");
+        }
+        if (def.isRealFeed()) {
+            LiveFeedService.syncTargets(data.defs().values());
+            if (def.enabled) {
+                Quote quote = MarketEngine.quoteOf(data, def);
+                LiveFeedService.requestBackfillIfNeeded(def, quote);
+                LiveFeedService.triggerImmediateRefresh(symbol);
+            }
         }
         MarketEngine.recomputeIndex(data);
         data.revision++;
@@ -232,6 +328,7 @@ public final class AdminService {
             liquidated++;
         }
 
+        LiveFeedService.invalidateSymbol(symbol);
         data.removeDef(symbol);
         for (java.util.Set<String> list : data.watchlists()) {
             list.remove(symbol);
@@ -258,6 +355,10 @@ public final class AdminService {
         StockDef def = data.def(symbol);
         if (def == null) {
             StockServer.reply(player, nonce, false, "msg.stock.unknown_symbol", symbol);
+            return;
+        }
+        if (def.isRealFeed()) {
+            StockServer.reply(player, nonce, false, "msg.stock.real_news_blocked", symbol);
             return;
         }
         String text = tag.getString("text").trim();
@@ -320,6 +421,65 @@ public final class AdminService {
         audit(server, player, "dividend", "派发 " + distributed + " 给 " + owners.size() + " 人");
         StockServer.reply(player, nonce, true, "msg.stock.dividend_ok", distributed, owners.size());
         StockServer.afterAdminChange(server, data);
+    }
+
+    private static void refreshFeed(ServerPlayer player, StockMarketSavedData data, CompoundTag tag, long nonce) {
+        if (!StockMarketConfig.realFeedEnabled()) {
+            StockServer.reply(player, nonce, false, "msg.stock.feed_disabled");
+            return;
+        }
+        String symbol = StockMarket.normalizeSymbol(tag.getString("symbol"));
+        LiveFeedService.syncTargets(data.defs().values());
+        LiveFeedService.triggerImmediateRefresh(symbol.isEmpty() ? null : symbol);
+        StockServer.reply(player, nonce, true, "msg.stock.feed_refresh_started");
+    }
+
+    private static void testFeed(ServerPlayer player, MinecraftServer server, CompoundTag tag, long nonce) {
+        if (!StockMarketConfig.realFeedEnabled()) {
+            StockServer.reply(player, nonce, false, "msg.stock.feed_disabled");
+            return;
+        }
+        PriceSource source = PriceSource.parse(tag.getString("priceSource"));
+        if (!source.isRealFeed()) {
+            StockServer.reply(player, nonce, false, "msg.stock.external_symbol_invalid");
+            return;
+        }
+        String normalized = FeedSymbolNormalizer.normalize(source, tag.getString("externalSymbol"));
+        if (normalized.isEmpty()) {
+            StockServer.reply(player, nonce, false, "msg.stock.external_symbol_invalid");
+            return;
+        }
+        double scale = readPriceScale(tag);
+        if (!Double.isFinite(scale) || scale < StockDef.MIN_PRICE_SCALE || scale > StockDef.MAX_PRICE_SCALE) {
+            StockServer.reply(player, nonce, false, "msg.stock.scale_invalid");
+            return;
+        }
+        String override = tag.getString("providerOverride").trim();
+        if (override.isEmpty()) {
+            override = "auto";
+        }
+        UUID playerId = player.getUUID();
+        LiveFeedService.testFeedAsync(source, normalized, scale, override, res -> server.execute(() -> {
+            ServerPlayer online = server.getPlayerList().getPlayer(playerId);
+            if (online == null) {
+                return;
+            }
+            if (res.ok() && res.quote() != null) {
+                ExternalQuote q = res.quote();
+                FeedStatus st = (source == PriceSource.REAL_STOCK && !q.marketOpen())
+                        ? FeedStatus.MARKET_CLOSED
+                        : FeedStatus.LIVE;
+                StockServer.reply(online, nonce, true, "msg.stock.feed_test_ok",
+                        normalized,
+                        LiveFeedService.formatRawPrice(q.price()),
+                        LiveFeedService.scaledPreview(q.price(), scale),
+                        q.providerName(),
+                        st.name());
+            } else {
+                StockServer.reply(online, nonce, false, "msg.stock.feed_test_failed",
+                        normalized, res.error() == null || res.error().isBlank() ? "timeout" : res.error());
+            }
+        }));
     }
 
     private static void audit(MinecraftServer server, ServerPlayer actor, String action, String detail) {

@@ -7,6 +7,7 @@ import cn.autoforged.module_shop.client.ui.render.Text;
 import cn.autoforged.module_shop.client.ui.v2.ListTable;
 import cn.autoforged.module_shop.client.ui.v2.V2;
 import cn.autoforged.module_shop_stock.client.StockMarketState;
+import cn.autoforged.module_shop_stock.market.FeedStatus;
 import io.github.humbleui.skija.Canvas;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -295,11 +296,26 @@ public final class PortfolioView implements StockView {
                         float cw = pos[i][1];
                         switch (columns.get(i).id) {
                             case "name" -> {
+                                StockMarketState.Quote q = StockMarketState.quote(r.symbol);
                                 float nw = V2.text(cv, def == null ? r.symbol : def.label(), V2.FS, ShopTheme.text(),
                                         cx, cy, cw, Text.Align.LEFT);
-                                if (cw - nw > 28.0F) {
-                                    V2.text(cv, r.symbol, V2.FS_S, ShopTheme.text3(), cx + nw + 4.0F, cy,
-                                            cw - nw - 4.0F, Text.Align.LEFT);
+                                float cur = cx + nw + 4.0F;
+                                float end = cx + cw;
+                                if (def != null && def.isRealFeed()) {
+                                    float sw = Ui.sourceTagWidth(def.priceSource, true);
+                                    if (cur + sw <= end) {
+                                        cur += Ui.sourceTag(cv, def.priceSource, true, cur, cy);
+                                    }
+                                    if (q != null && cur + 5.0F <= end) {
+                                        Ui.healthDot(cv, Ui.feedColor(q.feedStatus),
+                                                q.feedStatus == FeedStatus.LIVE || q.feedStatus == FeedStatus.STALE_PAUSED,
+                                                cur + 1.5F, cy);
+                                        cur += 5.5F;
+                                    }
+                                }
+                                if (end - cur > 24.0F) {
+                                    V2.text(cv, r.symbol, V2.FS_S, ShopTheme.text3(), cur, cy,
+                                            end - cur, Text.Align.LEFT);
                                 }
                             }
                             case "dir" -> V2.tag(cv, tr(r.shortSide ? "gui.stock.v2.dir.short"

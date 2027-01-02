@@ -5,6 +5,7 @@ import cn.autoforged.module_shop_stock.market.Order;
 import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.StockMarketConfig;
 import cn.autoforged.module_shop_stock.market.StockDef;
+import cn.autoforged.module_shop_stock.market.feed.RealFeedPolicy;
 import cn.autoforged.module_shop_stock.market.model.BookMath;
 import cn.autoforged.module_shop_stock.market.model.PriceParams;
 import java.util.List;
@@ -26,12 +27,23 @@ public final class MarketMakerEngine {
     /** 重建单只股票的五档买卖盘口（做市商流动性 + 玩家真实限价单聚合）。 */
     public static void rebuildOrderBook(StockMarketSavedData data, StockDef def, Quote quote) {
         long mid = Math.max(1L, quote.price);
+        boolean realFeed = def != null && def.isRealFeed();
         boolean v3 = MarketEngine.isV3();
         PriceParams params = v3 ? StockMarketConfig.priceParams() : null;
         long step;
         double skewBidMul;
         double skewAskMul;
-        if (v3) {
+        long realBid1 = 0L;
+        long realAsk1 = 0L;
+        if (realFeed) {
+            int spreadBps = StockMarketConfig.realFeedSpreadBps();
+            realBid1 = RealFeedPolicy.realFeedBid1(mid, spreadBps);
+            realAsk1 = RealFeedPolicy.realFeedAsk1(mid, spreadBps);
+            long half = RealFeedPolicy.halfSpreadCoins(mid, spreadBps);
+            step = Math.max(1L, Math.max(half, Math.round(mid * 0.002D)));
+            skewBidMul = 1.0D;
+            skewAskMul = 1.0D;
+        } else if (v3) {
             // v3：价差跟瞬时 σ（未初始化时用标定值）；库存偏斜由趋势与"现价-公允价"决定
             double sigma = quote.sigma > 0.0D ? quote.sigma : MarketEngine.sigmaBase(def);
             step = BookMath.step(params, mid, sigma);
@@ -49,8 +61,18 @@ public final class MarketMakerEngine {
         List<Order> openOrders = data == null ? List.of() : data.openOrdersOf(def.symbol);
 
         for (int i = 0; i < Quote.BOOK_LEVELS; i++) {
-            long bidP = Math.max(1L, mid - (i + 1L) * step);
-            long askP = Math.max(mid + 1L, mid + (i + 1L) * step);
+            long bidP;
+            long askP;
+            if (realFeed && i == 0) {
+                bidP = realBid1;
+                askP = realAsk1;
+            } else if (realFeed) {
+                bidP = Math.max(1L, realBid1 - i * step);
+                askP = realAsk1 + i * step;
+            } else {
+                bidP = Math.max(1L, mid - (i + 1L) * step);
+                askP = Math.max(mid + 1L, mid + (i + 1L) * step);
+            }
             if (i > 0 && bidP >= quote.bidPrices[i - 1]) {
                 bidP = Math.max(1L, quote.bidPrices[i - 1] - 1L);
             }
@@ -95,6 +117,22 @@ public final class MarketMakerEngine {
 
     /** 市价买单/平空单：优先按卖一（Ask 1）做市商最优报价成交，大单吃穿多档产生真实滑点。 */
     public static long bestExecutionPrice(Quote quote, boolean buying, long quantity) {
+        return bestExecutionPrice(null, quote, buying, quantity);
+    }
+
+    /** 实盘感知版市价成交价：实盘标的强制按含防套利点差的买一/卖一起步加权成交，杜绝零点差套利。 */
+    public static long bestExecutionPrice(StockDef def, Quote quote, boolean buying, long quantity) {
+        if (def != null && def.isRealFeed()) {
+            long[] prices = buying ? quote.askPrices : quote.bidPrices;
+            long[] volumes = buying ? quote.askVolumes : quote.bidVolumes;
+            int spreadBps = StockMarketConfig.realFeedSpreadBps();
+            long top = prices[0] > 0L
+                    ? prices[0]
+                    : (buying ? RealFeedPolicy.realFeedAsk1(quote.price, spreadBps)
+                            : RealFeedPolicy.realFeedBid1(quote.price, spreadBps));
+            PriceParams params = StockMarketConfig.priceParams();
+            return BookMath.weightedFill(params, top, prices, volumes, buying, quantity);
+        }
         if (MarketEngine.isV3()) {
             PriceParams params = StockMarketConfig.priceParams();
             return buying

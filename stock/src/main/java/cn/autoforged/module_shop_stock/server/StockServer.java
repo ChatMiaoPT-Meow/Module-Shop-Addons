@@ -4,8 +4,10 @@ import cn.autoforged.module_shop.api.ModuleShopApi;
 import cn.autoforged.module_shop.api.view.BalanceView;
 import cn.autoforged.module_shop_stock.StockMarketConfig;
 import cn.autoforged.module_shop_stock.data.StockMarketSavedData;
+import cn.autoforged.module_shop_stock.market.FeedStatus;
 import cn.autoforged.module_shop_stock.market.Order;
 import cn.autoforged.module_shop_stock.market.Position;
+import cn.autoforged.module_shop_stock.market.PriceSource;
 import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.market.StockDef;
 import cn.autoforged.module_shop_stock.network.StockMarketNetwork;
@@ -107,7 +109,10 @@ public final class StockServer {
         if ("limit".equals(tag.getString("kind"))) {
             TradeService.limit(player, data, def, quote, action, quantity, tag.getLong("price"), nonce);
         } else {
-            if (tag.getLong("expectedPrice") != quote.price) {
+            boolean realBlocked = def.isRealFeed()
+                    && (!StockMarketConfig.realFeedEnabled()
+                            || MarketEngine.liveFeedStatus(def, quote).blocksMarketOrder());
+            if (!realBlocked && tag.getLong("expectedPrice") != quote.price) {
                 reply(player, nonce, false, "msg.stock.price_changed");
                 sendSnapshot(player);
                 return;
@@ -129,6 +134,9 @@ public final class StockServer {
         out.putLong("minFee", StockMarketConfig.MIN_FEE.get());
         out.putLong("fund", data.fund);
         out.putInt("barSeconds", StockMarketConfig.BAR_SECONDS.get());
+        out.putBoolean("realFeedEnabled", StockMarketConfig.realFeedEnabled());
+        out.putInt("realFeedMinHoldSeconds", StockMarketConfig.realFeedMinHoldSeconds());
+        out.putInt("realFeedSpreadBps", StockMarketConfig.realFeedSpreadBps());
 
         BalanceView balance = ModuleShopApi.economy().balanceView(player.getUUID());
         String currency = ModuleShopApi.economy().currencyName();
@@ -259,6 +267,17 @@ public final class StockServer {
             item.putInt("holders", data.holderCount(def.symbol));
             item.putInt("orders", data.openOrdersOf(def.symbol).size());
             item.putLong("price", quote == null ? def.basePrice : quote.price);
+            item.putString("priceSource", (def.priceSource == null ? PriceSource.SIMULATED : def.priceSource).name());
+            item.putString("externalSymbol", def.externalSymbol == null ? "" : def.externalSymbol);
+            item.putDouble("priceScale", def.priceScale);
+            item.putString("providerOverride", def.providerOverride == null ? "auto" : def.providerOverride);
+            FeedStatus fs = quote == null || quote.feedStatus == null
+                    ? (def.isRealFeed() ? FeedStatus.STALE_PAUSED : FeedStatus.SIMULATED)
+                    : quote.feedStatus;
+            item.putString("feedStatus", fs.name());
+            item.putLong("lastFeedEpochSec", quote == null ? 0L : quote.lastFeedEpochSec);
+            item.putDouble("rawExternalPrice", quote == null ? 0.0D : quote.rawExternalPrice);
+            item.putString("feedProviderName", quote == null || quote.feedProviderName == null ? "" : quote.feedProviderName);
             stocks.add(item);
         }
         out.put("stocks", stocks);
@@ -323,6 +342,10 @@ public final class StockServer {
             item.putLong("depth", def.depth);
             item.putBoolean("enabled", def.enabled);
             item.putBoolean("halted", def.halted);
+            item.putString("priceSource", (def.priceSource == null ? PriceSource.SIMULATED : def.priceSource).name());
+            item.putString("externalSymbol", def.externalSymbol == null ? "" : def.externalSymbol);
+            item.putDouble("priceScale", def.priceScale);
+            item.putString("providerOverride", def.providerOverride == null ? "auto" : def.providerOverride);
             list.add(item);
         }
         return list;
@@ -341,11 +364,20 @@ public final class StockServer {
             item.putLongArray("bv", quote.bidVolumes);
             item.putLongArray("ap", quote.askPrices);
             item.putLongArray("av", quote.askVolumes);
-            if (!lean) {
+            if (!lean || def.isRealFeed()) {
                 item.putLong("prevClose", quote.prevClose);
                 item.putLong("dayOpen", quote.dayOpen);
                 item.putLong("dayHigh", quote.dayHigh);
                 item.putLong("dayLow", quote.dayLow);
+            }
+            if (def.isRealFeed()) {
+                FeedStatus fs = quote.feedStatus == null ? FeedStatus.STALE_PAUSED : quote.feedStatus;
+                item.putString("feedStatus", fs.name());
+                item.putLong("lastFeedEpochSec", quote.lastFeedEpochSec);
+                item.putDouble("rawExternalPrice", quote.rawExternalPrice);
+                item.putString("feedProviderName", quote.feedProviderName == null ? "" : quote.feedProviderName);
+            } else if (!lean) {
+                item.putString("feedStatus", FeedStatus.SIMULATED.name());
             }
             list.add(item);
         }
@@ -368,6 +400,12 @@ public final class StockServer {
             item.putLong("shortLocked", position.shortLocked);
             item.putLong("shortProceeds", position.shortProceeds);
             item.putLong("shortMargin", position.shortMargin);
+            if (position.lastLongOpenAt > 0L) {
+                item.putLong("lastLongOpenAt", position.lastLongOpenAt);
+            }
+            if (position.lastShortOpenAt > 0L) {
+                item.putLong("lastShortOpenAt", position.lastShortOpenAt);
+            }
             list.add(item);
         }
         return list;

@@ -152,10 +152,12 @@ public final class StockMarketPage implements AddonPage {
         }
         String message = StockMarketState.message().getString();
         boolean fresh = System.currentTimeMillis() - StockMarketState.messageAt() <= 12_000L;
+        StockMarketState.Def selDef = StockMarketState.selectedDef();
+        boolean selReal = selDef != null && selDef.isRealFeed();
         if (!message.isEmpty() && fresh) {
             int color = ShopTheme.adaptiveAccent(StockMarketState.messageError() ? ShopTheme.red() : ShopTheme.green());
             V2.medium(canvas, message, V2.FS_XS, color, rx, cy, rw, Text.Align.RIGHT);
-        } else if (!StockMarketState.enabled || !StockMarketState.session) {
+        } else if (!StockMarketState.enabled || (!StockMarketState.session && !selReal)) {
             V2.medium(canvas, Component.translatable(StockMarketState.enabled ? "gui.stock.hint_session"
                     : "gui.stock.hint_closed").getString(), V2.FS_XS, ShopTheme.adaptiveAccent(ShopTheme.gold()),
                     rx, cy, rw, Text.Align.RIGHT);

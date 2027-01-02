@@ -11,11 +11,13 @@ import cn.autoforged.module_shop.client.ui.widget.Motion;
 import cn.autoforged.module_shop.client.ui.widget.SkiaTextField;
 import cn.autoforged.module_shop_stock.client.ChartRenderer;
 import cn.autoforged.module_shop_stock.client.StockMarketState;
+import cn.autoforged.module_shop_stock.market.FeedStatus;
 import cn.autoforged.module_shop_stock.market.bars.BarPeriod;
 import io.github.humbleui.skija.Canvas;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import net.minecraft.network.chat.Component;
 
 /**
  * 行情页（UI v2）：左侧行业筛选 + 全部股票的列表 + 右侧详情栏（K 线、五档盘口、下单区）。
@@ -128,8 +130,8 @@ public final class QuoteView implements StockView {
         String needle = StockMarketState.query.trim().toLowerCase(Locale.ROOT);
         List<String> out = new ArrayList<>();
         for (StockMarketState.Def def : StockMarketState.defs()) {
-            if (!needle.isEmpty() && !(def.symbol + " " + def.label() + " " + def.sector).toLowerCase(Locale.ROOT)
-                    .contains(needle)) {
+            if (!needle.isEmpty() && !(def.symbol + " " + def.label() + " " + def.sector + " " + def.externalSymbol)
+                    .toLowerCase(Locale.ROOT).contains(needle)) {
                 continue;
             }
             if (!sector.isEmpty() && !sector.equals(def.sector)) {
@@ -285,6 +287,10 @@ public final class QuoteView implements StockView {
 
     @Override
     public String footHint() {
+        StockMarketState.Def sel = StockMarketState.selectedDef();
+        if (sel != null && sel.isRealFeed()) {
+            return tr("gui.stock.v2.real_disclaimer");
+        }
         return tr("gui.stock.v2.quote.hint");
     }
 
@@ -419,10 +425,13 @@ public final class QuoteView implements StockView {
                 float cw = pos[i][1];
                 switch (columns.get(i).id) {
                     case "code" -> V2.semibold(cv, symbol, V2.FS_S,
-                            !def.enabled ? ShopTheme.text3() : def.halted ? Ui.accent(ShopTheme.gold())
+                            !def.enabled ? ShopTheme.text3()
+                                    : def.halted ? Ui.accent(ShopTheme.gold())
+                                    : (def.isRealFeed() && q.feedStatus == FeedStatus.STALE_PAUSED)
+                                            ? Ui.accent(Ui.STALE_AMBER)
                                     : ShopTheme.text(),
                             cx, cy, cw, Text.Align.LEFT);
-                    case "name" -> drawNameCell(cv, def, symbol, selected, cx, cy, cw);
+                    case "name" -> drawNameCell(cv, def, q, symbol, selected, cx, cy, cw);
                     case "sector" -> V2.text(cv, def.sector, V2.FS_S, ShopTheme.text3(), cx, cy, cw, Text.Align.LEFT);
                     case "price" -> V2.semibold(cv, V2.money(q.price), V2.FS, trend, cx, cy, cw, Text.Align.RIGHT);
                     case "chg" -> V2.medium(cv, Ui.signed(chg), V2.FS_S, trend, cx, cy, cw, Text.Align.RIGHT);
@@ -446,13 +455,26 @@ public final class QuoteView implements StockView {
         });
     }
 
-    private static void drawNameCell(Canvas c, StockMarketState.Def def, String symbol, boolean selected, float x,
-            float cy, float w) {
+    private static void drawNameCell(Canvas c, StockMarketState.Def def, StockMarketState.Quote q, String symbol,
+            boolean selected, float x, float cy, float w) {
         int color = !def.enabled ? ShopTheme.text3() : ShopTheme.text();
-        float nw = selected ? V2.semibold(c, def.label(), V2.FS, color, x, cy, w, Text.Align.LEFT)
-                : V2.text(c, def.label(), V2.FS, color, x, cy, w, Text.Align.LEFT);
-        float cursor = x + nw + 4.0F;
+        boolean compactSrc = w < 96.0F;
+        float srcW = Ui.sourceTagWidth(def.priceSource, compactSrc);
+        float dotW = def.isRealFeed() ? 6.0F : 0.0F;
+        float nameMaxW = w >= srcW + dotW + 26.0F ? w - srcW - dotW - 3.5F : w;
+        float nw = selected ? V2.semibold(c, def.label(), V2.FS, color, x, cy, nameMaxW, Text.Align.LEFT)
+                : V2.text(c, def.label(), V2.FS, color, x, cy, nameMaxW, Text.Align.LEFT);
+        float cursor = x + nw + 3.5F;
         float end = x + w;
+        if (cursor + srcW <= end) {
+            cursor += Ui.sourceTag(c, def.priceSource, compactSrc, cursor, cy);
+        }
+        if (def.isRealFeed() && cursor + 5.0F <= end) {
+            FeedStatus st = !StockMarketState.realFeedEnabled ? FeedStatus.STALE_PAUSED : q.feedStatus;
+            Ui.healthDot(c, Ui.feedColor(st), st == FeedStatus.LIVE || st == FeedStatus.STALE_PAUSED,
+                    cursor + 1.5F, cy);
+            cursor += 6.0F;
+        }
         if (held(symbol)) {
             String tag = tr("gui.stock.v2.tag.held");
             if (cursor + V2.tagWidth(tag) <= end) {
@@ -489,11 +511,13 @@ public final class QuoteView implements StockView {
         float px = x + DETAIL_GAP;
         float pw = w - DETAIL_GAP * 2.0F;
         StockMarketState.Position pos = StockMarketState.position(def.symbol);
+        boolean realFeed = def.isRealFeed();
         boolean compact = h < 320.0F;
 
         float cy = y + 3.0F;
-        drawHeader(c, def, q, pos, px, cy, pw);
-        cy += 26.0F;
+        float headerH = realFeed ? 37.5F : 26.0F;
+        drawHeader(c, f, def, q, pos, px, cy, pw);
+        cy += headerH;
 
         if (w >= WIDE_DETAIL_W) {
             // 双栏：左侧统计 + K 线吃满高度，右侧盘口 + 下单
@@ -512,13 +536,15 @@ public final class QuoteView implements StockView {
             drawChartBlock(c, f, def, px, ly, lw, wideChartH);
             float bookHeight = 9.0F + 5 * BOOK_ROW + 3.0F;
             drawBook(c, f, q, sx, top, sideW);
-            drawForm(c, f, def, q, pos, sx, top + bookHeight + 4.0F, sideW, compact);
+            float formAvailH = bottom - (top + bookHeight + 4.0F);
+            boolean sideCompact = compact || formAvailH < (realFeed ? 112.0F : 102.0F);
+            drawForm(c, f, def, q, pos, sx, top + bookHeight + 4.0F, sideW, sideCompact);
             updateChart(def.symbol);
             return;
         }
 
         // 自上而下：统计格（高度够才画）、K 线（吃掉剩余高度）、盘口、下单区
-        float formH = compact ? 63.0F : 100.0F;
+        float formH = (compact ? 63.0F : 100.0F) + (realFeed ? 10.5F : 0.0F);
         float bookH = 9.0F + 5 * BOOK_ROW + 3.0F;
         float rest = y + h - 3.0F - formH - bookH - cy - CHIP_H - 4.0F;
         boolean stats = !compact && rest - 36.0F >= 70.0F;
@@ -538,7 +564,7 @@ public final class QuoteView implements StockView {
         updateChart(def.symbol);
     }
 
-    private void drawHeader(Canvas c, StockMarketState.Def def, StockMarketState.Quote q,
+    private void drawHeader(Canvas c, AddonFrame f, StockMarketState.Def def, StockMarketState.Quote q,
             StockMarketState.Position pos, float x, float y, float w) {
         long bps = q.changeBps();
         int trend = Ui.trend(bps);
@@ -551,27 +577,48 @@ public final class QuoteView implements StockView {
         }
         float ty = y + 19.0F;
         float cursor = x;
-        float limit = Math.max(x + 48.0F, x + w - 76.0F);
+        float limit = Math.max(x + 56.0F, x + w - 74.0F);
+        // 1. 来源徽章（模拟 / 实盘·股市 / 24H 加密）
+        boolean compactSrc = cursor + Ui.sourceTagWidth(def.priceSource, false) >= limit;
+        if (cursor + Ui.sourceTagWidth(def.priceSource, compactSrc) < limit) {
+            cursor += Ui.sourceTag(c, def.priceSource, compactSrc, cursor, ty);
+        }
+        // 2. 实时健康状态徽章或交易状态标签
+        if (def.halted) {
+            String status = tr("gui.stock.v2.tag.halt");
+            if (cursor + V2.tagWidth(status) < limit) {
+                cursor += V2.tag(c, status, ShopTheme.gold(), cursor, ty);
+            }
+        } else if (!def.enabled) {
+            String status = tr("gui.stock.v2.tag.delisted");
+            if (cursor + V2.tagWidth(status) < limit) {
+                cursor += V2.tag(c, status, ShopTheme.text3(), cursor, ty);
+            }
+        } else if (def.isRealFeed()) {
+            if (!StockMarketState.realFeedEnabled) {
+                String dis = tr("gui.stock.v2.feed.disabled");
+                if (cursor + Ui.statusPillWidth(dis) < limit) {
+                    cursor += Ui.statusPill(c, dis, ShopTheme.gold(), false, cursor, ty);
+                }
+            } else {
+                FeedStatus st = q.feedStatus != null ? q.feedStatus : FeedStatus.STALE_PAUSED;
+                boolean compactFeed = cursor + Ui.feedStatusPillWidth(st, false) >= limit;
+                if (cursor + Ui.feedStatusPillWidth(st, compactFeed) < limit) {
+                    cursor += Ui.feedStatusPill(c, st, compactFeed, cursor, ty);
+                }
+            }
+        } else {
+            String status = (StockMarketState.enabled && StockMarketState.session)
+                    ? tr("gui.stock.v2.tag.trading") : tr("gui.stock.v2.tag.closed");
+            int statusColor = (StockMarketState.enabled && StockMarketState.session)
+                    ? ShopTheme.accent() : ShopTheme.gold();
+            if (cursor + V2.tagWidth(status) < limit) {
+                cursor += V2.tag(c, status, statusColor, cursor, ty);
+            }
+        }
+        // 3. 行业与持仓标签（有余量时展示）
         if (!def.sector.isEmpty() && cursor + V2.tagWidth(def.sector) < limit) {
             cursor += V2.tag(c, def.sector, ShopTheme.text2(), cursor, ty);
-        }
-        String status;
-        int statusColor;
-        if (def.halted) {
-            status = tr("gui.stock.v2.tag.halt");
-            statusColor = ShopTheme.gold();
-        } else if (!def.enabled) {
-            status = tr("gui.stock.v2.tag.delisted");
-            statusColor = ShopTheme.text3();
-        } else if (StockMarketState.enabled && StockMarketState.session) {
-            status = tr("gui.stock.v2.tag.trading");
-            statusColor = ShopTheme.accent();
-        } else {
-            status = tr("gui.stock.v2.tag.closed");
-            statusColor = ShopTheme.gold();
-        }
-        if (cursor + V2.tagWidth(status) < limit) {
-            cursor += V2.tag(c, status, statusColor, cursor, ty);
         }
         if (!pos.isEmpty()) {
             String held = pos.quantity > 0L && pos.shortQuantity > 0L
@@ -584,6 +631,58 @@ public final class QuoteView implements StockView {
         }
         long chg = q.price - baseOf(q);
         V2.semibold(c, Ui.signed(chg) + "  " + Ui.pct(bps), V2.FS_S, trend, x + w - 70.0F, ty, 70.0F, Text.Align.RIGHT);
+
+        // 4. 实盘行情元信息微胶囊条：外部代码、原始实盘价与缩放比例、数据源与刷新新鲜度
+        if (def.isRealFeed()) {
+            float my = y + 26.5F;
+            float mh = 9.5F;
+            int tint = Ui.sourceColor(def.priceSource);
+            int barBg = ShopTheme.dark()
+                    ? Draw.alpha(tint, 0.11F)
+                    : Draw.alpha(Draw.lerp(0xFFFFFFFF, tint, 0.10F), 0.70F);
+            Draw.fill(c, x, my, w, mh, mh * 0.5F, barBg);
+
+            String ext = def.externalSymbol.isEmpty() ? def.symbol : def.externalSymbol;
+            String scaleStr = StockMarketState.formatScale(def.priceScale);
+            String rawStr = StockMarketState.formatExternalPrice(q.rawExternalPrice);
+            String meta = q.rawExternalPrice > 0.0D
+                    ? tr("gui.stock.v2.real.meta", rawStr, scaleStr)
+                    : tr("gui.stock.v2.real.meta_syncing", scaleStr);
+            String prov = q.feedProviderName == null ? "" : q.feedProviderName.trim();
+            String leftText = prov.isEmpty() ? ext + " · " + meta : ext + " · " + meta + " · " + prov;
+
+            String rightText = "";
+            int rightColor = ShopTheme.text3();
+            if (!StockMarketState.realFeedEnabled) {
+                rightText = tr("gui.stock.v2.feed.disabled");
+                rightColor = Ui.accent(ShopTheme.gold());
+            } else if (q.feedStatus == FeedStatus.STALE_PAUSED) {
+                rightText = tr("gui.stock.v2.feed.stale_paused");
+                rightColor = Ui.accent(Ui.STALE_AMBER);
+            } else if (q.lastFeedEpochSec > 0L) {
+                long ago = Math.max(0L, System.currentTimeMillis() / 1000L - q.lastFeedEpochSec);
+                rightText = tr("gui.stock.v2.real.updated_ago", ago);
+            }
+
+            float rightW = rightText.isEmpty() ? 0.0F : Math.min(w * 0.45F, V2.width(rightText, V2.FS_XS, ShopTheme.medium()) + 4.0F);
+            float cyMeta = my + mh * 0.5F;
+            V2.medium(c, leftText, V2.FS_XS, ShopTheme.text2(), x + 5.0F, cyMeta, Math.max(16.0F, w - rightW - 10.0F),
+                    Text.Align.LEFT);
+            if (!rightText.isEmpty()) {
+                V2.medium(c, rightText, V2.FS_XS, rightColor, x + w - rightW - 4.0F, cyMeta, rightW, Text.Align.RIGHT);
+            }
+            if (Ui.in(f.mouseX(), f.mouseY(), x, my, w, mh)) {
+                String feedText = !StockMarketState.realFeedEnabled
+                        ? tr("gui.stock.v2.feed.disabled")
+                        : Ui.feedLabel(q.feedStatus, false);
+                String tip = tr("gui.stock.v2.real.tip_detail", ext, rawStr, scaleStr,
+                        prov.isEmpty() ? def.providerOverride : prov, feedText);
+                if (StockMarketState.realFeedMinHoldSeconds > 0) {
+                    tip += tr("gui.stock.v2.real.tip_hold", StockMarketState.realFeedMinHoldSeconds);
+                }
+                f.host().textTooltip(Component.literal(tip));
+            }
+        }
     }
 
     private void drawStats(Canvas c, StockMarketState.Def def, StockMarketState.Quote q,
@@ -770,7 +869,7 @@ public final class QuoteView implements StockView {
         this.modeRects = V2.segmented(c, modes, StockMarketState.limitMode ? 1 : 0, x, cursor, null);
         float afterSeg = V2.segmentedRight(this.modeRects) + ShopTheme.CTRL_GAP;
         if (compact) {
-            placePrice(c, f, afterSeg, cursor, x + w - afterSeg);
+            placePrice(c, f, def, q, afterSeg, cursor, x + w - afterSeg);
         } else {
             V2.text(c, tr("gui.stock.v2.can_close", V2.money(pos.available()), V2.money(pos.availableShort())),
                     V2.FS_S, ShopTheme.text2(), afterSeg, cursor + V2.CTRL / 2.0F, x + w - afterSeg, Text.Align.RIGHT);
@@ -789,7 +888,7 @@ public final class QuoteView implements StockView {
 
         // 行 C：限价（非 compact）
         if (!compact) {
-            placePrice(c, f, x, cursor, w);
+            placePrice(c, f, def, q, x, cursor, w);
             cursor += V2.CTRL + gap;
         }
 
@@ -823,30 +922,57 @@ public final class QuoteView implements StockView {
             cursor += 26.0F + gap;
         }
 
-        // 四个方向全胶囊按钮
-        boolean tradable = StockMarketState.enabled && StockMarketState.session && !def.halted
-                && !StockMarketState.isPending();
+        // 四个方向全胶囊按钮（与服务端熔断 / 休市 / 防套利冷静期严格对齐，禁用时悬停提示明确原因）
+        StockMarketState.TradeGuard buyG = StockMarketState.sideGuard(def, q, pos, "buy", StockMarketState.limitMode);
+        StockMarketState.TradeGuard sellG = StockMarketState.sideGuard(def, q, pos, "sell", StockMarketState.limitMode);
+        StockMarketState.TradeGuard shortG = StockMarketState.sideGuard(def, q, pos, "short", StockMarketState.limitMode);
+        StockMarketState.TradeGuard coverG = StockMarketState.sideGuard(def, q, pos, "cover", StockMarketState.limitMode);
         float bh = compact ? V2.CTRL : 17.0F;
         float bg = 3.5F;
         float bw = (w - bg * 3.0F) / 4.0F;
-        Ui.tradeButton(c, this.hits, "buy", tr(StockMarketState.isPending() ? "gui.stock.pending"
-                : "gui.stock.buy_long"), ShopTheme.red(), true, tradable && def.enabled, x, cursor, bw, bh, mx, my);
-        Ui.tradeButton(c, this.hits, "sell", tr("gui.stock.sell_long"), ShopTheme.green(), false,
-                tradable && pos.available() > 0L, x + (bw + bg), cursor, bw, bh, mx, my);
-        Ui.tradeButton(c, this.hits, "short", tr("gui.stock.open_short"), ShopTheme.green(), true,
-                tradable && def.enabled, x + (bw + bg) * 2.0F, cursor, bw, bh, mx, my);
-        Ui.tradeButton(c, this.hits, "cover", tr("gui.stock.cover_short"), ShopTheme.red(), false,
-                tradable && pos.availableShort() > 0L, x + (bw + bg) * 3.0F, cursor, bw, bh, mx, my);
+        Ui.tradeButton(c, f.host(), this.hits, "buy", tr(StockMarketState.isPending() ? "gui.stock.pending"
+                : "gui.stock.buy_long"), ShopTheme.red(), true, buyG.allowed(), buyG.reasonText(),
+                x, cursor, bw, bh, mx, my);
+        Ui.tradeButton(c, f.host(), this.hits, "sell", tr("gui.stock.sell_long"), ShopTheme.green(), false,
+                sellG.allowed(), sellG.reasonText(), x + (bw + bg), cursor, bw, bh, mx, my);
+        Ui.tradeButton(c, f.host(), this.hits, "short", tr("gui.stock.open_short"), ShopTheme.green(), true,
+                shortG.allowed(), shortG.reasonText(), x + (bw + bg) * 2.0F, cursor, bw, bh, mx, my);
+        Ui.tradeButton(c, f.host(), this.hits, "cover", tr("gui.stock.cover_short"), ShopTheme.red(), false,
+                coverG.allowed(), coverG.reasonText(), x + (bw + bg) * 3.0F, cursor, bw, bh, mx, my);
+
+        if (def.isRealFeed()) {
+            float dy = cursor + bh + 5.5F;
+            String disc = tr("gui.stock.v2.real_disclaimer");
+            V2.text(c, disc, V2.FS_XS, ShopTheme.text3(), x, dy, w, Text.Align.LEFT);
+            if (Ui.in(mx, my, x, cursor + bh + 1.0F, w, 9.0F) && V2.width(disc, V2.FS_XS, false) > w) {
+                f.host().textTooltip(Component.literal(disc));
+            }
+        }
     }
 
-    private void placePrice(Canvas c, AddonFrame f, float x, float y, float w) {
+    private void placePrice(Canvas c, AddonFrame f, StockMarketState.Def def, StockMarketState.Quote q,
+            float x, float y, float w) {
         if (StockMarketState.limitMode) {
             this.price.bounds(x, y, Math.max(20.0F, w), V2.CTRL).visible(true).enabled(true);
             this.price.render(c, f.mouseX(), f.mouseY(), f.dtMs());
         } else {
             this.price.visible(false);
             V2.fieldBox(c, x, y, w, V2.CTRL, false);
-            V2.text(c, tr("gui.stock.v2.market_fill"), V2.FS_S, ShopTheme.text3(), x + 5.0F, y + V2.CTRL / 2.0F,
+            String label = tr("gui.stock.v2.market_fill");
+            int color = ShopTheme.text3();
+            if (def.isRealFeed()) {
+                if (!StockMarketState.realFeedEnabled) {
+                    label = tr("gui.stock.v2.feed.disabled");
+                    color = Ui.accent(ShopTheme.gold());
+                } else if (q.feedStatus == FeedStatus.STALE_PAUSED) {
+                    label = tr("gui.stock.v2.feed.stale_paused");
+                    color = Ui.accent(Ui.STALE_AMBER);
+                } else if (q.feedStatus == FeedStatus.MARKET_CLOSED) {
+                    label = tr("gui.stock.v2.real.closed_limit_ok");
+                    color = Ui.accent(ShopTheme.gold());
+                }
+            }
+            V2.text(c, label, V2.FS_S, color, x + 5.0F, y + V2.CTRL / 2.0F,
                     w - 10.0F, Text.Align.LEFT);
         }
     }

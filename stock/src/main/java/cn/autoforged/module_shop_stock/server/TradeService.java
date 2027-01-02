@@ -5,10 +5,12 @@ import cn.autoforged.module_shop.api.ApiResult;
 import cn.autoforged.module_shop.api.ModuleShopApi;
 import cn.autoforged.module_shop_stock.StockMarketConfig;
 import cn.autoforged.module_shop_stock.data.StockMarketSavedData;
+import cn.autoforged.module_shop_stock.market.FeedStatus;
 import cn.autoforged.module_shop_stock.market.Order;
 import cn.autoforged.module_shop_stock.market.Position;
 import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.market.StockDef;
+import cn.autoforged.module_shop_stock.market.feed.RealFeedPolicy;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,7 +31,7 @@ public final class TradeService {
 
     static void market(ServerPlayer player, StockMarketSavedData data, StockDef def, Quote quote,
             Order.Action action, long quantity, long nonce) {
-        if (!tradable(player, def, quote, nonce)) {
+        if (!tradable(player, def, quote, true, nonce)) {
             return;
         }
         if ((action == Order.Action.BUY || action == Order.Action.SHORT) && !def.enabled) {
@@ -45,8 +47,17 @@ public final class TradeService {
                     StockMarketConfig.MAX_TRADE_QUANTITY.get());
             return;
         }
+        if (action == Order.Action.SELL || action == Order.Action.COVER) {
+            Position existingPos = data.positionOrNull(player.getUUID(), def.symbol);
+            long cooldown = RealFeedPolicy.holdCooldownRemainingSeconds(def, existingPos, action,
+                    MarketEngine.nowMillis(), StockMarketConfig.realFeedMinHoldSeconds());
+            if (cooldown > 0L) {
+                StockServer.reply(player, nonce, false, "msg.stock.hold_cooldown", def.symbol, cooldown);
+                return;
+            }
+        }
         boolean buying = action == Order.Action.BUY || action == Order.Action.COVER;
-        long execPrice = MarketMakerEngine.bestExecutionPrice(quote, buying, quantity);
+        long execPrice = MarketMakerEngine.bestExecutionPrice(def, quote, buying, quantity);
         long total = safeMultiply(execPrice, quantity);
         if (total <= 0L) {
             StockServer.reply(player, nonce, false, "msg.stock.amount_overflow");
@@ -76,6 +87,7 @@ public final class TradeService {
         }
         position.quantity += quantity;
         position.cost = saturatedAdd(position.cost, need);
+        position.lastLongOpenAt = MarketEngine.nowMillis();
         data.fund += fee;
         quote.trade(price, quantity);
         MarketEngine.applyImpact(data, def, quote, quantity, true);
@@ -126,6 +138,7 @@ public final class TradeService {
         position.shortQuantity += quantity;
         position.shortProceeds = saturatedAdd(position.shortProceeds, total);
         position.shortMargin = saturatedAdd(position.shortMargin, total);
+        position.lastShortOpenAt = MarketEngine.nowMillis();
         data.fund += fee;
         quote.trade(price, quantity);
         MarketEngine.applyImpact(data, def, quote, quantity, false);
@@ -167,7 +180,7 @@ public final class TradeService {
 
     static void limit(ServerPlayer player, StockMarketSavedData data, StockDef def, Quote quote,
             Order.Action action, long quantity, long limitPrice, long nonce) {
-        if (!tradable(player, def, quote, nonce)) {
+        if (!tradable(player, def, quote, false, nonce)) {
             return;
         }
         if ((action == Order.Action.BUY || action == Order.Action.SHORT) && !def.enabled) {
@@ -182,6 +195,15 @@ public final class TradeService {
             StockServer.reply(player, nonce, false, "msg.stock.invalid_quantity",
                     StockMarketConfig.MAX_TRADE_QUANTITY.get());
             return;
+        }
+        if (action == Order.Action.SELL || action == Order.Action.COVER) {
+            Position existingPos = data.positionOrNull(player.getUUID(), def.symbol);
+            long cooldown = RealFeedPolicy.holdCooldownRemainingSeconds(def, existingPos, action,
+                    MarketEngine.nowMillis(), StockMarketConfig.realFeedMinHoldSeconds());
+            if (cooldown > 0L) {
+                StockServer.reply(player, nonce, false, "msg.stock.hold_cooldown", def.symbol, cooldown);
+                return;
+            }
         }
         long min = MarketEngine.lowerBound(def, quote);
         long max = MarketEngine.upperBound(def, quote);
@@ -261,8 +283,10 @@ public final class TradeService {
 
         data.addOrder(order);
         MarketMakerEngine.rebuildOrderBook(data, def, quote);
-        // 挂单后若价格已穿过做市商最优档位，立即触发撮合
-        matchSymbol(player.server, data, def, quote);
+        // 挂单后仅在标的当前可撮合时才立即触发撮合（休市排队限价单不立即成交）
+        if (MarketEngine.canMatch(def, quote)) {
+            matchSymbol(player.server, data, def, quote);
+        }
         data.revision++;
         data.markDirty();
         String msgKey = switch (action) {
@@ -312,21 +336,21 @@ public final class TradeService {
     // ------------------------------------------------------------------ 订单簿与做市商撮合
 
     static void matchAll(MinecraftServer server, StockMarketSavedData data) {
-        if (!MarketEngine.canMatch()) {
+        if (!StockMarketConfig.ENABLED.get()) {
             return;
         }
         for (StockDef def : data.defs().values()) {
-            if (!def.enabled || def.halted) {
-                continue;
-            }
             Quote quote = data.quote(def.symbol);
-            if (quote != null) {
+            if (MarketEngine.canMatch(def, quote)) {
                 matchSymbol(server, data, def, quote);
             }
         }
     }
 
     static void matchSymbol(MinecraftServer server, StockMarketSavedData data, StockDef def, Quote quote) {
+        if (!MarketEngine.canMatch(def, quote)) {
+            return;
+        }
         List<Order> open = data.openOrdersOf(def.symbol);
         if (open.isEmpty()) {
             return;
@@ -337,15 +361,34 @@ public final class TradeService {
             }
             return a.isBidOrder() ? Long.compare(b.price, a.price) : Long.compare(a.price, b.price);
         });
+        long nowMs = MarketEngine.nowMillis();
+        int minHoldSec = StockMarketConfig.realFeedMinHoldSeconds();
+        int realSpreadBps = StockMarketConfig.realFeedSpreadBps();
         for (Order order : open) {
             if (order.state != Order.State.OPEN) {
                 continue;
             }
+            if (def.isRealFeed() && (order.action == Order.Action.SELL || order.action == Order.Action.COVER)) {
+                Position ownerPos = data.positionOrNull(order.owner, def.symbol);
+                if (RealFeedPolicy.holdCooldownRemainingSeconds(def, ownerPos, order.action, nowMs, minHoldSec) > 0L) {
+                    continue;
+                }
+            }
             boolean bidSide = order.isBidOrder();
-            // 当买方限价 >= 现价（或卖一），或者卖方限价 <= 现价（或买一）时，与做市商盘口撮合成交
-            boolean crosses = bidSide ? order.price >= quote.price : order.price <= quote.price;
+            long matchPrice;
+            if (def.isRealFeed()) {
+                // 实盘限价单同样受防套利点差约束：买方需触及卖一，卖方需触及买一
+                matchPrice = bidSide
+                        ? (quote.askPrices[0] > 0L ? quote.askPrices[0]
+                                : RealFeedPolicy.realFeedAsk1(quote.price, realSpreadBps))
+                        : (quote.bidPrices[0] > 0L ? quote.bidPrices[0]
+                                : RealFeedPolicy.realFeedBid1(quote.price, realSpreadBps));
+            } else {
+                matchPrice = quote.price;
+            }
+            boolean crosses = bidSide ? order.price >= matchPrice : order.price <= matchPrice;
             if (crosses) {
-                fill(server, data, order, quote.price, def, quote);
+                fill(server, data, order, matchPrice, def, quote);
             }
         }
         MarketMakerEngine.rebuildOrderBook(data, def, quote);
@@ -389,6 +432,7 @@ public final class TradeService {
                 }
                 position.quantity += quantity;
                 position.cost = saturatedAdd(position.cost, actual);
+                position.lastLongOpenAt = MarketEngine.nowMillis();
             }
             case SELL -> {
                 quantity = Math.min(quantity, position.quantity);
@@ -430,6 +474,7 @@ public final class TradeService {
                 position.shortQuantity += quantity;
                 position.shortProceeds = saturatedAdd(position.shortProceeds, total);
                 position.shortMargin = saturatedAdd(position.shortMargin, margin);
+                position.lastShortOpenAt = MarketEngine.nowMillis();
             }
             case COVER -> {
                 quantity = Math.min(quantity, position.shortQuantity);
@@ -484,6 +529,10 @@ public final class TradeService {
                 if (quote == null) {
                     continue;
                 }
+                StockDef def = data.def(symbol);
+                if (def != null && def.isRealFeed() && MarketEngine.liveFeedStatus(def, quote) != FeedStatus.LIVE) {
+                    continue;
+                }
                 long avgEntry = Math.max(1L, pos.averageShortPrice());
                 long riseBps = (quote.price - avgEntry) * 10_000L / avgEntry;
                 if (riseBps >= liqBps) {
@@ -527,17 +576,33 @@ public final class TradeService {
         }
     }
 
-    private static boolean tradable(ServerPlayer player, StockDef def, Quote quote, long nonce) {
+    private static boolean tradable(ServerPlayer player, StockDef def, Quote quote, boolean marketOrder, long nonce) {
         if (!StockMarketConfig.ENABLED.get()) {
             StockServer.reply(player, nonce, false, "msg.stock.closed");
             return false;
         }
-        if (!MarketEngine.sessionOpen()) {
-            StockServer.reply(player, nonce, false, "msg.stock.session_closed");
-            return false;
-        }
         if (def.halted) {
             StockServer.reply(player, nonce, false, "msg.stock.halted");
+            return false;
+        }
+        if (def.isRealFeed()) {
+            if (!StockMarketConfig.realFeedEnabled()) {
+                StockServer.reply(player, nonce, false, "msg.stock.feed_disabled");
+                return false;
+            }
+            FeedStatus status = MarketEngine.liveFeedStatus(def, quote);
+            if (status.blocksLimitOrder()) {
+                StockServer.reply(player, nonce, false, "msg.stock.feed_stale_paused", def.symbol);
+                return false;
+            }
+            if (marketOrder && status.blocksMarketOrder()) {
+                StockServer.reply(player, nonce, false, "msg.stock.feed_market_closed", def.symbol);
+                return false;
+            }
+            return true;
+        }
+        if (!MarketEngine.sessionOpen()) {
+            StockServer.reply(player, nonce, false, "msg.stock.session_closed");
             return false;
         }
         return true;

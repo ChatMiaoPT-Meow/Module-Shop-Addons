@@ -3,7 +3,10 @@ package cn.autoforged.module_shop_stock.server;
 import cn.autoforged.module_shop_stock.StockMarket;
 import cn.autoforged.module_shop_stock.StockMarketConfig;
 import cn.autoforged.module_shop_stock.data.StockMarketSavedData;
+import cn.autoforged.module_shop_stock.market.PriceSource;
+import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.market.StockDef;
+import cn.autoforged.module_shop_stock.market.feed.FeedSymbolNormalizer;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -62,6 +65,7 @@ public final class StockSeeder {
         data.seedIfEmpty();
         Path path = FMLPaths.CONFIGDIR.get().resolve("module_shop_stock").resolve("stocks.json");
         if (!Files.isRegularFile(path)) {
+            startRealFeeds(data);
             return;
         }
         try {
@@ -91,9 +95,24 @@ public final class StockSeeder {
                 long depth = object.has("depth") || !object.has("float")
                         ? clampLong(object, "depth", 3_500L, 100L, 1_000_000L)
                         : Math.max(100L, clampLong(object, "float", 700_000L, 20_000L, 200_000_000L) / 200L);
+                PriceSource priceSource = PriceSource.parse(string(object, "priceSource", "SIMULATED"));
+                String externalSymbol = priceSource.isRealFeed()
+                        ? FeedSymbolNormalizer.normalize(priceSource, string(object, "externalSymbol", ""))
+                        : "";
+                if (priceSource.isRealFeed() && externalSymbol.isEmpty()) {
+                    LOG.warn("stocks.json：{} 的外部代码无效，已回退为 SIMULATED", symbol);
+                    priceSource = PriceSource.SIMULATED;
+                }
+                double priceScale = StockDef.sanitizeScale(clampDouble(object, "priceScale", 1.0D,
+                        StockDef.MIN_PRICE_SCALE, StockDef.MAX_PRICE_SCALE));
+                String providerOverride = string(object, "providerOverride", "auto").trim();
+                if (providerOverride.isEmpty()) {
+                    providerOverride = "auto";
+                }
                 StockDef existing = data.def(symbol);
                 if (existing == null) {
-                    data.putDef(new StockDef(symbol, name, null, sector, base, vol, depth));
+                    data.putDef(new StockDef(symbol, name, null, sector, base, vol, depth,
+                            priceSource, externalSymbol, priceScale, providerOverride));
                     added++;
                 } else {
                     existing.name = name.isEmpty() ? existing.name : name;
@@ -103,6 +122,16 @@ public final class StockSeeder {
                     existing.basePrice = base;
                     existing.volatility = vol;
                     existing.depth = depth;
+                    if (object.has("priceSource")) {
+                        existing.priceSource = priceSource;
+                        existing.externalSymbol = externalSymbol;
+                    }
+                    if (object.has("priceScale")) {
+                        existing.priceScale = priceScale;
+                    }
+                    if (object.has("providerOverride")) {
+                        existing.providerOverride = providerOverride;
+                    }
                     updated++;
                 }
             }
@@ -114,7 +143,23 @@ public final class StockSeeder {
         MarketEngine.recomputeIndex(data);
         data.revision++;
         data.markDirty();
+        startRealFeeds(data);
         LOG.info("股市就绪：{} 只股票，手续费 {} bps", data.defs().size(), StockMarketConfig.FEE_BPS.get());
+    }
+
+    private static void startRealFeeds(StockMarketSavedData data) {
+        LiveFeedService.syncTargets(data.defs().values());
+        boolean hasReal = false;
+        for (StockDef def : data.defs().values()) {
+            if (def.isRealFeed() && def.enabled) {
+                Quote quote = MarketEngine.quoteOf(data, def);
+                LiveFeedService.requestBackfillIfNeeded(def, quote);
+                hasReal = true;
+            }
+        }
+        if (hasReal) {
+            LiveFeedService.triggerImmediateRefresh(null);
+        }
     }
 
     private static String string(JsonObject object, String key, String fallback) {

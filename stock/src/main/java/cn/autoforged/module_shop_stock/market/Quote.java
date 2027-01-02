@@ -30,6 +30,15 @@ public final class Quote {
     /** v3：趋势（每小时对数漂移）。独立于旧 trend，回滚到 v2 时不会被当成 tick 级漂移。 */
     public double mu;
 
+    /** v2.6：实盘行情状态（虚拟盘恒为 SIMULATED）。 */
+    public FeedStatus feedStatus = FeedStatus.SIMULATED;
+    /** v2.6：最近一次成功获取外部实盘报价的 epoch 秒（虚拟盘或尚未拉取时为 0）。 */
+    public long lastFeedEpochSec;
+    /** v2.6：最近一次外部原始价格（换算 priceScale 之前的 USD/CNY/HKD 原价）。 */
+    public double rawExternalPrice;
+    /** v2.6：最近一次命中的数据源名称（如 Tencent / Yahoo / OKX / Gate / Binance）。 */
+    public String feedProviderName = "";
+
     /** 五档买盘（买1..买5 价格与挂单量，包含真实玩家限价单与做市商深度）。 */
     public final long[] bidPrices = new long[BOOK_LEVELS];
     public final long[] bidVolumes = new long[BOOK_LEVELS];

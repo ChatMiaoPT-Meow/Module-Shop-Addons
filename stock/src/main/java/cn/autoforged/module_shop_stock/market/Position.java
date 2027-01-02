@@ -24,6 +24,11 @@ public final class Position {
     /** 空仓质押保证金总额。 */
     public long shortMargin;
 
+    /** v2.6：最近一次多头开仓/加仓的 epoch 毫秒（用于实盘标的防套利最小持仓冷却）。 */
+    public long lastLongOpenAt;
+    /** v2.6：最近一次空头开仓/加仓的 epoch 毫秒（用于实盘标的防套利最小持仓冷却）。 */
+    public long lastShortOpenAt;
+
     public long available() {
         return Math.max(0L, this.quantity - this.locked);
     }

@@ -58,7 +58,8 @@ dependencies {
     if (new File(shopJar).isFile()) {
         localRuntime files(shopJar)
     }
-    // 价格模型 v3 的纯 Java 核心单测（不依赖 Minecraft 类）
+    // 价格模型 v3 与实盘解析器的纯 Java 核心单测（不依赖 Minecraft 类；gson 仅 test 作用域，主 JAR 零新增运行依赖）
+    testImplementation "com.google.code.gson:gson:2.10.1"
     testImplementation platform("org.junit:junit-bom:5.10.2")
     testImplementation "org.junit.jupiter:junit-jupiter"
     testRuntimeOnly "org.junit.platform:junit-platform-launcher"

@@ -206,7 +206,7 @@ public final class NewsEngine {
     private static void triggerAutoNews(MinecraftServer server, StockMarketSavedData data) {
         List<StockDef> candidates = new ArrayList<>();
         for (StockDef def : data.defs().values()) {
-            if (def.enabled && !def.halted) {
+            if (def.enabled && !def.halted && !def.isRealFeed()) {
                 candidates.add(def);
             }
         }
@@ -242,6 +242,9 @@ public final class NewsEngine {
 
     public static void applyNewsImpact(MinecraftServer server, StockMarketSavedData data, StockDef def,
             int percent, String text, String actor) {
+        if (def == null || def.isRealFeed()) {
+            return;
+        }
         Quote quote = MarketEngine.quoteOf(data, def);
         long prev = quote.price;
         double absPct = Math.abs(percent) / 100.0D;
