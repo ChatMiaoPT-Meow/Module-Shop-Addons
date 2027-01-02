@@ -36,7 +36,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class StockMarketNetwork {
     private static final Logger LOGGER = LoggerFactory.getLogger("module_shop_stock/network");
-    public static final String CHANNEL_VERSION = "3";
+    public static final String CHANNEL_VERSION = "4";
 
     private static final int CHUNK_SIZE = 512 * 1024;
     private static final long MAX_CLIENTBOUND_BYTES = 64L * 1024L * 1024L;

@@ -1,6 +1,9 @@
 package cn.autoforged.module_shop_stock.client;
 
 import cn.autoforged.module_shop.api.client.ShopModules;
+import cn.autoforged.module_shop_stock.market.FeedStatus;
+import cn.autoforged.module_shop_stock.market.PriceMath;
+import cn.autoforged.module_shop_stock.market.PriceSource;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphics;
@@ -49,16 +52,23 @@ public final class StockMarketFallbackScreen extends Screen {
 
         this.quantity = new EditBox(this.font, left, top + 126, 236, 18,
                 Component.translatable("gui.stock.quantity"));
-        this.quantity.setFilter(text -> text.chars().allMatch(Character::isDigit));
-        this.quantity.setMaxLength(7);
+        this.quantity.setFilter(text -> text.chars().allMatch(ch -> Character.isDigit(ch) || ch == '.')
+                && text.indexOf('.') == text.lastIndexOf('.'));
+        this.quantity.setMaxLength(12);
         this.quantity.setValue(StockMarketState.quantity);
         this.quantity.setResponder(text -> StockMarketState.quantity = text);
         addRenderableWidget(this.quantity);
 
         this.buy = addRenderableWidget(Button.builder(Component.translatable("gui.stock.buy"),
-                button -> StockMarketState.submit(true)).bounds(left, top + 148, 116, 20).build());
+                button -> {
+                    StockMarketState.byAmountMode = false;
+                    StockMarketState.submit(true);
+                }).bounds(left, top + 148, 116, 20).build());
         this.sell = addRenderableWidget(Button.builder(Component.translatable("gui.stock.sell"),
-                button -> StockMarketState.submit(false)).bounds(left + 120, top + 148, 116, 20).build());
+                button -> {
+                    StockMarketState.byAmountMode = false;
+                    StockMarketState.submit(false);
+                }).bounds(left + 120, top + 148, 116, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.stock.refresh"),
                 button -> StockMarketState.requestSnapshot()).bounds(left, top + 172, 116, 18).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.stock.back"),
@@ -93,23 +103,37 @@ public final class StockMarketFallbackScreen extends Screen {
 
         StockMarketState.Quote quote = StockMarketState.selectedQuote();
         StockMarketState.Def def = StockMarketState.selectedDef();
-        boolean pending = StockMarketState.isPending();
-        this.buy.active = StockMarketState.enabled && !pending && quote != null && def != null && def.enabled;
-        this.sell.active = StockMarketState.enabled && !pending && quote != null
-                && StockMarketState.position(StockMarketState.selected).available() > 0L;
+        StockMarketState.Position pos = def == null ? new StockMarketState.Position() : StockMarketState.position(def.symbol);
+        this.buy.active = def != null && quote != null
+                && StockMarketState.sideGuard(def, quote, pos, "buy", false).allowed();
+        this.sell.active = def != null && quote != null
+                && StockMarketState.sideGuard(def, quote, pos, "sell", false).allowed();
         if (def == null || quote == null) {
             graphics.drawCenteredString(this.font, Component.translatable("gui.stock.loading"),
                     center, top + 110, 0xFFC8C8C8);
             return;
         }
-        String price = def.label() + " · " + StockMarketState.number(quote.price) + " " + currency
+        String sourceTag = "";
+        if (def.isRealFeed()) {
+            String srcKey = def.priceSource == PriceSource.REAL_CRYPTO
+                    ? "gui.stock.v2.badge.real_crypto" : "gui.stock.v2.badge.real_stock";
+            String feedKey = switch (quote.feedStatus) {
+                case LIVE -> "gui.stock.v2.feed.live";
+                case MARKET_CLOSED -> "gui.stock.v2.feed.closed";
+                case STALE_PAUSED -> "gui.stock.v2.feed.stale_short";
+                default -> "gui.stock.v2.badge.sim";
+            };
+            sourceTag = "[" + Component.translatable(srcKey).getString()
+                    + "·" + Component.translatable(feedKey).getString() + "] ";
+        }
+        String price = sourceTag + def.label() + " · " + PriceMath.formatPrice(quote.price) + " " + currency
                 + " " + StockMarketState.percent(quote.changeBps());
         graphics.drawCenteredString(this.font, price, center, top + 110,
                 quote.changeBps() >= 0L ? 0xFFFF7777 : 0xFF77CC99);
-        StockMarketState.Position position = StockMarketState.position(quote.symbol);
+        StockMarketState.Position position = pos;
         graphics.drawCenteredString(this.font, Component.translatable("gui.stock.position_line",
-                StockMarketState.number(position.quantity),
-                StockMarketState.number(position.averageCost()),
+                PriceMath.formatQty(position.quantity),
+                PriceMath.formatPrice(position.averageCost()),
                 StockMarketState.number(StockMarketState.positionValue(quote.symbol)))
                 .getString(), center, top + 121, 0xFFC8C8C8);
         Component message = StockMarketState.message();

@@ -1,6 +1,7 @@
 package cn.autoforged.module_shop_stock;
 
 import cn.autoforged.module_shop_stock.network.StockMarketNetwork;
+import cn.autoforged.module_shop_stock.server.LiveFeedService;
 import cn.autoforged.module_shop_stock.server.MarketEngine;
 import cn.autoforged.module_shop_stock.server.NewsEngine;
 import cn.autoforged.module_shop_stock.server.StockSeeder;
@@ -39,6 +40,7 @@ public class StockMarketMod {
             }
         });
         MinecraftForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> {
+            LiveFeedService.reset();
             MarketEngine.reset();
             NewsEngine.reset();
             StockServer.clearSubscribers();

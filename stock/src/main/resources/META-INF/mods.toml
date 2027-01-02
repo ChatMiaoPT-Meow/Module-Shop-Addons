@@ -8,9 +8,9 @@ version="${mod_version}"
 displayName="Module-Shop Stock Market ${mod_version} for Forge ${minecraft_version}"
 authors="ChatMiaoPT-Meow"
 description='''
-模组商店附属：虚拟股市（Forge 1.20.1）。
-股票定义存在存档里，管理员可以在商店界面里直接发行新股、改名、调参、停牌、下架与强制清算；
-行情用 OHLCV 柱记录，界面提供 K 线、成交量、指数与自选；交易支持市价与限价委托、手续费与停牌。
+模组商店附属：全自动实盘股市与区块链加密行情（Forge 1.20.1，v3.0 即装即用 · 小数 K 线 · 碎股与按金额交易）。
+开箱内置 26 个全球热门 A股/港股/美股与 7×24 区块链加密标的，1:1 真实小数报价与真实成交量，
+支持 0.0001 碎股与按星币金额快捷下单、多周期高精度 K 线、五档小数盘口、多空双向委托、防套利熔断保护与输入代码一键接入。
 资金全部通过模组商店公共 EconomyApi 结算。
 '''
 

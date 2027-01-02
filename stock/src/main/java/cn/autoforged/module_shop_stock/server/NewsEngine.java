@@ -4,8 +4,11 @@ import cn.autoforged.module_shop.api.ModuleShopApi;
 import cn.autoforged.module_shop_stock.StockMarketConfig;
 import cn.autoforged.module_shop_stock.data.StockMarketSavedData;
 import cn.autoforged.module_shop_stock.market.AuditEntry;
+import cn.autoforged.module_shop_stock.market.FeedStatus;
+import cn.autoforged.module_shop_stock.market.PriceMath;
 import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.market.StockDef;
+import java.util.Locale;
 import cn.autoforged.module_shop_stock.market.model.NewsModel;
 import cn.autoforged.module_shop_stock.market.model.PriceModelV3;
 import cn.autoforged.module_shop_stock.market.model.PriceParams;
@@ -206,7 +209,7 @@ public final class NewsEngine {
     private static void triggerAutoNews(MinecraftServer server, StockMarketSavedData data) {
         List<StockDef> candidates = new ArrayList<>();
         for (StockDef def : data.defs().values()) {
-            if (def.enabled && !def.halted) {
+            if (def.enabled && !def.halted && !def.isRealFeed()) {
                 candidates.add(def);
             }
         }
@@ -242,6 +245,9 @@ public final class NewsEngine {
 
     public static void applyNewsImpact(MinecraftServer server, StockMarketSavedData data, StockDef def,
             int percent, String text, String actor) {
+        if (def == null || def.isRealFeed()) {
+            return;
+        }
         Quote quote = MarketEngine.quoteOf(data, def);
         long prev = quote.price;
         double absPct = Math.abs(percent) / 100.0D;
@@ -296,6 +302,86 @@ public final class NewsEngine {
                     def.logName(), signPct, text), false);
         }
         StockServer.afterAdminChange(server, data);
+    }
+
+    /**
+     * v3.0 实盘异动快讯检测：当日涨跌幅跨过 ±3% / ±5% / ±10% 关键档位时自动生成真实市场异动快讯，
+     * 取代虚拟假新闻；同一标的同日同档位不重复刷屏，且重启后 30 分钟内已播报过的不重复触发。
+     */
+    public static void checkRealMover(MinecraftServer server, StockMarketSavedData data, StockDef def, Quote quote) {
+        if (server == null || data == null || def == null || !def.isRealFeed() || !def.enabled || quote == null) {
+            return;
+        }
+        if (!StockMarketConfig.AUTO_NEWS_ENABLED.get() || quote.feedStatus != FeedStatus.LIVE) {
+            return;
+        }
+        if (quote.prevClose <= 0L || quote.price <= 0L) {
+            return;
+        }
+        double pct = (quote.price - quote.prevClose) * 100.0D / quote.prevClose;
+        int tier = moverTier(pct);
+        if (tier == 0) {
+            return;
+        }
+        int prevTier = quote.lastMoverTier;
+        boolean sameDir = prevTier != 0 && Integer.signum(prevTier) == Integer.signum(tier);
+        if (sameDir && Math.abs(tier) <= Math.abs(prevTier)) {
+            return;
+        }
+        quote.lastMoverTier = tier;
+        long nowMs = System.currentTimeMillis();
+        // 避免服务器刚重启时把已经涨跌过的标的重新刷屏一遍（同一标的 30 分钟内只触发一次同向低档）
+        if (prevTier == 0 && recentlyAnnounced(data, def.symbol, nowMs, 30 * 60_000L)) {
+            return;
+        }
+        int roundedPct = (int) Math.round(pct);
+        if (roundedPct == 0) {
+            roundedPct = tier;
+        }
+        String pctAbsStr = String.format(Locale.ROOT, "%.2f", Math.abs(pct));
+        String priceStr = PriceMath.formatPrice(quote.price);
+        String label = def.logName();
+        String headline = tier > 0
+                ? "【实盘异动】" + label + " 日内大涨 +" + pctAbsStr + "%，最新价 " + priceStr
+                : "【实盘异动】" + label + " 日内大跌 -" + pctAbsStr + "%，最新价 " + priceStr;
+        data.setLastNews(def.symbol, roundedPct, headline, nowMs);
+        LOG.info("[实盘异动] {} {}% -> {}", label, roundedPct, priceStr);
+
+        String key = tier > 0 ? "msg.stock.real_mover_up" : "msg.stock.real_mover_down";
+        String signedPctStr = formatSignedMoverPct(tier, pct);
+        Component msg = Component.translatable(key, label, signedPctStr, priceStr);
+        for (ServerPlayer online : server.getPlayerList().getPlayers()) {
+            online.displayClientMessage(msg, false);
+        }
+    }
+
+    static String formatSignedMoverPct(int tier, double pct) {
+        String pctAbsStr = String.format(Locale.ROOT, "%.2f", Math.abs(pct));
+        return (tier > 0 ? "+" : "-") + pctAbsStr + "%";
+    }
+
+    static int moverTier(double pct) {
+        double abs = Math.abs(pct);
+        int sign = pct >= 0.0D ? 1 : -1;
+        if (abs >= 10.0D) {
+            return sign * 10;
+        }
+        if (abs >= 5.0D) {
+            return sign * 5;
+        }
+        if (abs >= 3.0D) {
+            return sign * 3;
+        }
+        return 0;
+    }
+
+    private static boolean recentlyAnnounced(StockMarketSavedData data, String symbol, long nowMs, long windowMs) {
+        for (net.minecraft.nbt.CompoundTag item : data.newsFeed) {
+            if (symbol.equals(item.getString("symbol")) && nowMs - item.getLong("at") < windowMs) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Template pickTemplate(StockDef def) {

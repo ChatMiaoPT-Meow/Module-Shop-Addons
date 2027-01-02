@@ -3,7 +3,11 @@ package cn.autoforged.module_shop_stock.server;
 import cn.autoforged.module_shop_stock.StockMarket;
 import cn.autoforged.module_shop_stock.StockMarketConfig;
 import cn.autoforged.module_shop_stock.data.StockMarketSavedData;
+import cn.autoforged.module_shop_stock.market.PriceMath;
+import cn.autoforged.module_shop_stock.market.PriceSource;
+import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.market.StockDef;
+import cn.autoforged.module_shop_stock.market.feed.FeedSymbolNormalizer;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -46,16 +50,13 @@ public final class StockSeeder {
             if (StockMarketSavedData.FORMAT.equals(format)) {
                 return;
             }
-            // zip-2.2 存档升级到 2.3（价格模型 v3 + 波动率口径迁移）；更早的存档沿用 pre-2.2 备份
-            boolean from22 = StockMarketSavedData.FORMAT_2_2.equals(format);
-            Path backup = data.resolveSibling(from22
-                    ? "module_shop_stock.dat.pre-2.3.bak"
-                    : "module_shop_stock.dat.pre-2.2.bak");
+            // 任何 < zip-3.0 的旧档（zip-2.3 / zip-2.2 / 更早）均先备份为 module_shop_stock.dat.pre-3.0.bak
+            Path backup = data.resolveSibling("module_shop_stock.dat.pre-3.0.bak");
             if (Files.exists(backup)) {
                 return;
             }
             Files.copy(data, backup);
-            LOG.info("检测到旧版股市存档（format={}），已备份为 {}；加载时会把个股波动迁移到 2.3 的小时口径",
+            LOG.info("检测到旧版股市存档（format={}），已自动备份为 {}；加载时将无损升级至 3.0 定点小数/碎股格式",
                     format.isEmpty() ? "无" : format, backup.getFileName());
         } catch (IOException | RuntimeException e) {
             LOG.warn("备份旧股市存档失败：{}", e.getMessage());
@@ -67,6 +68,7 @@ public final class StockSeeder {
         data.seedIfEmpty();
         Path path = FMLPaths.CONFIGDIR.get().resolve("module_shop_stock").resolve("stocks.json");
         if (!Files.isRegularFile(path)) {
+            startRealFeeds(data);
             return;
         }
         try {
@@ -91,14 +93,30 @@ public final class StockSeeder {
                 }
                 String name = string(object, "name", symbol);
                 String sector = string(object, "sector", "");
-                long base = clampLong(object, "base", 100L, 1L, 1_000_000L);
+                double baseReal = clampDouble(object, "base", 100.0D, 0.0001D, 1_000_000_000.0D);
+                long base = PriceMath.fromDouble(baseReal);
                 double vol = clampDouble(object, "vol", 0.022D, 0.002D, 0.35D);
                 long depth = object.has("depth") || !object.has("float")
                         ? clampLong(object, "depth", 3_500L, 100L, 1_000_000L)
                         : Math.max(100L, clampLong(object, "float", 700_000L, 20_000L, 200_000_000L) / 200L);
+                PriceSource priceSource = PriceSource.parse(string(object, "priceSource", "SIMULATED"));
+                String externalSymbol = priceSource.isRealFeed()
+                        ? FeedSymbolNormalizer.normalize(priceSource, string(object, "externalSymbol", ""))
+                        : "";
+                if (priceSource.isRealFeed() && externalSymbol.isEmpty()) {
+                    LOG.warn("stocks.json：{} 的外部代码无效，已回退为 SIMULATED", symbol);
+                    priceSource = PriceSource.SIMULATED;
+                }
+                double priceScale = StockDef.sanitizeScale(clampDouble(object, "priceScale", 1.0D,
+                        StockDef.MIN_PRICE_SCALE, StockDef.MAX_PRICE_SCALE));
+                String providerOverride = string(object, "providerOverride", "auto").trim();
+                if (providerOverride.isEmpty()) {
+                    providerOverride = "auto";
+                }
                 StockDef existing = data.def(symbol);
                 if (existing == null) {
-                    data.putDef(new StockDef(symbol, name, null, sector, base, vol, depth));
+                    data.putDef(new StockDef(symbol, name, null, sector, base, vol, depth,
+                            priceSource, externalSymbol, priceScale, providerOverride));
                     added++;
                 } else {
                     existing.name = name.isEmpty() ? existing.name : name;
@@ -108,6 +126,16 @@ public final class StockSeeder {
                     existing.basePrice = base;
                     existing.volatility = vol;
                     existing.depth = depth;
+                    if (object.has("priceSource")) {
+                        existing.priceSource = priceSource;
+                        existing.externalSymbol = externalSymbol;
+                    }
+                    if (object.has("priceScale")) {
+                        existing.priceScale = priceScale;
+                    }
+                    if (object.has("providerOverride")) {
+                        existing.providerOverride = providerOverride;
+                    }
                     updated++;
                 }
             }
@@ -119,7 +147,23 @@ public final class StockSeeder {
         MarketEngine.recomputeIndex(data);
         data.revision++;
         data.markDirty();
+        startRealFeeds(data);
         LOG.info("股市就绪：{} 只股票，手续费 {} bps", data.defs().size(), StockMarketConfig.FEE_BPS.get());
+    }
+
+    private static void startRealFeeds(StockMarketSavedData data) {
+        LiveFeedService.syncTargets(data.defs().values());
+        boolean hasReal = false;
+        for (StockDef def : data.defs().values()) {
+            if (def.isRealFeed() && def.enabled) {
+                Quote quote = MarketEngine.quoteOf(data, def);
+                LiveFeedService.requestBackfillIfNeeded(def, quote);
+                hasReal = true;
+            }
+        }
+        if (hasReal) {
+            LiveFeedService.triggerImmediateRefresh(null);
+        }
     }
 
     private static String string(JsonObject object, String key, String fallback) {
