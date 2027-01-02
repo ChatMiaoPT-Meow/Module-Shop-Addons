@@ -3,6 +3,7 @@ package cn.autoforged.module_shop_stock.client;
 import cn.autoforged.module_shop.api.client.ShopTheme;
 import cn.autoforged.module_shop.client.ui.render.Draw;
 import cn.autoforged.module_shop.client.ui.render.Text;
+import cn.autoforged.module_shop_stock.market.PriceMath;
 import io.github.humbleui.skija.Canvas;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
@@ -10,11 +11,11 @@ import java.util.Locale;
 import net.minecraft.network.chat.Component;
 
 /**
- * K 线 + 均线（MA5 / MA10 / MA20，客户端按收盘价现算）+ 成交量 + 鼠标滚轮无级缩放与十字光标浮层。涨红跌绿。
- * 时间轴随周期切换：分钟/小时周期显示 HH:mm，日/周显示月-日（均按服务端时区）；风格化种子柱淡显并标「模拟」。
+ * 高精度小数 K 线（priceMicro = ×10,000）+ 均线（MA5 / MA10 / MA20）+ 实时成交量柱 + 鼠标滚轮无级缩放与十字光标浮层。
+ * 涨红跌绿；时间轴随周期切换，支持 0.3245 / 57.47 / 46,902.50 自适应小数刻度。
  */
 public final class ChartRenderer {
-    private static final float AXIS_W = 22.0F;
+    private static final float AXIS_MAX_W = 36.0F;
     private static final float VOLUME_H = 9.0F;
     private static final float TIME_H = 10.0F;
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm");
@@ -48,26 +49,32 @@ public final class ChartRenderer {
         int first = Math.max(0, end - visibleCapacity);
         int bars = Math.max(1, end - first);
 
-        long min = Long.MAX_VALUE;
-        long max = Long.MIN_VALUE;
+        long minRaw = Long.MAX_VALUE;
+        long maxRaw = Long.MIN_VALUE;
         long maxVolume = 0L;
         for (int i = first; i < end; i++) {
-            min = Math.min(min, al[i]);
-            max = Math.max(max, ah[i]);
+            minRaw = Math.min(minRaw, al[i]);
+            maxRaw = Math.max(maxRaw, ah[i]);
             maxVolume = Math.max(maxVolume, av[i]);
         }
-        if (max <= min) {
-            max = min + 1L;
+        if (maxRaw <= minRaw) {
+            long padFlat = Math.max(1L, Math.round(Math.max(1L, minRaw) * 0.002D));
+            minRaw = Math.max(1L, minRaw - padFlat);
+            maxRaw = maxRaw + padFlat;
         }
-        long span = Math.max(1L, max - min);
-        min = Math.max(1L, min - Math.max(1L, Math.round(span * 0.06D)));
-        max = max + Math.max(2L, Math.round(span * 0.36D));
+        double span = Math.max(1.0D, (double) (maxRaw - minRaw));
+        double min = Math.max(1.0D, minRaw - span * 0.08D);
+        double max = maxRaw + span * 0.34D;
 
-        // 刻度栏只留最长价格文字的宽度，其余全部给 K 线
-        float labelW = Math.max(Text.width(StockMarketState.number(max), ShopTheme.regular(), 6.5F),
-                Math.max(Text.width(StockMarketState.number(min), ShopTheme.regular(), 6.5F),
-                        Text.width(StockMarketState.number(ac[end - 1]), ShopTheme.regular(), 6.5F)));
-        float axisW = Math.min(AXIS_W, labelW + 5.0F);
+        String maxLabel = PriceMath.formatPrice(Math.round(max));
+        String minLabel = PriceMath.formatPrice(Math.round(min));
+        String lastText = PriceMath.formatPrice(ac[end - 1]);
+
+        // 刻度栏只留最长小数价格文字的宽度，其余全部给 K 线
+        float labelW = Math.max(Text.width(maxLabel, ShopTheme.regular(), 6.5F),
+                Math.max(Text.width(minLabel, ShopTheme.regular(), 6.5F),
+                        Text.width(lastText, ShopTheme.semibold(), 6.5F)));
+        float axisW = Math.min(AXIS_MAX_W, Math.max(22.0F, labelW + 6.0F));
         float plotW = w - axisW;
 
         float volumeBand = maxVolume > 0L ? VOLUME_H : 0.0F;
@@ -102,8 +109,8 @@ public final class ChartRenderer {
             float bodyH = Math.max(1.0F, Math.abs(yClose - yOpen));
             Draw.fill(canvas, cx - bodyW / 2.0F, bodyTop, bodyW, bodyH, 0.5F, color);
 
-            if (maxVolume > 0L) {
-                float barH = Math.max(0.8F, (float) av[i] / maxVolume * (VOLUME_H - 1.0F));
+            if (maxVolume > 0L && av[i] > 0L) {
+                float barH = Math.max(0.8F, (float) ((double) av[i] / (double) maxVolume * (VOLUME_H - 1.0F)));
                 Draw.fill(canvas, cx - bodyW / 2.0F, volumeTop + VOLUME_H - barH, bodyW, barH, 0.5F,
                         Draw.alpha(color, 0.45F));
             }
@@ -120,18 +127,17 @@ public final class ChartRenderer {
         float lastY = map(last, min, max, top, priceH);
         int lastColor = end >= 2 && last < ac[end - 2] ? ShopTheme.green() : ShopTheme.red();
         Draw.line(canvas, x, lastY, x + slot * (bars - 0.5F), lastY, 0.7F, Draw.alpha(lastColor, 0.45F));
-        String lastText = StockMarketState.number(last);
         int lastInk = ShopTheme.dark() ? 0xFF111827 : 0xFFFFFFFF;
         Draw.fill(canvas, x + plotW + 0.5F, lastY - 5.0F, axisW - 0.5F, 10.0F, 5.0F, ShopTheme.text());
         Text.drawLine(canvas, lastText, ShopTheme.semibold(), 6.5F, lastInk,
                 x + plotW + 0.5F, lastY, axisW - 0.5F, Text.Align.CENTER);
 
         if (lastY > top + 14.0F) {
-            Text.drawLine(canvas, StockMarketState.number(max), ShopTheme.regular(), 6.5F, ShopTheme.text3(),
+            Text.drawLine(canvas, maxLabel, ShopTheme.regular(), 6.5F, ShopTheme.text3(),
                     x + plotW, top + 4.0F, axisW, Text.Align.RIGHT);
         }
         if (lastY < top + priceH - 14.0F) {
-            Text.drawLine(canvas, StockMarketState.number(min), ShopTheme.regular(), 6.5F, ShopTheme.text3(),
+            Text.drawLine(canvas, minLabel, ShopTheme.regular(), 6.5F, ShopTheme.text3(),
                     x + plotW, top + priceH - 4.0F, axisW, Text.Align.RIGHT);
         }
 
@@ -173,7 +179,17 @@ public final class ChartRenderer {
             float my = Math.max(top, Math.min(top + priceH, (float) mouseY));
             Draw.line(canvas, x, my, x + plotW, my, 0.7F, Draw.alpha(ShopTheme.text2(), 0.45F));
 
-            String ohlc = Component.translatable("gui.stock.chart_ohlc", ah[bar], al[bar], ac[bar]).getString();
+            String ohlc = av[bar] > 0L
+                    ? Component.translatable("gui.stock.chart_ohlcv",
+                            PriceMath.formatPrice(ao[bar]),
+                            PriceMath.formatPrice(ah[bar]),
+                            PriceMath.formatPrice(al[bar]),
+                            PriceMath.formatPrice(ac[bar]),
+                            StockMarketState.formatVolume(av[bar])).getString()
+                    : Component.translatable("gui.stock.chart_ohlc",
+                            PriceMath.formatPrice(ah[bar]),
+                            PriceMath.formatPrice(al[bar]),
+                            PriceMath.formatPrice(ac[bar])).getString();
             int ohlcColor = ShopTheme.adaptiveAccent(ac[bar] >= ao[bar] ? ShopTheme.red() : ShopTheme.green());
             Text.drawLine(canvas, ohlc, ShopTheme.medium(), 6.5F, ohlcColor,
                     x + badgeW + 4.0F, top + 6.0F, plotW - badgeW - 5.0F, Text.Align.LEFT);
@@ -183,7 +199,7 @@ public final class ChartRenderer {
     }
 
     private static void drawMovingAverage(Canvas canvas, long[] closes, int first, int end, int period,
-            long min, long max, float x, float top, float priceH, float slot, int color) {
+            double min, double max, float x, float top, float priceH, float slot, int color) {
         if (end - first < 2) {
             return;
         }
@@ -191,15 +207,15 @@ public final class ChartRenderer {
         float prevY = Float.NaN;
         for (int i = first; i < end; i++) {
             int start = Math.max(0, i - period + 1);
-            long sum = 0L;
+            double sum = 0.0D;
             int cnt = i - start + 1;
             for (int k = start; k <= i; k++) {
                 sum += closes[k];
             }
-            float avg = (float) (sum / (double) cnt);
+            double avg = sum / cnt;
             int slotIndex = i - first;
             float cx = x + slot * slotIndex + slot / 2.0F;
-            float cy = map(Math.round(avg), min, max, top, priceH);
+            float cy = map(avg, min, max, top, priceH);
             if (!Float.isNaN(prevX)) {
                 Draw.line(canvas, prevX, prevY, cx, cy, 0.85F, color);
             }
@@ -208,8 +224,8 @@ public final class ChartRenderer {
         }
     }
 
-    private static float map(long value, long min, long max, float top, float height) {
-        double ratio = (value - min) / (double) Math.max(1L, max - min);
+    private static float map(double value, double min, double max, float top, float height) {
+        double ratio = (value - min) / Math.max(1.0D, max - min);
         return (float) (top + height - ratio * height);
     }
 

@@ -16,7 +16,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 public final class StockMarketNetwork {
-    public static final String CHANNEL_VERSION = "3";
+    public static final String CHANNEL_VERSION = "4";
 
     private StockMarketNetwork() {
     }

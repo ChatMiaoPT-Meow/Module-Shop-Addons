@@ -514,13 +514,12 @@ class PriceModelV3Test {
 
     @Test
     void builtinStocksAreInTheNewHourlyScale() {
-        assertEquals(24, StockMarket.SEED.size());
+        assertEquals(26, StockMarket.SEED.size());
+        assertEquals(24, StockMarket.LEGACY_SIMULATED_SYMBOLS.size());
         for (StockDef def : StockMarket.SEED) {
             between(def.symbol + " σ_hour", def.volatility, VolatilityMigration.MIN, VolatilityMigration.MAX);
+            assertTrue(def.isRealFeed(), def.symbol + " should be real feed in v3.0");
+            assertEquals(1.0D, def.priceScale, 1e-9D);
         }
-        double brckVol = StockMarket.SEED.stream().filter(d -> d.symbol.equals("BRCK")).findFirst().get().volatility;
-        double voidVol = StockMarket.SEED.stream().filter(d -> d.symbol.equals("VOID")).findFirst().get().volatility;
-        assertEquals(PriceModelSim.BRCK.sigma(), brckVol, 1e-9D);
-        assertEquals(PriceModelSim.VOID.sigma(), voidVol, 1e-9D);
     }
 }

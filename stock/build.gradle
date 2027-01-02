@@ -29,7 +29,10 @@ def shopVersion = project.module_shop_version.toString()
 def pick = { String key, String fallback -> (project.findProperty(key) ?: fallback).toString() }
 def shopRootProp = project.findProperty('module_shop_root')
 def shopLibs = shopRootProp ? new File(file(shopRootProp.toString()), 'build/libs') : file('libs')
-def shopApiJar = pick('module_shop_api_jar', new File(shopLibs, "module_shop-${shopVersion}-api.jar").path)
+def defaultApiName = new File(shopLibs, "module_shop-${shopVersion}-neoforge-${minecraft_version}-api.jar").isFile()
+        ? "module_shop-${shopVersion}-neoforge-${minecraft_version}-api.jar"
+        : "module_shop-${shopVersion}-api.jar"
+def shopApiJar = pick('module_shop_api_jar', new File(shopLibs, defaultApiName).path)
 def shopJar = pick('module_shop_jar', new File(shopLibs, "Module-Shop-${shopVersion}-for-NeoForge-${minecraft_version}.jar").path)
 
 tasks.named('compileJava').configure {
@@ -55,6 +58,7 @@ dependencies {
         localRuntime files(shopJar)
     }
     // 价格模型 v3 的纯 Java 核心单测（不依赖 Minecraft 类）
+    testImplementation "com.google.code.gson:gson:2.10.1"
     testImplementation platform("org.junit:junit-bom:5.10.2")
     testImplementation "org.junit.jupiter:junit-jupiter"
     testRuntimeOnly "org.junit.platform:junit-platform-launcher"
@@ -129,4 +133,7 @@ tasks.named('processResources', ProcessResources).configure {
 
 tasks.named('jar', Jar).configure {
     archiveFileName = "Module-Shop-Stock-${mod_version}-for-NeoForge-${minecraft_version}.jar"
+    if (file('LICENSE').isFile()) {
+        from(file('LICENSE')) { into 'META-INF' }
+    }
 }

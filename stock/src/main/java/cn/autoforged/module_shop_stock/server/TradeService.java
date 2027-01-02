@@ -5,10 +5,13 @@ import cn.autoforged.module_shop.api.ApiResult;
 import cn.autoforged.module_shop.api.ModuleShopApi;
 import cn.autoforged.module_shop_stock.StockMarketConfig;
 import cn.autoforged.module_shop_stock.data.StockMarketSavedData;
+import cn.autoforged.module_shop_stock.market.FeedStatus;
 import cn.autoforged.module_shop_stock.market.Order;
 import cn.autoforged.module_shop_stock.market.Position;
+import cn.autoforged.module_shop_stock.market.PriceMath;
 import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.market.StockDef;
+import cn.autoforged.module_shop_stock.market.feed.RealFeedPolicy;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,17 +22,18 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * 多空双向交易（买多 BUY / 平多 SELL / 卖空 SHORT / 平空 COVER）、做市商订单簿撮合、撤单与强平保护。
+ * v3.0 多空双向交易（买多 BUY / 平多 SELL / 卖空 SHORT / 平空 COVER）、碎股交易（{@code qtyMicro}）、
+ * 按金额下单（{@code amountCoins}）、严格向上/向下防刷币取整、做市商订单簿撮合、撤单与强平保护。
  */
 public final class TradeService {
     private TradeService() {
     }
 
-    // ------------------------------------------------------------------ 市价交易（含多单与空单）
+    // ------------------------------------------------------------------ 按金额下单（碎股友好入口）
 
-    static void market(ServerPlayer player, StockMarketSavedData data, StockDef def, Quote quote,
-            Order.Action action, long quantity, long nonce) {
-        if (!tradable(player, def, quote, nonce)) {
+    static void marketByAmount(ServerPlayer player, StockMarketSavedData data, StockDef def, Quote quote,
+            Order.Action action, long amountCoins, long nonce) {
+        if (!tradable(player, def, quote, true, nonce)) {
             return;
         }
         if ((action == Order.Action.BUY || action == Order.Action.SHORT) && !def.enabled) {
@@ -40,134 +44,312 @@ public final class TradeService {
             StockServer.reply(player, nonce, false, "msg.stock.short_disabled");
             return;
         }
-        if (quantity <= 0L || quantity > StockMarketConfig.MAX_TRADE_QUANTITY.get()) {
-            StockServer.reply(player, nonce, false, "msg.stock.invalid_quantity",
-                    StockMarketConfig.MAX_TRADE_QUANTITY.get());
+        if (amountCoins <= 0L) {
+            StockServer.reply(player, nonce, false, "msg.stock.invalid_amount");
             return;
         }
+        if (action == Order.Action.SELL || action == Order.Action.COVER) {
+            Position existingPos = data.positionOrNull(player.getUUID(), def.symbol);
+            long cooldown = RealFeedPolicy.holdCooldownRemainingSeconds(def, existingPos, action,
+                    MarketEngine.nowMillis(), StockMarketConfig.realFeedMinHoldSeconds());
+            if (cooldown > 0L) {
+                StockServer.reply(player, nonce, false, "msg.stock.hold_cooldown", def.symbol, cooldown);
+                return;
+            }
+        }
+
+        long maxTradeQty = StockMarketConfig.maxTradeQtyMicro();
+        int feeBps = StockMarketConfig.FEE_BPS.get();
+        long minFee = StockMarketConfig.MIN_FEE.get();
+        long qtyMicro;
+        switch (action) {
+            case BUY, SHORT -> {
+                boolean buying = action == Order.Action.BUY;
+                long estPrice = MarketMakerEngine.bestExecutionPrice(def, quote, buying, PriceMath.QTY_SCALE);
+                qtyMicro = Math.min(maxTradeQty, PriceMath.maxQtyForBudget(amountCoins, estPrice, feeBps, minFee));
+                if (qtyMicro > 0L) {
+                    // 计入大单跨档滑点做二次精确回算，保证点击「满仓」绝不因微小滑点报余额不足
+                    long execPrice = MarketMakerEngine.bestExecutionPrice(def, quote, buying, qtyMicro);
+                    long need = PriceMath.buyCoinsCeil(execPrice, qtyMicro);
+                    if (need <= 0L || need + StockMarketConfig.fee(need) > amountCoins) {
+                        qtyMicro = Math.min(maxTradeQty,
+                                PriceMath.maxQtyForBudget(amountCoins, execPrice, feeBps, minFee));
+                    }
+                }
+            }
+            case SELL -> {
+                Position pos = data.position(player.getUUID(), def.symbol);
+                if (pos.available() <= 0L) {
+                    StockServer.reply(player, nonce, false, "msg.stock.not_enough_stock", "0");
+                    return;
+                }
+                long bidPrice = MarketMakerEngine.bestExecutionPrice(def, quote, false, PriceMath.QTY_SCALE);
+                qtyMicro = Math.min(maxTradeQty, PriceMath.qtyForSellAmount(amountCoins, bidPrice, pos.available()));
+            }
+            case COVER -> {
+                Position pos = data.position(player.getUUID(), def.symbol);
+                if (pos.availableShort() <= 0L) {
+                    StockServer.reply(player, nonce, false, "msg.stock.not_enough_short", "0");
+                    return;
+                }
+                long askPrice = MarketMakerEngine.bestExecutionPrice(def, quote, true, PriceMath.QTY_SCALE);
+                qtyMicro = Math.min(maxTradeQty,
+                        PriceMath.qtyForSellAmount(amountCoins, askPrice, pos.availableShort()));
+            }
+            default -> qtyMicro = 0L;
+        }
+        if (qtyMicro <= 0L) {
+            StockServer.reply(player, nonce, false, "msg.stock.amount_too_small");
+            return;
+        }
+        market(player, data, def, quote, action, qtyMicro, nonce);
+    }
+
+    static void limitByAmount(ServerPlayer player, StockMarketSavedData data, StockDef def, Quote quote,
+            Order.Action action, long amountCoins, long limitPriceMicro, long nonce) {
+        if (!tradable(player, def, quote, false, nonce)) {
+            return;
+        }
+        if (amountCoins <= 0L) {
+            StockServer.reply(player, nonce, false, "msg.stock.invalid_amount");
+            return;
+        }
+        long min = MarketEngine.lowerBound(def, quote);
+        long max = MarketEngine.upperBound(def, quote);
+        long price = Math.max(min, Math.min(max, limitPriceMicro));
+        if (price <= 0L) {
+            StockServer.reply(player, nonce, false, "msg.stock.limit_invalid",
+                    PriceMath.formatPrice(min), PriceMath.formatPrice(max));
+            return;
+        }
+        long maxTradeQty = StockMarketConfig.maxTradeQtyMicro();
+        long qtyMicro = switch (action) {
+            case BUY, SHORT -> Math.min(maxTradeQty,
+                    PriceMath.maxQtyForBudget(amountCoins, price,
+                            StockMarketConfig.FEE_BPS.get(), StockMarketConfig.MIN_FEE.get()));
+            case SELL -> {
+                Position pos = data.position(player.getUUID(), def.symbol);
+                if (pos.available() <= 0L) {
+                    StockServer.reply(player, nonce, false, "msg.stock.not_enough_stock", "0");
+                    yield -1L;
+                }
+                yield Math.min(maxTradeQty, PriceMath.qtyForSellAmount(amountCoins, price, pos.available()));
+            }
+            case COVER -> {
+                Position pos = data.position(player.getUUID(), def.symbol);
+                if (pos.availableShort() <= 0L) {
+                    StockServer.reply(player, nonce, false, "msg.stock.not_enough_short", "0");
+                    yield -1L;
+                }
+                yield Math.min(maxTradeQty, PriceMath.qtyForSellAmount(amountCoins, price, pos.availableShort()));
+            }
+        };
+        if (qtyMicro < 0L) {
+            return;
+        }
+        if (qtyMicro == 0L) {
+            StockServer.reply(player, nonce, false, "msg.stock.amount_too_small");
+            return;
+        }
+        limit(player, data, def, quote, action, qtyMicro, price, nonce);
+    }
+
+    // ------------------------------------------------------------------ 市价交易（含碎股与多空）
+
+    static void market(ServerPlayer player, StockMarketSavedData data, StockDef def, Quote quote,
+            Order.Action action, long qtyMicro, long nonce) {
+        if (!tradable(player, def, quote, true, nonce)) {
+            return;
+        }
+        if ((action == Order.Action.BUY || action == Order.Action.SHORT) && !def.enabled) {
+            StockServer.reply(player, nonce, false, "msg.stock.delisted");
+            return;
+        }
+        if (action == Order.Action.SHORT && !StockMarketConfig.SHORT_ENABLED.get()) {
+            StockServer.reply(player, nonce, false, "msg.stock.short_disabled");
+            return;
+        }
+        long maxQty = StockMarketConfig.maxTradeQtyMicro();
+        if (qtyMicro <= 0L || qtyMicro > maxQty) {
+            StockServer.reply(player, nonce, false, "msg.stock.invalid_quantity", PriceMath.formatQty(maxQty));
+            return;
+        }
+        if (action == Order.Action.SELL || action == Order.Action.COVER) {
+            Position existingPos = data.positionOrNull(player.getUUID(), def.symbol);
+            long cooldown = RealFeedPolicy.holdCooldownRemainingSeconds(def, existingPos, action,
+                    MarketEngine.nowMillis(), StockMarketConfig.realFeedMinHoldSeconds());
+            if (cooldown > 0L) {
+                StockServer.reply(player, nonce, false, "msg.stock.hold_cooldown", def.symbol, cooldown);
+                return;
+            }
+        }
         boolean buying = action == Order.Action.BUY || action == Order.Action.COVER;
-        long execPrice = MarketMakerEngine.bestExecutionPrice(quote, buying, quantity);
-        long total = safeMultiply(execPrice, quantity);
+        long execPrice = MarketMakerEngine.bestExecutionPrice(def, quote, buying, qtyMicro);
+        switch (action) {
+            case BUY -> buyAtMarket(player, data, def, quote, qtyMicro, execPrice, nonce);
+            case SELL -> sellAtMarket(player, data, def, quote, qtyMicro, execPrice, nonce);
+            case SHORT -> shortAtMarket(player, data, def, quote, qtyMicro, execPrice, nonce);
+            case COVER -> coverAtMarket(player, data, def, quote, qtyMicro, execPrice, nonce);
+        }
+    }
+
+    private static void buyAtMarket(ServerPlayer player, StockMarketSavedData data, StockDef def, Quote quote,
+            long qtyMicro, long priceMicro, long nonce) {
+        long total = PriceMath.buyCoinsCeil(priceMicro, qtyMicro);
         if (total <= 0L) {
             StockServer.reply(player, nonce, false, "msg.stock.amount_overflow");
             return;
         }
         long fee = StockMarketConfig.fee(total);
-        switch (action) {
-            case BUY -> buyAtMarket(player, data, def, quote, quantity, execPrice, total, fee, nonce);
-            case SELL -> sellAtMarket(player, data, def, quote, quantity, execPrice, total, fee, nonce);
-            case SHORT -> shortAtMarket(player, data, def, quote, quantity, execPrice, total, fee, nonce);
-            case COVER -> coverAtMarket(player, data, def, quote, quantity, execPrice, total, fee, nonce);
-        }
-    }
-
-    private static void buyAtMarket(ServerPlayer player, StockMarketSavedData data, StockDef def, Quote quote,
-            long quantity, long price, long total, long fee, long nonce) {
         Position position = data.position(player.getUUID(), def.symbol);
-        long max = StockMarketConfig.MAX_POSITION.get();
-        if (position.quantity + quantity > max) {
-            StockServer.reply(player, nonce, false, "msg.stock.position_limit", max);
+        long maxPos = StockMarketConfig.maxPositionMicro();
+        if (position.quantity + qtyMicro > maxPos) {
+            StockServer.reply(player, nonce, false, "msg.stock.position_limit", PriceMath.formatQty(maxPos));
             return;
         }
-        long need = total + fee;
-        if (!debit(player.getUUID(), need, "股市买多 " + def.symbol + " ×" + quantity)) {
+        long need = saturatedAdd(total, fee);
+        String qtyStr = PriceMath.formatQty(qtyMicro);
+        if (!debit(player.getUUID(), need, "股市买多 " + def.symbol + " ×" + qtyStr)) {
             StockServer.reply(player, nonce, false, "msg.stock.insufficient_funds");
             return;
         }
-        position.quantity += quantity;
+        position.quantity += qtyMicro;
         position.cost = saturatedAdd(position.cost, need);
+        position.lastLongOpenAt = MarketEngine.nowMillis();
         data.fund += fee;
-        quote.trade(price, quantity);
-        MarketEngine.applyImpact(data, def, quote, quantity, true);
-        record(player.getUUID(), data, def.symbol, Order.Action.BUY, price, quantity, total, 0L, true, Order.State.FILLED);
+        quote.trade(priceMicro, barVolumeOf(qtyMicro));
+        MarketEngine.applyImpact(data, def, quote, qtyMicro, true);
+        record(player.getUUID(), data, def.symbol, Order.Action.BUY, priceMicro, qtyMicro, total, 0L,
+                true, Order.State.FILLED);
         data.revision++;
         data.markDirty();
-        StockServer.reply(player, nonce, true, "msg.stock.bought", def.symbol, quantity, need);
+        StockServer.reply(player, nonce, true, "msg.stock.bought", def.symbol, qtyStr, need);
     }
 
     private static void sellAtMarket(ServerPlayer player, StockMarketSavedData data, StockDef def, Quote quote,
-            long quantity, long price, long total, long fee, long nonce) {
+            long qtyMicro, long priceMicro, long nonce) {
         Position position = data.position(player.getUUID(), def.symbol);
-        if (position.available() < quantity) {
-            StockServer.reply(player, nonce, false, "msg.stock.not_enough_stock", position.available());
+        if (position.available() < qtyMicro) {
+            StockServer.reply(player, nonce, false, "msg.stock.not_enough_stock",
+                    PriceMath.formatQty(position.available()));
             return;
         }
-        long proceeds = Math.max(0L, total - fee);
-        if (!credit(player.getUUID(), proceeds, "股市平多 " + def.symbol + " ×" + quantity)) {
+        long gross = PriceMath.sellCoinsFloor(priceMicro, qtyMicro);
+        if (gross < 0L) {
+            StockServer.reply(player, nonce, false, "msg.stock.amount_overflow");
+            return;
+        }
+        long fee = StockMarketConfig.fee(gross);
+        long proceeds = gross - fee;
+        if (gross <= 0L || proceeds <= 0L) {
+            StockServer.reply(player, nonce, false, "msg.stock.payout_too_small");
+            return;
+        }
+        String qtyStr = PriceMath.formatQty(qtyMicro);
+        if (!credit(player.getUUID(), proceeds, "股市平多 " + def.symbol + " ×" + qtyStr)) {
             StockServer.reply(player, nonce, false, "msg.stock.delivery_failed");
             return;
         }
-        long costRemoved = proportional(position.cost, position.quantity, quantity);
-        position.quantity -= quantity;
+        long costRemoved = proportional(position.cost, position.quantity, qtyMicro);
+        position.quantity -= qtyMicro;
         position.cost = Math.max(0L, position.cost - costRemoved);
         data.fund += fee;
-        quote.trade(price, quantity);
-        MarketEngine.applyImpact(data, def, quote, quantity, false);
-        record(player.getUUID(), data, def.symbol, Order.Action.SELL, price, quantity, total, 0L, true, Order.State.FILLED);
+        quote.trade(priceMicro, barVolumeOf(qtyMicro));
+        MarketEngine.applyImpact(data, def, quote, qtyMicro, false);
+        record(player.getUUID(), data, def.symbol, Order.Action.SELL, priceMicro, qtyMicro, gross, 0L,
+                true, Order.State.FILLED);
         data.revision++;
         data.markDirty();
-        StockServer.reply(player, nonce, true, "msg.stock.sold", def.symbol, quantity, proceeds);
+        StockServer.reply(player, nonce, true, "msg.stock.sold", def.symbol, qtyStr, proceeds);
     }
 
-    /** 市价融券卖空（开空）：冻结 100% 市值保证金 + 手续费，记录开空卖出均价。 */
+    /** 市价融券卖空（开空）：保证金向上取整、开空名义卖出额向下取整，彻底杜绝碎股卖空平空套利。 */
     private static void shortAtMarket(ServerPlayer player, StockMarketSavedData data, StockDef def, Quote quote,
-            long quantity, long price, long total, long fee, long nonce) {
-        Position position = data.position(player.getUUID(), def.symbol);
-        long max = StockMarketConfig.MAX_POSITION.get();
-        if (position.shortQuantity + quantity > max) {
-            StockServer.reply(player, nonce, false, "msg.stock.position_limit", max);
+            long qtyMicro, long priceMicro, long nonce) {
+        long entryProceeds = PriceMath.sellCoinsFloor(priceMicro, qtyMicro);
+        if (entryProceeds < 0L) {
+            StockServer.reply(player, nonce, false, "msg.stock.amount_overflow");
             return;
         }
-        long needMargin = total + fee;
-        if (!debit(player.getUUID(), needMargin, "股市卖空保证金 " + def.symbol + " ×" + quantity)) {
+        if (entryProceeds <= 0L) {
+            StockServer.reply(player, nonce, false, "msg.stock.payout_too_small");
+            return;
+        }
+        long margin = PriceMath.buyCoinsCeil(priceMicro, qtyMicro);
+        if (margin <= 0L) {
+            StockServer.reply(player, nonce, false, "msg.stock.amount_overflow");
+            return;
+        }
+        long fee = StockMarketConfig.fee(margin);
+        Position position = data.position(player.getUUID(), def.symbol);
+        long maxPos = StockMarketConfig.maxPositionMicro();
+        if (position.shortQuantity + qtyMicro > maxPos) {
+            StockServer.reply(player, nonce, false, "msg.stock.position_limit", PriceMath.formatQty(maxPos));
+            return;
+        }
+        long needMargin = saturatedAdd(margin, fee);
+        String qtyStr = PriceMath.formatQty(qtyMicro);
+        if (!debit(player.getUUID(), needMargin, "股市卖空保证金 " + def.symbol + " ×" + qtyStr)) {
             StockServer.reply(player, nonce, false, "msg.stock.insufficient_funds");
             return;
         }
-        position.shortQuantity += quantity;
-        position.shortProceeds = saturatedAdd(position.shortProceeds, total);
-        position.shortMargin = saturatedAdd(position.shortMargin, total);
+        position.shortQuantity += qtyMicro;
+        position.shortProceeds = saturatedAdd(position.shortProceeds, entryProceeds);
+        position.shortMargin = saturatedAdd(position.shortMargin, margin);
+        position.lastShortOpenAt = MarketEngine.nowMillis();
         data.fund += fee;
-        quote.trade(price, quantity);
-        MarketEngine.applyImpact(data, def, quote, quantity, false);
-        record(player.getUUID(), data, def.symbol, Order.Action.SHORT, price, quantity, total, 0L, true, Order.State.FILLED);
+        quote.trade(priceMicro, barVolumeOf(qtyMicro));
+        MarketEngine.applyImpact(data, def, quote, qtyMicro, false);
+        record(player.getUUID(), data, def.symbol, Order.Action.SHORT, priceMicro, qtyMicro, entryProceeds, 0L,
+                true, Order.State.FILLED);
         data.revision++;
         data.markDirty();
-        StockServer.reply(player, nonce, true, "msg.stock.shorted", def.symbol, quantity, price);
+        StockServer.reply(player, nonce, true, "msg.stock.shorted", def.symbol, qtyStr,
+                PriceMath.formatPrice(priceMicro));
     }
 
-    /** 市价买回平空（平空）：释放对应比例的保证金 + (开空卖出额 - 平仓买回额) - 手续费。 */
+    /** 市价买回平空（平空）：平仓买回成本向上取整，返还按比例释放保证金 + (开空卖出额 - 平仓成本) - 手续费。 */
     private static void coverAtMarket(ServerPlayer player, StockMarketSavedData data, StockDef def, Quote quote,
-            long quantity, long price, long total, long fee, long nonce) {
+            long qtyMicro, long priceMicro, long nonce) {
         Position position = data.position(player.getUUID(), def.symbol);
-        if (position.availableShort() < quantity) {
-            StockServer.reply(player, nonce, false, "msg.stock.not_enough_short", position.availableShort());
+        if (position.availableShort() < qtyMicro) {
+            StockServer.reply(player, nonce, false, "msg.stock.not_enough_short",
+                    PriceMath.formatQty(position.availableShort()));
             return;
         }
-        long entryProceeds = proportional(position.shortProceeds, position.shortQuantity, quantity);
-        long marginReleased = proportional(position.shortMargin, position.shortQuantity, quantity);
-        long pnl = entryProceeds - total;
+        long coverCost = PriceMath.buyCoinsCeil(priceMicro, qtyMicro);
+        if (coverCost <= 0L) {
+            StockServer.reply(player, nonce, false, "msg.stock.amount_overflow");
+            return;
+        }
+        long fee = StockMarketConfig.fee(coverCost);
+        long entryProceeds = proportional(position.shortProceeds, position.shortQuantity, qtyMicro);
+        long marginReleased = proportional(position.shortMargin, position.shortQuantity, qtyMicro);
+        long pnl = entryProceeds - coverCost;
         long payout = Math.max(0L, marginReleased + pnl - fee);
-        if (!credit(player.getUUID(), payout, "股市平空结算 " + def.symbol + " ×" + quantity)) {
+        String qtyStr = PriceMath.formatQty(qtyMicro);
+        if (!credit(player.getUUID(), payout, "股市平空结算 " + def.symbol + " ×" + qtyStr)) {
             StockServer.reply(player, nonce, false, "msg.stock.delivery_failed");
             return;
         }
-        position.shortQuantity -= quantity;
+        position.shortQuantity -= qtyMicro;
         position.shortProceeds = Math.max(0L, position.shortProceeds - entryProceeds);
         position.shortMargin = Math.max(0L, position.shortMargin - marginReleased);
         data.fund += fee;
-        quote.trade(price, quantity);
-        MarketEngine.applyImpact(data, def, quote, quantity, true);
-        record(player.getUUID(), data, def.symbol, Order.Action.COVER, price, quantity, total, 0L, true, Order.State.FILLED);
+        quote.trade(priceMicro, barVolumeOf(qtyMicro));
+        MarketEngine.applyImpact(data, def, quote, qtyMicro, true);
+        record(player.getUUID(), data, def.symbol, Order.Action.COVER, priceMicro, qtyMicro, coverCost, 0L,
+                true, Order.State.FILLED);
         data.revision++;
         data.markDirty();
-        StockServer.reply(player, nonce, true, "msg.stock.covered", def.symbol, quantity, payout);
+        StockServer.reply(player, nonce, true, "msg.stock.covered", def.symbol, qtyStr, payout);
     }
 
-    // ------------------------------------------------------------------ 限价委托（支持买多/平多/卖空/平空）
+    // ------------------------------------------------------------------ 限价委托（支持碎股与多空）
 
     static void limit(ServerPlayer player, StockMarketSavedData data, StockDef def, Quote quote,
-            Order.Action action, long quantity, long limitPrice, long nonce) {
-        if (!tradable(player, def, quote, nonce)) {
+            Order.Action action, long qtyMicro, long limitPriceMicro, long nonce) {
+        if (!tradable(player, def, quote, false, nonce)) {
             return;
         }
         if ((action == Order.Action.BUY || action == Order.Action.SHORT) && !def.enabled) {
@@ -178,16 +360,26 @@ public final class TradeService {
             StockServer.reply(player, nonce, false, "msg.stock.short_disabled");
             return;
         }
-        if (quantity <= 0L || quantity > StockMarketConfig.MAX_TRADE_QUANTITY.get()) {
-            StockServer.reply(player, nonce, false, "msg.stock.invalid_quantity",
-                    StockMarketConfig.MAX_TRADE_QUANTITY.get());
+        long maxQty = StockMarketConfig.maxTradeQtyMicro();
+        if (qtyMicro <= 0L || qtyMicro > maxQty) {
+            StockServer.reply(player, nonce, false, "msg.stock.invalid_quantity", PriceMath.formatQty(maxQty));
             return;
+        }
+        if (action == Order.Action.SELL || action == Order.Action.COVER) {
+            Position existingPos = data.positionOrNull(player.getUUID(), def.symbol);
+            long cooldown = RealFeedPolicy.holdCooldownRemainingSeconds(def, existingPos, action,
+                    MarketEngine.nowMillis(), StockMarketConfig.realFeedMinHoldSeconds());
+            if (cooldown > 0L) {
+                StockServer.reply(player, nonce, false, "msg.stock.hold_cooldown", def.symbol, cooldown);
+                return;
+            }
         }
         long min = MarketEngine.lowerBound(def, quote);
         long max = MarketEngine.upperBound(def, quote);
-        long price = Math.max(min, Math.min(max, limitPrice));
+        long price = Math.max(min, Math.min(max, limitPriceMicro));
         if (price <= 0L) {
-            StockServer.reply(player, nonce, false, "msg.stock.limit_invalid", min, max);
+            StockServer.reply(player, nonce, false, "msg.stock.limit_invalid",
+                    PriceMath.formatPrice(min), PriceMath.formatPrice(max));
             return;
         }
         if (data.openOrders(player.getUUID()).size() >= StockMarketConfig.MAX_OPEN_ORDERS.get()) {
@@ -195,10 +387,18 @@ public final class TradeService {
                     StockMarketConfig.MAX_OPEN_ORDERS.get());
             return;
         }
-        long total = safeMultiply(price, quantity);
-        if (total <= 0L) {
+        long buyTotal = PriceMath.buyCoinsCeil(price, qtyMicro);
+        if (buyTotal <= 0L) {
             StockServer.reply(player, nonce, false, "msg.stock.amount_overflow");
             return;
+        }
+        if (action == Order.Action.SELL || action == Order.Action.SHORT) {
+            long floorVal = PriceMath.sellCoinsFloor(price, qtyMicro);
+            long sellNet = floorVal - StockMarketConfig.fee(floorVal);
+            if (floorVal <= 0L || (action == Order.Action.SELL && sellNet <= 0L)) {
+                StockServer.reply(player, nonce, false, "msg.stock.payout_too_small");
+                return;
+            }
         }
 
         Order order = new Order();
@@ -206,63 +406,66 @@ public final class TradeService {
         order.owner = player.getUUID();
         order.symbol = def.symbol;
         order.action = action;
-        order.buy = action.equals(Order.Action.BUY) || action.equals(Order.Action.COVER);
+        order.buy = action == Order.Action.BUY || action == Order.Action.COVER;
         order.price = price;
-        order.quantity = quantity;
+        order.quantity = qtyMicro;
         order.createdAt = MarketEngine.nowMillis();
         order.expireAt = order.createdAt + StockMarketConfig.ORDER_TTL_MINUTES.get() * 60_000L;
         order.state = Order.State.OPEN;
 
         Position position = data.position(player.getUUID(), def.symbol);
+        long maxPos = StockMarketConfig.maxPositionMicro();
+        String qtyStr = PriceMath.formatQty(qtyMicro);
         switch (action) {
             case BUY -> {
-                if (position.quantity + quantity > StockMarketConfig.MAX_POSITION.get()) {
-                    StockServer.reply(player, nonce, false, "msg.stock.position_limit",
-                            StockMarketConfig.MAX_POSITION.get());
+                if (position.quantity + qtyMicro > maxPos) {
+                    StockServer.reply(player, nonce, false, "msg.stock.position_limit", PriceMath.formatQty(maxPos));
                     return;
                 }
-                long need = total + StockMarketConfig.fee(total);
-                if (!debit(player.getUUID(), need, "股市限价买多冻结 " + def.symbol + " ×" + quantity)) {
+                long need = saturatedAdd(buyTotal, StockMarketConfig.fee(buyTotal));
+                if (!debit(player.getUUID(), need, "股市限价买多冻结 " + def.symbol + " ×" + qtyStr)) {
                     StockServer.reply(player, nonce, false, "msg.stock.insufficient_funds");
                     return;
                 }
                 order.escrow = need;
             }
             case SELL -> {
-                if (position.available() < quantity) {
-                    StockServer.reply(player, nonce, false, "msg.stock.not_enough_stock", position.available());
+                if (position.available() < qtyMicro) {
+                    StockServer.reply(player, nonce, false, "msg.stock.not_enough_stock",
+                            PriceMath.formatQty(position.available()));
                     return;
                 }
-                position.locked += quantity;
-                order.escrow = quantity;
+                position.locked += qtyMicro;
+                order.escrow = qtyMicro;
             }
             case SHORT -> {
-                if (position.shortQuantity + quantity > StockMarketConfig.MAX_POSITION.get()) {
-                    StockServer.reply(player, nonce, false, "msg.stock.position_limit",
-                            StockMarketConfig.MAX_POSITION.get());
+                if (position.shortQuantity + qtyMicro > maxPos) {
+                    StockServer.reply(player, nonce, false, "msg.stock.position_limit", PriceMath.formatQty(maxPos));
                     return;
                 }
-                long need = total + StockMarketConfig.fee(total);
-                if (!debit(player.getUUID(), need, "股市限价卖空保证金 " + def.symbol + " ×" + quantity)) {
+                long need = saturatedAdd(buyTotal, StockMarketConfig.fee(buyTotal));
+                if (!debit(player.getUUID(), need, "股市限价卖空保证金 " + def.symbol + " ×" + qtyStr)) {
                     StockServer.reply(player, nonce, false, "msg.stock.insufficient_funds");
                     return;
                 }
                 order.escrow = need;
             }
             case COVER -> {
-                if (position.availableShort() < quantity) {
-                    StockServer.reply(player, nonce, false, "msg.stock.not_enough_short", position.availableShort());
+                if (position.availableShort() < qtyMicro) {
+                    StockServer.reply(player, nonce, false, "msg.stock.not_enough_short",
+                            PriceMath.formatQty(position.availableShort()));
                     return;
                 }
-                position.shortLocked += quantity;
-                order.escrow = quantity;
+                position.shortLocked += qtyMicro;
+                order.escrow = qtyMicro;
             }
         }
 
         data.addOrder(order);
         MarketMakerEngine.rebuildOrderBook(data, def, quote);
-        // 挂单后若价格已穿过做市商最优档位，立即触发撮合
-        matchSymbol(player.level().getServer(), data, def, quote);
+        if (MarketEngine.canMatch(def, quote)) {
+            matchSymbol(player.level().getServer(), data, def, quote);
+        }
         data.revision++;
         data.markDirty();
         String msgKey = switch (action) {
@@ -271,7 +474,7 @@ public final class TradeService {
             case SHORT -> "msg.stock.limit_short";
             case COVER -> "msg.stock.limit_cover";
         };
-        StockServer.reply(player, nonce, true, msgKey, def.symbol, quantity, price);
+        StockServer.reply(player, nonce, true, msgKey, def.symbol, qtyStr, PriceMath.formatPrice(price));
     }
 
     static void cancel(ServerPlayer player, StockMarketSavedData data, long orderId, long nonce) {
@@ -293,7 +496,7 @@ public final class TradeService {
         }
         data.revision++;
         data.markDirty();
-        StockServer.reply(player, nonce, true, "msg.stock.order_cancelled", order.symbol, rem);
+        StockServer.reply(player, nonce, true, "msg.stock.order_cancelled", order.symbol, PriceMath.formatQty(rem));
     }
 
     static void release(StockMarketSavedData data, Order order, Order.State state) {
@@ -312,21 +515,21 @@ public final class TradeService {
     // ------------------------------------------------------------------ 订单簿与做市商撮合
 
     static void matchAll(MinecraftServer server, StockMarketSavedData data) {
-        if (!MarketEngine.canMatch()) {
+        if (!StockMarketConfig.ENABLED.get()) {
             return;
         }
         for (StockDef def : data.defs().values()) {
-            if (!def.enabled || def.halted) {
-                continue;
-            }
             Quote quote = data.quote(def.symbol);
-            if (quote != null) {
+            if (MarketEngine.canMatch(def, quote)) {
                 matchSymbol(server, data, def, quote);
             }
         }
     }
 
     static void matchSymbol(MinecraftServer server, StockMarketSavedData data, StockDef def, Quote quote) {
+        if (!MarketEngine.canMatch(def, quote)) {
+            return;
+        }
         List<Order> open = data.openOrdersOf(def.symbol);
         if (open.isEmpty()) {
             return;
@@ -337,47 +540,66 @@ public final class TradeService {
             }
             return a.isBidOrder() ? Long.compare(b.price, a.price) : Long.compare(a.price, b.price);
         });
+        long nowMs = MarketEngine.nowMillis();
+        int minHoldSec = StockMarketConfig.realFeedMinHoldSeconds();
+        int realSpreadBps = StockMarketConfig.realFeedSpreadBps();
         for (Order order : open) {
             if (order.state != Order.State.OPEN) {
                 continue;
             }
+            if (def.isRealFeed() && (order.action == Order.Action.SELL || order.action == Order.Action.COVER)) {
+                Position ownerPos = data.positionOrNull(order.owner, def.symbol);
+                if (RealFeedPolicy.holdCooldownRemainingSeconds(def, ownerPos, order.action, nowMs, minHoldSec) > 0L) {
+                    continue;
+                }
+            }
             boolean bidSide = order.isBidOrder();
-            // 当买方限价 >= 现价（或卖一），或者卖方限价 <= 现价（或买一）时，与做市商盘口撮合成交
-            boolean crosses = bidSide ? order.price >= quote.price : order.price <= quote.price;
+            long matchPrice;
+            if (def.isRealFeed()) {
+                matchPrice = bidSide
+                        ? (quote.askPrices[0] > 0L ? quote.askPrices[0]
+                                : RealFeedPolicy.realFeedAsk1(quote.price, realSpreadBps))
+                        : (quote.bidPrices[0] > 0L ? quote.bidPrices[0]
+                                : RealFeedPolicy.realFeedBid1(quote.price, realSpreadBps));
+            } else {
+                matchPrice = quote.price;
+            }
+            boolean crosses = bidSide ? order.price >= matchPrice : order.price <= matchPrice;
             if (crosses) {
-                fill(server, data, order, quote.price, def, quote);
+                fill(server, data, order, matchPrice, def, quote);
             }
         }
         MarketMakerEngine.rebuildOrderBook(data, def, quote);
     }
 
-    private static void fill(MinecraftServer server, StockMarketSavedData data, Order order, long price,
+    private static void fill(MinecraftServer server, StockMarketSavedData data, Order order, long priceMicro,
             StockDef def, Quote quote) {
-        long quantity = order.remaining();
-        if (quantity <= 0L) {
+        long qtyMicro = order.remaining();
+        if (qtyMicro <= 0L) {
             order.state = Order.State.FILLED;
             return;
         }
         Position position = data.position(order.owner, order.symbol);
-        long total = safeMultiply(price, quantity);
-        if (total <= 0L) {
-            return;
-        }
-        long fee = StockMarketConfig.fee(total);
+        long maxPos = StockMarketConfig.maxPositionMicro();
+        long fee;
+        long totalCoins;
 
         switch (order.action) {
             case BUY -> {
-                long room = StockMarketConfig.MAX_POSITION.get() - position.quantity;
+                long room = maxPos - position.quantity;
                 if (room <= 0L) {
                     release(data, order, Order.State.CANCELLED);
                     notify(server, order.owner, Component.translatable("msg.stock.order_cancelled_limit"));
                     return;
                 }
-                quantity = Math.min(quantity, room);
-                total = safeMultiply(price, quantity);
-                fee = StockMarketConfig.fee(total);
-                long escrowPart = order.escrow * quantity / Math.max(1L, order.remaining());
-                long actual = total + fee;
+                qtyMicro = Math.min(qtyMicro, room);
+                totalCoins = PriceMath.buyCoinsCeil(priceMicro, qtyMicro);
+                if (totalCoins <= 0L) {
+                    return;
+                }
+                fee = StockMarketConfig.fee(totalCoins);
+                long escrowPart = proportional(order.escrow, Math.max(1L, order.remaining()), qtyMicro);
+                long actual = saturatedAdd(totalCoins, fee);
                 if (escrowPart < actual && !debit(order.owner, actual - escrowPart, "股市买多补扣 " + order.symbol)) {
                     release(data, order, Order.State.CANCELLED);
                     notify(server, order.owner, Component.translatable("msg.stock.order_cancelled_limit"));
@@ -387,36 +609,46 @@ public final class TradeService {
                 if (escrowPart > actual) {
                     credit(order.owner, escrowPart - actual, "股市买多差额退回 " + order.symbol);
                 }
-                position.quantity += quantity;
+                position.quantity += qtyMicro;
                 position.cost = saturatedAdd(position.cost, actual);
+                position.lastLongOpenAt = MarketEngine.nowMillis();
             }
             case SELL -> {
-                quantity = Math.min(quantity, position.quantity);
-                if (quantity <= 0L) {
+                qtyMicro = Math.min(qtyMicro, position.quantity);
+                if (qtyMicro <= 0L) {
                     release(data, order, Order.State.CANCELLED);
                     return;
                 }
-                total = safeMultiply(price, quantity);
-                fee = StockMarketConfig.fee(total);
-                long costRemoved = proportional(position.cost, position.quantity, quantity);
-                position.quantity = Math.max(0L, position.quantity - quantity);
-                position.locked = Math.max(0L, position.locked - quantity);
+                totalCoins = PriceMath.sellCoinsFloor(priceMicro, qtyMicro);
+                fee = StockMarketConfig.fee(totalCoins);
+                long proceeds = totalCoins - fee;
+                if (totalCoins <= 0L || proceeds <= 0L) {
+                    return;
+                }
+                long costRemoved = proportional(position.cost, position.quantity, qtyMicro);
+                position.quantity = Math.max(0L, position.quantity - qtyMicro);
+                position.locked = Math.max(0L, position.locked - qtyMicro);
                 position.cost = Math.max(0L, position.cost - costRemoved);
-                order.escrow = Math.max(0L, order.escrow - quantity);
-                long proceeds = Math.max(0L, total - fee);
-                credit(order.owner, proceeds, "股市限价平多成交 " + order.symbol + " ×" + quantity);
+                order.escrow = Math.max(0L, order.escrow - qtyMicro);
+                credit(order.owner, proceeds,
+                        "股市限价平多成交 " + order.symbol + " ×" + PriceMath.formatQty(qtyMicro));
             }
             case SHORT -> {
-                long room = StockMarketConfig.MAX_POSITION.get() - position.shortQuantity;
+                long room = maxPos - position.shortQuantity;
                 if (room <= 0L) {
                     release(data, order, Order.State.CANCELLED);
                     return;
                 }
-                quantity = Math.min(quantity, room);
-                total = safeMultiply(price, quantity);
-                fee = StockMarketConfig.fee(total);
-                long escrowPart = order.escrow * quantity / Math.max(1L, order.remaining());
-                long need = total + fee;
+                qtyMicro = Math.min(qtyMicro, room);
+                long entryProceeds = PriceMath.sellCoinsFloor(priceMicro, qtyMicro);
+                long margin = PriceMath.buyCoinsCeil(priceMicro, qtyMicro);
+                if (entryProceeds <= 0L || margin <= 0L) {
+                    return;
+                }
+                totalCoins = entryProceeds;
+                fee = StockMarketConfig.fee(margin);
+                long escrowPart = proportional(order.escrow, Math.max(1L, order.remaining()), qtyMicro);
+                long need = saturatedAdd(margin, fee);
                 if (escrowPart < need && !debit(order.owner, need - escrowPart, "股市卖空补足保证金 " + order.symbol)) {
                     release(data, order, Order.State.CANCELLED);
                     notify(server, order.owner, Component.translatable("msg.stock.order_cancelled_limit"));
@@ -426,43 +658,51 @@ public final class TradeService {
                 if (escrowPart > need) {
                     credit(order.owner, escrowPart - need, "股市卖空保证金差额退回 " + order.symbol);
                 }
-                long margin = total;
-                position.shortQuantity += quantity;
-                position.shortProceeds = saturatedAdd(position.shortProceeds, total);
+                position.shortQuantity += qtyMicro;
+                position.shortProceeds = saturatedAdd(position.shortProceeds, entryProceeds);
                 position.shortMargin = saturatedAdd(position.shortMargin, margin);
+                position.lastShortOpenAt = MarketEngine.nowMillis();
             }
             case COVER -> {
-                quantity = Math.min(quantity, position.shortQuantity);
-                if (quantity <= 0L) {
+                qtyMicro = Math.min(qtyMicro, position.shortQuantity);
+                if (qtyMicro <= 0L) {
                     release(data, order, Order.State.CANCELLED);
                     return;
                 }
-                total = safeMultiply(price, quantity);
-                fee = StockMarketConfig.fee(total);
-                long entryProceeds = proportional(position.shortProceeds, position.shortQuantity, quantity);
-                long marginReleased = proportional(position.shortMargin, position.shortQuantity, quantity);
-                long pnl = entryProceeds - total;
+                totalCoins = PriceMath.buyCoinsCeil(priceMicro, qtyMicro);
+                if (totalCoins <= 0L) {
+                    return;
+                }
+                fee = StockMarketConfig.fee(totalCoins);
+                long entryProceeds = proportional(position.shortProceeds, position.shortQuantity, qtyMicro);
+                long marginReleased = proportional(position.shortMargin, position.shortQuantity, qtyMicro);
+                long pnl = entryProceeds - totalCoins;
                 long payout = Math.max(0L, marginReleased + pnl - fee);
-                position.shortQuantity = Math.max(0L, position.shortQuantity - quantity);
-                position.shortLocked = Math.max(0L, position.shortLocked - quantity);
+                position.shortQuantity = Math.max(0L, position.shortQuantity - qtyMicro);
+                position.shortLocked = Math.max(0L, position.shortLocked - qtyMicro);
                 position.shortProceeds = Math.max(0L, position.shortProceeds - entryProceeds);
                 position.shortMargin = Math.max(0L, position.shortMargin - marginReleased);
-                order.escrow = Math.max(0L, order.escrow - quantity);
-                credit(order.owner, payout, "股市限价平空结算 " + order.symbol + " ×" + quantity);
+                order.escrow = Math.max(0L, order.escrow - qtyMicro);
+                credit(order.owner, payout,
+                        "股市限价平空结算 " + order.symbol + " ×" + PriceMath.formatQty(qtyMicro));
+            }
+            default -> {
+                return;
             }
         }
 
         data.fund += fee;
-        order.filled += quantity;
-        order.traded += total;
+        order.filled += qtyMicro;
+        order.traded = saturatedAdd(order.traded, totalCoins);
+        order.execPrice = priceMicro;
         order.state = order.filled >= order.quantity ? Order.State.FILLED : Order.State.OPEN;
-        quote.trade(price, quantity);
-        MarketEngine.applyImpact(data, def, quote, quantity, order.isBidOrder());
+        quote.trade(priceMicro, barVolumeOf(qtyMicro));
+        MarketEngine.applyImpact(data, def, quote, qtyMicro, order.isBidOrder());
         data.revision++;
         data.markDirty();
 
         notify(server, order.owner, Component.translatable("msg.stock.order_filled",
-                order.symbol, quantity, total));
+                order.symbol, PriceMath.formatQty(qtyMicro), totalCoins));
         ServerPlayer online = server.getPlayerList().getPlayer(order.owner);
         if (online != null) {
             StockServer.sendSnapshot(online);
@@ -484,11 +724,18 @@ public final class TradeService {
                 if (quote == null) {
                     continue;
                 }
+                StockDef def = data.def(symbol);
+                if (def != null && def.isRealFeed() && MarketEngine.liveFeedStatus(def, quote) != FeedStatus.LIVE) {
+                    continue;
+                }
                 long avgEntry = Math.max(1L, pos.averageShortPrice());
-                long riseBps = (quote.price - avgEntry) * 10_000L / avgEntry;
+                long riseBps = BigInteger.valueOf(quote.price - avgEntry)
+                        .multiply(BigInteger.valueOf(10_000L))
+                        .divide(BigInteger.valueOf(avgEntry))
+                        .longValue();
                 if (riseBps >= liqBps) {
                     long qty = pos.shortQuantity;
-                    long coverCost = safeMultiply(quote.price, qty);
+                    long coverCost = Math.max(1L, PriceMath.buyCoinsCeil(quote.price, qty));
                     long fee = StockMarketConfig.fee(coverCost);
                     long pnl = pos.shortProceeds - coverCost;
                     long remain = Math.max(0L, pos.shortMargin + pnl - fee);
@@ -500,7 +747,7 @@ public final class TradeService {
                         credit(owner, remain, "股市空单强平退回保证金 " + symbol);
                     }
                     notify(server, owner, Component.translatable("msg.stock.short_liquidated",
-                            symbol, qty, remain));
+                            symbol, PriceMath.formatQty(qty), remain));
                     ServerPlayer online = server.getPlayerList().getPlayer(owner);
                     if (online != null) {
                         StockServer.sendSnapshot(online);
@@ -527,39 +774,60 @@ public final class TradeService {
         }
     }
 
-    private static boolean tradable(ServerPlayer player, StockDef def, Quote quote, long nonce) {
+    private static boolean tradable(ServerPlayer player, StockDef def, Quote quote, boolean marketOrder, long nonce) {
         if (!StockMarketConfig.ENABLED.get()) {
             StockServer.reply(player, nonce, false, "msg.stock.closed");
-            return false;
-        }
-        if (!MarketEngine.sessionOpen()) {
-            StockServer.reply(player, nonce, false, "msg.stock.session_closed");
             return false;
         }
         if (def.halted) {
             StockServer.reply(player, nonce, false, "msg.stock.halted");
             return false;
         }
+        if (def.isRealFeed()) {
+            if (!StockMarketConfig.realFeedEnabled()) {
+                StockServer.reply(player, nonce, false, "msg.stock.feed_disabled");
+                return false;
+            }
+            FeedStatus status = MarketEngine.liveFeedStatus(def, quote);
+            if (status.blocksLimitOrder()) {
+                StockServer.reply(player, nonce, false, "msg.stock.feed_stale_paused", def.symbol);
+                return false;
+            }
+            if (marketOrder && status.blocksMarketOrder()) {
+                StockServer.reply(player, nonce, false, "msg.stock.feed_market_closed", def.symbol);
+                return false;
+            }
+            return true;
+        }
+        if (!MarketEngine.sessionOpen()) {
+            StockServer.reply(player, nonce, false, "msg.stock.session_closed");
+            return false;
+        }
         return true;
     }
 
-    static void record(UUID owner, StockMarketSavedData data, String symbol, Order.Action action, long price,
-            long quantity, long total, long escrow, boolean market, Order.State state) {
+    static void record(UUID owner, StockMarketSavedData data, String symbol, Order.Action action, long priceMicro,
+            long qtyMicro, long totalCoins, long escrow, boolean market, Order.State state) {
         Order order = new Order();
         order.id = data.allocateOrderId();
         order.owner = owner;
         order.symbol = symbol;
         order.action = action;
-        order.buy = action.equals(Order.Action.BUY) || action.equals(Order.Action.COVER);
-        order.price = price;
-        order.quantity = quantity;
-        order.filled = state == Order.State.FILLED ? quantity : 0L;
-        order.traded = total;
+        order.buy = action == Order.Action.BUY || action == Order.Action.COVER;
+        order.price = priceMicro;
+        order.execPrice = state == Order.State.FILLED ? priceMicro : 0L;
+        order.quantity = qtyMicro;
+        order.filled = state == Order.State.FILLED ? qtyMicro : 0L;
+        order.traded = totalCoins;
         order.escrow = escrow;
         order.createdAt = MarketEngine.nowMillis();
         order.market = market;
         order.state = state;
         data.addOrder(order);
+    }
+
+    private static long barVolumeOf(long qtyMicro) {
+        return Math.max(1L, (qtyMicro + PriceMath.QTY_SCALE / 2L) / PriceMath.QTY_SCALE);
     }
 
     static long proportional(long totalAmount, long totalQuantity, long partQuantity) {
@@ -579,7 +847,6 @@ public final class TradeService {
         if (tryCredit(target, amount, reason)) {
             return true;
         }
-        // 经济与邮件都失败：记入待补发，下个 tick 重试，不让金币凭空消失。
         MinecraftServer server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
         if (server != null) {
             StockMarketSavedData.get(server).addPendingPayout(target, amount);
@@ -588,7 +855,6 @@ public final class TradeService {
         return false;
     }
 
-    /** 重试待补发；单个玩家失败不影响其他人。 */
     static void retryPendingPayouts(StockMarketSavedData data) {
         if (data.pendingPayouts().isEmpty()) {
             return;

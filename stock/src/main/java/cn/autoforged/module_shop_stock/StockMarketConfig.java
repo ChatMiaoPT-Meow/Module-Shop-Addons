@@ -1,5 +1,6 @@
 package cn.autoforged.module_shop_stock;
 
+import cn.autoforged.module_shop_stock.market.PriceMath;
 import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.market.bars.BarPeriod;
 import cn.autoforged.module_shop_stock.market.model.PriceParams;
@@ -74,6 +75,16 @@ public final class StockMarketConfig {
     public static final ModConfigSpec.DoubleValue PM_SESSION_MID_DAMP;
     public static final ModConfigSpec.IntValue PM_AUTO_NEWS_MAX_IMPACT;
     public static final ModConfigSpec.BooleanValue PM_SESSION_PROFILE_ENABLED;
+
+    // ---- real_feed：现实世界股市 + 区块链加密实盘数据源（v2.6）----
+    public static final ModConfigSpec.BooleanValue REAL_FEED_ENABLED;
+    public static final ModConfigSpec.IntValue REAL_FEED_POLL_SECONDS;
+    public static final ModConfigSpec.IntValue REAL_FEED_TIMEOUT_MS;
+    public static final ModConfigSpec.IntValue REAL_FEED_MAX_FAILURES;
+    public static final ModConfigSpec.ConfigValue<String> REAL_FEED_HTTP_PROXY;
+    public static final ModConfigSpec.ConfigValue<String> REAL_FEED_RELAY_BASE_URL;
+    public static final ModConfigSpec.IntValue REAL_FEED_SPREAD_BPS;
+    public static final ModConfigSpec.IntValue REAL_FEED_MIN_HOLD_SECONDS;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -209,6 +220,26 @@ public final class StockMarketConfig {
                 .defineInRange("sessionMidDamp", 0.9D, 0.3D, 1.0D);
 
         b.pop();
+        b.push("real_feed");
+
+        REAL_FEED_ENABLED = b.comment("是否启用服务端实盘行情拉取（真实股市 + 7x24 区块链加密；所有 HTTP 请求仅在服务端后台异步执行，客户端零外联）")
+                .define("enabled", true);
+        REAL_FEED_POLL_SECONDS = b.comment("实盘行情后台轮询间隔（秒，最小 2 秒；快照超过 4 倍间隔未更新将触发熔断暂停交易）")
+                .defineInRange("pollSeconds", 5, 2, 300);
+        REAL_FEED_TIMEOUT_MS = b.comment("实盘行情单次 HTTP 连接与读取超时（毫秒）")
+                .defineInRange("timeoutMs", 4000, 1000, 15_000);
+        REAL_FEED_MAX_FAILURES = b.comment("连续拉取失败达到此次数后触发熔断（STALE_PAUSED），自动暂停该标的交易直至行情恢复")
+                .defineInRange("maxFailures", 3, 1, 20);
+        REAL_FEED_HTTP_PROXY = b.comment("可选服务端 HTTP 代理（格式 host:port，如 127.0.0.1:7890；留空直连）")
+                .define("httpProxy", "");
+        REAL_FEED_RELAY_BASE_URL = b.comment("可选自定义行情中继服务 URL（留空直连公开源；支持 {url} 占位符或自动追加 ?url=<encoded>）")
+                .define("relayBaseUrl", "");
+        REAL_FEED_SPREAD_BPS = b.comment("实盘防套利买卖总点差（万分比，默认 10 = 0.10%，买一/卖一各向中间价偏移一半，市价与限价撮合均生效）")
+                .defineInRange("spreadBps", 10, 0, 500);
+        REAL_FEED_MIN_HOLD_SECONDS = b.comment("实盘防提前看盘闪电套利的最小持仓冷静期（秒，默认 30；买多/卖空后需等待此秒数才可平仓，0 = 关闭）")
+                .defineInRange("minHoldSeconds", 30, 0, 3600);
+
+        b.pop();
         SPEC = b.build();
     }
 
@@ -296,12 +327,115 @@ public final class StockMarketConfig {
     }
 
     public static long fee(long total) {
-        int bps = FEE_BPS.get();
-        if (bps <= 0 || total <= 0L) {
-            return 0L;
+        int bps;
+        long minFee;
+        try {
+            bps = FEE_BPS.get();
+            minFee = MIN_FEE.get();
+        } catch (IllegalStateException e) {
+            bps = 30;
+            minFee = 1L;
         }
-        long raw = (total / 10_000L) * bps + ((total % 10_000L) * bps + 9_999L) / 10_000L;
-        long fee = Math.max(MIN_FEE.get(), raw);
-        return Math.min(fee, Math.max(0L, total - 1L));
+        return PriceMath.fee(total, bps, minFee);
+    }
+
+    public static long maxTradeQtyMicro() {
+        try {
+            return Math.min(PriceMath.MAX_QTY_MICRO, MAX_TRADE_QUANTITY.get() * PriceMath.QTY_SCALE);
+        } catch (IllegalStateException e) {
+            return 1000L * PriceMath.QTY_SCALE;
+        }
+    }
+
+    public static long maxPositionMicro() {
+        try {
+            return PriceMath.fromLegacyQty(MAX_POSITION.get());
+        } catch (IllegalStateException e) {
+            return 100_000L * PriceMath.QTY_SCALE;
+        }
+    }
+
+    public static long minPriceMicro() {
+        try {
+            return PriceMath.fromLegacyPrice(MIN_PRICE.get());
+        } catch (IllegalStateException e) {
+            return PriceMath.PRICE_SCALE;
+        }
+    }
+
+    public static long maxPriceMicro() {
+        try {
+            return PriceMath.fromLegacyPrice(MAX_PRICE.get());
+        } catch (IllegalStateException e) {
+            return PriceMath.fromLegacyPrice(1_000_000L);
+        }
+    }
+
+    // ---- real_feed 配置安全读取（测试或配置尚未加载时回退默认值）----
+
+    public static boolean realFeedEnabled() {
+        try {
+            return REAL_FEED_ENABLED.get();
+        } catch (IllegalStateException e) {
+            return true;
+        }
+    }
+
+    public static int realFeedPollSeconds() {
+        try {
+            return REAL_FEED_POLL_SECONDS.get();
+        } catch (IllegalStateException e) {
+            return 5;
+        }
+    }
+
+    public static int realFeedTimeoutMs() {
+        try {
+            return REAL_FEED_TIMEOUT_MS.get();
+        } catch (IllegalStateException e) {
+            return 4000;
+        }
+    }
+
+    public static int realFeedMaxFailures() {
+        try {
+            return REAL_FEED_MAX_FAILURES.get();
+        } catch (IllegalStateException e) {
+            return 3;
+        }
+    }
+
+    public static String realFeedHttpProxy() {
+        try {
+            String value = REAL_FEED_HTTP_PROXY.get();
+            return value == null ? "" : value.trim();
+        } catch (IllegalStateException e) {
+            return "";
+        }
+    }
+
+    public static String realFeedRelayBaseUrl() {
+        try {
+            String value = REAL_FEED_RELAY_BASE_URL.get();
+            return value == null ? "" : value.trim();
+        } catch (IllegalStateException e) {
+            return "";
+        }
+    }
+
+    public static int realFeedSpreadBps() {
+        try {
+            return REAL_FEED_SPREAD_BPS.get();
+        } catch (IllegalStateException e) {
+            return 10;
+        }
+    }
+
+    public static int realFeedMinHoldSeconds() {
+        try {
+            return REAL_FEED_MIN_HOLD_SECONDS.get();
+        } catch (IllegalStateException e) {
+            return 30;
+        }
     }
 }
