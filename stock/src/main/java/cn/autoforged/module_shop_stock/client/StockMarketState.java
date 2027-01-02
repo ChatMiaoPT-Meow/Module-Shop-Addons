@@ -1,6 +1,7 @@
 package cn.autoforged.module_shop_stock.client;
 
 import cn.autoforged.module_shop_stock.market.FeedStatus;
+import cn.autoforged.module_shop_stock.market.PriceMath;
 import cn.autoforged.module_shop_stock.market.PriceSource;
 import cn.autoforged.module_shop_stock.market.bars.BarPeriod;
 import cn.autoforged.module_shop_stock.network.StockMarketNetwork;
@@ -53,10 +54,16 @@ public final class StockMarketState {
         }
 
         public String label() {
+            if (!this.nameKey.isEmpty()) {
+                String localized = Component.translatable(this.nameKey).getString();
+                if (!localized.equals(this.nameKey)) {
+                    return localized;
+                }
+            }
             if (!this.name.isEmpty()) {
                 return this.name;
             }
-            return this.nameKey.isEmpty() ? this.symbol : Component.translatable(this.nameKey).getString();
+            return this.symbol;
         }
     }
 
@@ -69,6 +76,7 @@ public final class StockMarketState {
         public long dayHigh;
         public long dayLow;
         public long volume;
+        public long marketVolume;
         public long[] bidPrices = new long[BOOK_LEVELS];
         public long[] bidVolumes = new long[BOOK_LEVELS];
         public long[] askPrices = new long[BOOK_LEVELS];
@@ -77,6 +85,13 @@ public final class StockMarketState {
         public long lastFeedEpochSec;
         public double rawExternalPrice;
         public String feedProviderName = "";
+
+        public long displayVolume(Def def) {
+            if (def != null && def.isRealFeed()) {
+                return Math.max(0L, this.marketVolume);
+            }
+            return this.marketVolume > 0L ? this.marketVolume : Math.max(0L, this.volume);
+        }
 
         public long changeBps() {
             long base = this.prevClose > 0L ? this.prevClose : this.previous;
@@ -92,6 +107,8 @@ public final class StockMarketState {
         public long shortLocked;
         public long shortProceeds;
         public long shortMargin;
+        public long avgCostMicro;
+        public long avgShortPriceMicro;
         public long lastLongOpenAt;
         public long lastShortOpenAt;
 
@@ -119,16 +136,24 @@ public final class StockMarketState {
             return Math.max(0L, this.quantity - this.locked);
         }
 
+        /** 返回多头持仓均价（priceMicro，×10,000）。 */
         public long averageCost() {
-            return this.quantity <= 0L ? 0L : this.cost / this.quantity;
+            if (this.avgCostMicro > 0L) {
+                return this.avgCostMicro;
+            }
+            return PriceMath.averagePriceMicro(this.cost, this.quantity);
         }
 
         public long availableShort() {
             return Math.max(0L, this.shortQuantity - this.shortLocked);
         }
 
+        /** 返回空头开仓均价（priceMicro，×10,000）。 */
         public long averageShortPrice() {
-            return this.shortQuantity <= 0L ? 0L : this.shortProceeds / this.shortQuantity;
+            if (this.avgShortPriceMicro > 0L) {
+                return this.avgShortPriceMicro;
+            }
+            return PriceMath.averagePriceMicro(this.shortProceeds, this.shortQuantity);
         }
 
         public boolean isEmpty() {
@@ -170,6 +195,7 @@ public final class StockMarketState {
         public int holders;
         public int orders;
         public long price;
+        public long marketVolume;
         public PriceSource priceSource = PriceSource.SIMULATED;
         public String externalSymbol = "";
         public double priceScale = 1.0D;
@@ -178,6 +204,24 @@ public final class StockMarketState {
         public long lastFeedEpochSec;
         public double rawExternalPrice;
         public String feedProviderName = "";
+    }
+
+    /** 服务端 type="feedTest" 返回的结构化识别结果（用于管理台 1 字段识别/自动填充预览）。 */
+    public static final class FeedTestResult {
+        public long nonce;
+        public boolean ok;
+        public String externalSymbol = "";
+        public String suggestedSymbol = "";
+        public PriceSource priceSource = PriceSource.REAL_STOCK;
+        public String sector = "";
+        public String name = "";
+        public long priceMicro;
+        public double rawPrice;
+        public long marketVolume;
+        public String provider = "";
+        public FeedStatus feedStatus = FeedStatus.LIVE;
+        public String error = "";
+        public long receivedAt;
     }
 
     public record TradeGuard(boolean allowed, String reasonKey, Object... reasonArgs) {
@@ -295,6 +339,9 @@ public final class StockMarketState {
 
     public static String selected = "";
     public static String query = "";
+    /** 下单输入模式：true = 按金额（星币，默认），false = 按股数（支持 0.0001 碎股）。 */
+    public static boolean byAmountMode = true;
+    public static String amountText = "100";
     public static String quantity = "1";
     public static String limitPrice = "";
     public static boolean limitMode;
@@ -304,9 +351,13 @@ public final class StockMarketState {
     public static long fund;
     public static long revision;
     public static long lastSnapshotAt;
+    public static long priceScaleFactor = PriceMath.PRICE_SCALE;
+    public static long qtyScaleFactor = PriceMath.QTY_SCALE;
     public static int maxTradeQuantity = 1000;
+    public static long maxTradeQtyMicro = 1000L * PriceMath.QTY_SCALE;
     public static int maxOpenOrders = 12;
     public static long maxPosition = 100_000L;
+    public static long maxPositionMicro = 100_000L * PriceMath.QTY_SCALE;
     public static int feeBps = 30;
     public static int barSeconds = 60;
     public static long minFee = 1L;
@@ -314,7 +365,11 @@ public final class StockMarketState {
     public static boolean session = true;
     public static boolean realFeedEnabled = true;
     public static int realFeedMinHoldSeconds = 30;
-    public static int realFeedSpreadBps = 30;
+    public static int realFeedSpreadBps = 10;
+    public static int legacySimulatedCount;
+    public static int prunableSimulatedCount;
+    public static FeedTestResult lastFeedTest;
+    public static long feedTestVersion;
     public static boolean admin;
     public static boolean hasSnapshot;
     public static String currency = "";
@@ -379,6 +434,8 @@ public final class StockMarketState {
         period = BarPeriod.M1;
         legacyServer = false;
         selected = "";
+        byAmountMode = true;
+        amountText = "100";
         quantity = "1";
         limitPrice = "";
         limitMode = false;
@@ -386,15 +443,24 @@ public final class StockMarketState {
         index = 1000L;
         indexPrev = 1000L;
         fund = 0L;
+        priceScaleFactor = PriceMath.PRICE_SCALE;
+        qtyScaleFactor = PriceMath.QTY_SCALE;
+        maxTradeQuantity = 1000;
+        maxTradeQtyMicro = 1000L * PriceMath.QTY_SCALE;
         maxOpenOrders = 12;
         maxPosition = 100_000L;
+        maxPositionMicro = 100_000L * PriceMath.QTY_SCALE;
         barSeconds = 60;
         revision = 0L;
         lastSnapshotAt = 0L;
         hasSnapshot = false;
         realFeedEnabled = true;
         realFeedMinHoldSeconds = 30;
-        realFeedSpreadBps = 30;
+        realFeedSpreadBps = 10;
+        legacySimulatedCount = 0;
+        prunableSimulatedCount = 0;
+        lastFeedTest = null;
+        feedTestVersion = 0L;
         pending = false;
         pendingTimeoutMs = 5000L;
         pendingAction = "";
@@ -652,10 +718,10 @@ public final class StockMarketState {
         if (quote == null) {
             return 0L;
         }
-        long longVal = pos.quantity > 0L ? saturatedMultiply(quote.price, pos.quantity) : 0L;
+        long longVal = pos.quantity > 0L ? PriceMath.sellCoinsFloor(quote.price, pos.quantity) : 0L;
         long shortVal = 0L;
         if (pos.shortQuantity > 0L) {
-            long coverCost = saturatedMultiply(quote.price, pos.shortQuantity);
+            long coverCost = Math.max(0L, PriceMath.buyCoinsCeil(quote.price, pos.shortQuantity));
             shortVal = Math.max(0L, pos.shortMargin + (pos.shortProceeds - coverCost));
         }
         return saturatedAdd(longVal, shortVal);
@@ -669,10 +735,11 @@ public final class StockMarketState {
         }
         long pnl = 0L;
         if (pos.quantity > 0L) {
-            pnl += saturatedMultiply(quote.price, pos.quantity) - pos.cost;
+            pnl += PriceMath.sellCoinsFloor(quote.price, pos.quantity) - pos.cost;
         }
         if (pos.shortQuantity > 0L) {
-            pnl += pos.shortProceeds - saturatedMultiply(quote.price, pos.shortQuantity);
+            long coverCost = Math.max(0L, PriceMath.buyCoinsCeil(quote.price, pos.shortQuantity));
+            pnl += pos.shortProceeds - coverCost;
         }
         return pnl;
     }
@@ -728,7 +795,7 @@ public final class StockMarketState {
         return submitSide(buy ? "buy" : "sell");
     }
 
-    /** 提交四向委托：side 取值为 "buy"（买多）、"sell"（平多）、"short"（卖空）、"cover"（平空）。 */
+    /** 提交四向委托：side 取值为 "buy"（买多）、"sell"（平多）、"short"（卖空）、"cover"（平空）。支持按金额与按碎股数。 */
     public static boolean submitSide(String side) {
         if (isPending()) {
             return false;
@@ -744,15 +811,26 @@ public final class StockMarketState {
             setMessage(guard.reasonKey(), true, guard.reasonArgs());
             return false;
         }
-        long amount = parseLong(quantity, -1L);
-        if (amount <= 0L || amount > maxTradeQuantity) {
-            setMessage("msg.stock.invalid_quantity", true, maxTradeQuantity);
+        long priceMicro = limitMode ? parsePriceMicro(limitPrice, -1L) : quote.price;
+        if (priceMicro <= 0L) {
+            setMessage("msg.stock.limit_invalid", true, PriceMath.formatPrice(1L), PriceMath.formatPrice(quote.price));
             return false;
         }
-        long price = limitMode ? parseLong(limitPrice, -1L) : quote.price;
-        if (price <= 0L) {
-            setMessage("msg.stock.limit_invalid", true, 1, quote.price);
-            return false;
+        CompoundTag tag = new CompoundTag();
+        if (byAmountMode) {
+            long coins = parseLong(amountText, -1L);
+            if (coins <= 0L) {
+                setMessage("msg.stock.invalid_amount", true);
+                return false;
+            }
+            tag.putLong("amountCoins", coins);
+        } else {
+            long qtyMicro = parseQtyMicro(quantity, -1L);
+            if (qtyMicro <= 0L || qtyMicro > maxTradeQtyMicro) {
+                setMessage("msg.stock.invalid_quantity", true, PriceMath.formatQty(maxTradeQtyMicro));
+                return false;
+            }
+            tag.putLong("qtyMicro", qtyMicro);
         }
         pending = true;
         pendingAt = System.currentTimeMillis();
@@ -763,13 +841,11 @@ public final class StockMarketState {
         if (pendingNonce == 0L) {
             pendingNonce = 1L;
         }
-        CompoundTag tag = new CompoundTag();
         tag.putString("type", "trade");
         tag.putString("side", side);
         tag.putString("kind", limitMode ? "limit" : "market");
         tag.putString("symbol", def.symbol);
-        tag.putLong("quantity", amount);
-        tag.putLong("price", price);
+        tag.putLong("price", priceMicro);
         tag.putLong("expectedPrice", quote.price);
         tag.putLong("nonce", pendingNonce);
         StockMarketNetwork.sendToServer(tag);
@@ -801,7 +877,7 @@ public final class StockMarketState {
         }
         pending = true;
         pendingAt = System.currentTimeMillis();
-        pendingTimeoutMs = "testFeed".equals(action) ? 12_000L : 5000L;
+        pendingTimeoutMs = ("testFeed".equals(action) || "autoAdd".equals(action)) ? 15_000L : 5000L;
         pendingAction = action == null ? "" : action;
         pendingNonce = ThreadLocalRandom.current().nextLong();
         if (pendingNonce == 0L) {
@@ -953,6 +1029,93 @@ public final class StockMarketState {
         return plain.isEmpty() ? "1" : plain;
     }
 
+    /** 将 priceMicro 转成适合输入框编辑的纯小数字符串（无千分位逗号）。 */
+    public static String editablePrice(long priceMicro) {
+        if (priceMicro <= 0L) {
+            return "";
+        }
+        double value = PriceMath.toDouble(priceMicro);
+        if (value >= 1.0D) {
+            return String.format(Locale.ROOT, "%.2f", value);
+        }
+        return BigDecimal.valueOf(priceMicro, 4).stripTrailingZeros().toPlainString();
+    }
+
+    /** 将 qtyMicro 转成适合输入框编辑的纯小数字符串（去尾部多余 0）。 */
+    public static String editableQty(long qtyMicro) {
+        return qtyMicro <= 0L ? "" : PriceMath.formatQty(qtyMicro);
+    }
+
+    public static long parsePriceMicro(String text, long fallback) {
+        if (text == null || text.isBlank()) {
+            return fallback;
+        }
+        try {
+            double v = Double.parseDouble(text.trim().replace(",", ""));
+            if (!Double.isFinite(v) || v <= 0.0D) {
+                return fallback;
+            }
+            long micro = PriceMath.fromDouble(v);
+            return micro > 0L ? micro : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    public static long parseQtyMicro(String text, long fallback) {
+        if (text == null || text.isBlank()) {
+            return fallback;
+        }
+        try {
+            double v = Double.parseDouble(text.trim().replace(",", ""));
+            if (!Double.isFinite(v) || v <= 0.0D) {
+                return fallback;
+            }
+            long micro = PriceMath.qtyFromDouble(v);
+            return micro > 0L ? micro : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    /** 紧凑本地化成交量格式化（中文 12.5万 / 3.8亿；英文 125K / 3.8M；无数据时返回 —）。 */
+    public static String formatVolume(long vol) {
+        if (vol <= 0L) {
+            return "—";
+        }
+        boolean zh = "zh".equals(Component.translatable("gui.stock.v2.vol.style").getString());
+        if (zh) {
+            if (vol >= 100_000_000L) {
+                double yi = vol / 100_000_000.0D;
+                return yi >= 100.0D ? String.format(Locale.ROOT, "%.0f亿", yi)
+                        : yi >= 10.0D ? String.format(Locale.ROOT, "%.1f亿", yi)
+                        : String.format(Locale.ROOT, "%.2f亿", yi);
+            }
+            if (vol >= 10_000L) {
+                double wan = vol / 10_000.0D;
+                return wan >= 1000.0D ? String.format(Locale.ROOT, "%.0f万", wan)
+                        : String.format(Locale.ROOT, "%.1f万", wan);
+            }
+            return number(vol);
+        }
+        if (vol >= 1_000_000_000L) {
+            double b = vol / 1_000_000_000.0D;
+            return b >= 100.0D ? String.format(Locale.ROOT, "%.0fB", b)
+                    : String.format(Locale.ROOT, "%.2fB", b);
+        }
+        if (vol >= 1_000_000L) {
+            double m = vol / 1_000_000.0D;
+            return m >= 100.0D ? String.format(Locale.ROOT, "%.0fM", m)
+                    : String.format(Locale.ROOT, "%.1fM", m);
+        }
+        if (vol >= 1_000L) {
+            double k = vol / 1_000.0D;
+            return k >= 100.0D ? String.format(Locale.ROOT, "%.0fK", k)
+                    : String.format(Locale.ROOT, "%.1fK", k);
+        }
+        return number(vol);
+    }
+
     public static Component message() {
         return messageKey.isEmpty() ? Component.empty() : Component.translatable(messageKey, messageArgs);
     }
@@ -975,6 +1138,7 @@ public final class StockMarketState {
             case "market" -> applyMarket(tag);
             case "chart" -> applyChart(tag);
             case "result" -> applyResult(tag);
+            case "feedTest" -> applyFeedTest(tag);
             case "board" -> applyBoard(tag);
             case "admin" -> applyAdmin(tag);
             default -> {
@@ -989,9 +1153,19 @@ public final class StockMarketState {
         balance = tag.getLong("balance");
         currency = tag.getString("currency");
         fund = tag.getLong("fund");
+        priceScaleFactor = tag.contains("priceScaleFactor") ? Math.max(1L, tag.getLong("priceScaleFactor"))
+                : PriceMath.PRICE_SCALE;
+        qtyScaleFactor = tag.contains("qtyScaleFactor") ? Math.max(1L, tag.getLong("qtyScaleFactor"))
+                : PriceMath.QTY_SCALE;
         maxTradeQuantity = Math.max(1, tag.getInt("maxTradeQuantity"));
+        maxTradeQtyMicro = tag.contains("maxTradeQtyMicro")
+                ? Math.max(1L, tag.getLong("maxTradeQtyMicro"))
+                : maxTradeQuantity * qtyScaleFactor;
         maxOpenOrders = Math.max(1, tag.getInt("maxOpenOrders"));
         maxPosition = Math.max(1L, tag.getLong("maxPosition"));
+        maxPositionMicro = tag.contains("maxPositionMicro")
+                ? Math.max(1L, tag.getLong("maxPositionMicro"))
+                : saturatedMultiply(maxPosition, qtyScaleFactor);
         feeBps = Math.max(0, tag.getInt("feeBps"));
         barSeconds = Math.max(1, tag.getInt("barSeconds"));
         minFee = Math.max(0L, tag.getLong("minFee"));
@@ -1035,6 +1209,8 @@ public final class StockMarketState {
             position.shortLocked = entry.getLong("shortLocked");
             position.shortProceeds = entry.getLong("shortProceeds");
             position.shortMargin = entry.getLong("shortMargin");
+            position.avgCostMicro = entry.getLong("avgCostMicro");
+            position.avgShortPriceMicro = entry.getLong("avgShortPriceMicro");
             position.lastLongOpenAt = entry.getLong("lastLongOpenAt");
             position.lastShortOpenAt = entry.getLong("lastShortOpenAt");
             POSITIONS.put(entry.getString("symbol"), position);
@@ -1069,7 +1245,7 @@ public final class StockMarketState {
             selected = DEFS.isEmpty() ? "" : DEFS.get(0).symbol;
         }
         if (!limitMode && selectedQuote() != null) {
-            limitPrice = String.valueOf(selectedQuote().price);
+            limitPrice = editablePrice(selectedQuote().price);
         }
         lastSnapshotAt = System.currentTimeMillis();
     }
@@ -1111,6 +1287,9 @@ public final class StockMarketState {
             quote.price = entry.getLong("price");
             quote.previous = entry.getLong("prev");
             quote.volume = entry.getLong("volume");
+            if (entry.contains("marketVolume")) {
+                quote.marketVolume = entry.getLong("marketVolume");
+            }
             copyBookArray(entry.getLongArray("bp"), quote.bidPrices);
             copyBookArray(entry.getLongArray("bv"), quote.bidVolumes);
             copyBookArray(entry.getLongArray("ap"), quote.askPrices);
@@ -1260,6 +1439,30 @@ public final class StockMarketState {
         setMessage(tag.getString("message"), !ok, values);
     }
 
+    private static void applyFeedTest(CompoundTag tag) {
+        FeedTestResult r = new FeedTestResult();
+        r.nonce = tag.getLong("nonce");
+        r.ok = tag.getBoolean("ok");
+        r.externalSymbol = tag.getString("externalSymbol");
+        r.suggestedSymbol = tag.getString("suggestedSymbol");
+        r.priceSource = PriceSource.parse(tag.getString("priceSource"));
+        r.sector = tag.getString("sector");
+        r.name = tag.getString("name");
+        r.priceMicro = tag.getLong("priceMicro");
+        r.rawPrice = tag.getDouble("rawPrice");
+        r.marketVolume = tag.getLong("marketVolume");
+        r.provider = tag.getString("provider");
+        r.feedStatus = FeedStatus.parse(tag.getString("feedStatus"));
+        r.error = tag.getString("error");
+        r.receivedAt = System.currentTimeMillis();
+        lastFeedTest = r;
+        feedTestVersion++;
+        if (pending && r.nonce == pendingNonce) {
+            pending = false;
+            pendingAction = "";
+        }
+    }
+
     private static void applyBoard(CompoundTag tag) {
         BOARD.clear();
         ListTag rows = tag.getList("rows", Tag.TAG_COMPOUND);
@@ -1277,6 +1480,8 @@ public final class StockMarketState {
     }
 
     private static void applyAdmin(CompoundTag tag) {
+        legacySimulatedCount = tag.getInt("legacySimulatedCount");
+        prunableSimulatedCount = tag.getInt("prunableSimulatedCount");
         ADMIN_STOCKS.clear();
         ListTag stocks = tag.getList("stocks", Tag.TAG_COMPOUND);
         for (int i = 0; i < stocks.size(); i++) {
@@ -1293,6 +1498,7 @@ public final class StockMarketState {
             stock.holders = entry.getInt("holders");
             stock.orders = entry.getInt("orders");
             stock.price = entry.getLong("price");
+            stock.marketVolume = entry.getLong("marketVolume");
             stock.priceSource = PriceSource.parse(entry.getString("priceSource"));
             stock.externalSymbol = entry.getString("externalSymbol");
             stock.priceScale = entry.contains("priceScale") ? entry.getDouble("priceScale") : 1.0D;
@@ -1325,13 +1531,9 @@ public final class StockMarketState {
         messageAt = System.currentTimeMillis();
     }
 
-    /** 与服务端 StockMarketConfig.fee 同一算法：按 feeBps 向上取整，不低于 minFee，且不超过成交额 - 1。 */
+    /** 与服务端 StockMarketConfig.fee / PriceMath.fee 同一算法。 */
     public static long fee(long total) {
-        if (feeBps <= 0 || total <= 0L) {
-            return 0L;
-        }
-        long raw = (total / 10_000L) * feeBps + ((total % 10_000L) * feeBps + 9_999L) / 10_000L;
-        return Math.min(Math.max(minFee, raw), Math.max(0L, total - 1L));
+        return PriceMath.fee(total, feeBps, minFee);
     }
 
     public static long multiply(long a, long b) {

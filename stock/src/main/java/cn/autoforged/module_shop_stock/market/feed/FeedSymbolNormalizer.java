@@ -1,9 +1,12 @@
 package cn.autoforged.module_shop_stock.market.feed;
 
 import cn.autoforged.module_shop_stock.market.PriceSource;
+import cn.autoforged.module_shop_stock.market.RealFeedPresets;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
+import javax.annotation.Nullable;
 
 /**
  * 外部行情代码标准化与多数据源映射工具（纯 Java，无 Minecraft 依赖）。
@@ -28,7 +31,184 @@ public final class FeedSymbolNormalizer {
 
     private static final List<String> KNOWN_CRYPTO_QUOTES = List.of("USDT", "USDC", "FDUSD", "USD", "BTC", "ETH");
 
+    /** 常见裸币种简称（无需输入 -USDT 也能一键识别为 REAL_CRYPTO）。 */
+    private static final Set<String> KNOWN_CRYPTO_BASES = Set.of(
+            "BTC", "ETH", "SOL", "BNB", "DOGE", "XRP", "ADA", "AVAX", "DOT", "LINK",
+            "UNI", "LTC", "BCH", "MATIC", "POL", "SHIB", "PEPE", "SUI", "TON", "TRX",
+            "APT", "ARB", "OP", "NEAR", "ATOM", "FIL", "AAVE", "WIF", "BONK", "TRUMP",
+            "HYPE", "PENGU", "ENA", "ORDI", "OKB", "XLM", "ETC", "ICP", "RENDER", "FET",
+            "TAO", "INJ", "SEI", "TIA", "JUP", "PYTH", "STRK", "WLD", "FLOKI", "SATS",
+            "USDT", "USDC", "BOME", "NOT", "PEOPLE", "CAKE", "CRV", "LDO", "MKR"
+    );
+
+    /** v3.0 单字段智能识别结果（根据用户输入自动推导市场来源、规范外盘代码、游戏代码与板块）。 */
+    public record AutoDetectResult(
+            PriceSource priceSource,
+            String externalSymbol,
+            String suggestedSymbol,
+            String sector,
+            String fallbackName) {
+    }
+
     private FeedSymbolNormalizer() {
+    }
+
+    /**
+     * 根据任意单字段输入（如 {@code AMD} / {@code sh600519} / {@code 600519} / {@code hk00700} /
+     * {@code PEPE-USDT} / {@code DOGE}）自动识别实盘市场类型、规范外部代码、建议游戏代码与板块。
+     * 无法识别时返回 {@code null}。
+     */
+    @Nullable
+    public static AutoDetectResult detect(String rawInput) {
+        if (rawInput == null || rawInput.isBlank()) {
+            return null;
+        }
+        String trimmed = rawInput.trim();
+        String upper = trimmed.toUpperCase(Locale.ROOT);
+
+        // 1. 优先精确命中内置 26 预设（按 id / symbol / externalSymbol）
+        RealFeedPresets.Preset preset = RealFeedPresets.byId(upper);
+        if (preset == null) {
+            preset = RealFeedPresets.byExternalSymbol(trimmed);
+        }
+        if (preset != null) {
+            return new AutoDetectResult(
+                    preset.priceSource(),
+                    preset.externalSymbol(),
+                    preset.symbol(),
+                    preset.sector(),
+                    preset.defaultName());
+        }
+
+        // 2. 含加密交易对分隔符 (- / _) 或以常见稳定币计价结尾 (如 PEPE-USDT / DOGEUSDT / ARB/USDT)
+        if (upper.contains("-") || upper.contains("/") || upper.contains("_")) {
+            String crypto = normalizeCrypto(upper);
+            if (!crypto.isEmpty()) {
+                String base = cryptoBase(crypto);
+                return new AutoDetectResult(
+                        PriceSource.REAL_CRYPTO,
+                        crypto,
+                        suggestedGameSymbol(PriceSource.REAL_CRYPTO, crypto),
+                        "加密",
+                        base);
+            }
+        }
+        for (String quote : List.of("USDT", "USDC", "FDUSD")) {
+            if (upper.endsWith(quote) && upper.length() > quote.length() + 1 && CRYPTO_BARE.matcher(upper).matches()) {
+                String crypto = normalizeCrypto(upper);
+                if (!crypto.isEmpty()) {
+                    String base = cryptoBase(crypto);
+                    return new AutoDetectResult(
+                            PriceSource.REAL_CRYPTO,
+                            crypto,
+                            suggestedGameSymbol(PriceSource.REAL_CRYPTO, crypto),
+                            "加密",
+                            base);
+                }
+            }
+        }
+
+        // 3. 常见裸加密币种简称（如 PEPE / SUI / TON / SHIB）
+        if (KNOWN_CRYPTO_BASES.contains(upper)) {
+            String crypto = normalizeCrypto(upper);
+            if (!crypto.isEmpty()) {
+                String base = cryptoBase(crypto);
+                return new AutoDetectResult(
+                        PriceSource.REAL_CRYPTO,
+                        crypto,
+                        suggestedGameSymbol(PriceSource.REAL_CRYPTO, crypto),
+                        "加密",
+                        base);
+            }
+        }
+
+        // 4. 尝试股票（A股 / 港股 / 美股）
+        String stock = normalizeStock(trimmed);
+        if (!stock.isEmpty()) {
+            RealFeedPresets.Preset byNorm = RealFeedPresets.byExternalSymbol(stock);
+            if (byNorm != null) {
+                return new AutoDetectResult(
+                        byNorm.priceSource(),
+                        byNorm.externalSymbol(),
+                        byNorm.symbol(),
+                        byNorm.sector(),
+                        byNorm.defaultName());
+            }
+            String sector = sectorFor(PriceSource.REAL_STOCK, stock);
+            String sym = suggestedGameSymbol(PriceSource.REAL_STOCK, stock);
+            String fallbackName = stock.startsWith("us") ? stock.substring(2) : stock.toUpperCase(Locale.ROOT);
+            return new AutoDetectResult(PriceSource.REAL_STOCK, stock, sym, sector, fallbackName);
+        }
+
+        // 5. 兜底再尝试加密货币
+        String crypto = normalizeCrypto(trimmed);
+        if (!crypto.isEmpty()) {
+            String base = cryptoBase(crypto);
+            return new AutoDetectResult(
+                    PriceSource.REAL_CRYPTO,
+                    crypto,
+                    suggestedGameSymbol(PriceSource.REAL_CRYPTO, crypto),
+                    "加密",
+                    base);
+        }
+        return null;
+    }
+
+    public static String sectorFor(PriceSource source, String canonicalExternal) {
+        if (source == PriceSource.REAL_CRYPTO) {
+            return "加密";
+        }
+        if (canonicalExternal == null) {
+            return "美股";
+        }
+        if (canonicalExternal.startsWith("sh") || canonicalExternal.startsWith("sz")
+                || canonicalExternal.startsWith("bj")) {
+            return "A股";
+        }
+        if (canonicalExternal.startsWith("hk")) {
+            return "港股";
+        }
+        return "美股";
+    }
+
+    public static String cryptoBase(String canonicalCrypto) {
+        if (canonicalCrypto == null) {
+            return "";
+        }
+        int dash = canonicalCrypto.indexOf('-');
+        return dash > 0 ? canonicalCrypto.substring(0, dash) : canonicalCrypto;
+    }
+
+    /** 根据规范外部代码推导符合 [A-Z0-9]{2,8} 规则的默认游戏内代码。 */
+    public static String suggestedGameSymbol(PriceSource source, String canonicalExternal) {
+        if (canonicalExternal == null || canonicalExternal.isBlank()) {
+            return "";
+        }
+        RealFeedPresets.Preset preset = RealFeedPresets.byExternalSymbol(canonicalExternal);
+        if (preset != null) {
+            return preset.symbol();
+        }
+        String raw;
+        if (source == PriceSource.REAL_CRYPTO) {
+            raw = cryptoBase(canonicalExternal);
+        } else if (canonicalExternal.startsWith("us")) {
+            String ticker = canonicalExternal.substring(2);
+            raw = ticker.length() < 2 ? "US" + ticker : ticker;
+        } else {
+            raw = canonicalExternal;
+        }
+        StringBuilder cleaned = new StringBuilder(8);
+        String upper = raw.toUpperCase(Locale.ROOT);
+        for (int i = 0; i < upper.length() && cleaned.length() < 8; i++) {
+            char c = upper.charAt(i);
+            if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+                cleaned.append(c);
+            }
+        }
+        while (cleaned.length() < 2) {
+            cleaned.append('X');
+        }
+        return cleaned.toString();
     }
 
     /** 按价格来源规范化外部代码；无效时返回空字符串。 */

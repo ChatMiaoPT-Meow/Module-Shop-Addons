@@ -5,11 +5,14 @@ import cn.autoforged.module_shop.api.client.ShopTheme;
 import cn.autoforged.module_shop.client.ui.render.Draw;
 import cn.autoforged.module_shop.client.ui.render.Text;
 import cn.autoforged.module_shop.client.ui.v2.V2;
+import cn.autoforged.module_shop_stock.client.StockMarketState;
 import cn.autoforged.module_shop_stock.market.FeedStatus;
+import cn.autoforged.module_shop_stock.market.PriceMath;
 import cn.autoforged.module_shop_stock.market.PriceSource;
 import io.github.humbleui.skija.Canvas;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import net.minecraft.network.chat.Component;
 
 /** 股市各视图共用的小工具：语言、涨跌色、来源与实盘状态徽章、可点击区登记与按钮。 */
@@ -80,6 +83,50 @@ final class Ui {
 
     static String signed(long v) {
         return v > 0L ? "+" + V2.money(v) : v < 0L ? "−" + V2.money(-v) : "0";
+    }
+
+    /** 定点价格格式化（priceMicro / 10_000）：>=1000 -> 46,902.50，>=1 -> 57.47，<1 -> 0.3245。 */
+    static String price(long priceMicro) {
+        return priceMicro <= 0L ? "—" : PriceMath.formatPrice(priceMicro);
+    }
+
+    /** 带正负号的定点价差格式化（priceMicro）。 */
+    static String signedPrice(long deltaMicro) {
+        if (deltaMicro > 0L) {
+            return "+" + PriceMath.formatPrice(deltaMicro);
+        }
+        if (deltaMicro < 0L) {
+            return "−" + PriceMath.formatPrice(-deltaMicro);
+        }
+        return "0";
+    }
+
+    /** 碎股数量格式化（qtyMicro / 10_000，去尾随零：0.0025 / 0.5 / 2 / 100）。 */
+    static String qty(long qtyMicro) {
+        return PriceMath.formatQty(qtyMicro);
+    }
+
+    /** 真实市场成交量紧凑本地化格式（中文 12.5万 / 3.8亿，英文 125K / 3.8M，0 -> —）。 */
+    static String marketVolume(long vol) {
+        return StockMarketState.formatVolume(vol);
+    }
+
+    /** 五档盘口挂单深度（qtyMicro 紧凑格式）。 */
+    static String bookQty(long qtyMicro) {
+        if (qtyMicro <= 0L) {
+            return "0";
+        }
+        double shares = PriceMath.qtyToDouble(qtyMicro);
+        if (shares >= 1_000_000.0D) {
+            return String.format(Locale.ROOT, "%.1fM", shares / 1_000_000.0D);
+        }
+        if (shares >= 100_000.0D) {
+            return String.format(Locale.ROOT, "%.0fk", shares / 1_000.0D);
+        }
+        if (shares >= 1_000.0D) {
+            return String.format(Locale.ROOT, "%.1fk", shares / 1_000.0D);
+        }
+        return PriceMath.formatQty(qtyMicro);
     }
 
     static String pct(long bps) {

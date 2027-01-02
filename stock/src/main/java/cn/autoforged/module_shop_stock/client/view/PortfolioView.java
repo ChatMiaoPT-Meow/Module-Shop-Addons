@@ -8,6 +8,7 @@ import cn.autoforged.module_shop.client.ui.v2.ListTable;
 import cn.autoforged.module_shop.client.ui.v2.V2;
 import cn.autoforged.module_shop_stock.client.StockMarketState;
 import cn.autoforged.module_shop_stock.market.FeedStatus;
+import cn.autoforged.module_shop_stock.market.PriceMath;
 import io.github.humbleui.skija.Canvas;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -71,13 +72,13 @@ public final class PortfolioView implements StockView {
                 continue;
             }
             if (pos.quantity > 0L) {
-                long value = StockMarketState.multiply(q.price, pos.quantity);
+                long value = PriceMath.sellCoinsFloor(q.price, pos.quantity);
                 long pnl = value - pos.cost;
                 out.add(new Row(symbol, false, pos.quantity, pos.averageCost(), q.price, value, pnl,
                         pos.cost <= 0L ? 0L : pnl * 10_000L / pos.cost, 0L, pos.locked));
             }
             if (pos.shortQuantity > 0L) {
-                long value = StockMarketState.multiply(q.price, pos.shortQuantity);
+                long value = Math.max(0L, PriceMath.buyCoinsCeil(q.price, pos.shortQuantity));
                 long pnl = pos.shortProceeds - value;
                 long base = pos.shortMargin > 0L ? pos.shortMargin : pos.shortProceeds;
                 out.add(new Row(symbol, true, pos.shortQuantity, pos.averageShortPrice(), q.price, value, pnl,
@@ -112,9 +113,9 @@ public final class PortfolioView implements StockView {
         List<Col> out = new ArrayList<>();
         out.add(new Col("name", tr("gui.stock.v2.col.target"), 0, Text.Align.LEFT, false));
         out.add(new Col("dir", tr("gui.stock.v2.col.dir"), 26, Text.Align.LEFT, false));
-        out.add(new Col("qty", tr("gui.stock.v2.col.qty"), 36, Text.Align.RIGHT, false));
-        out.add(new Col("avg", tr("gui.stock.v2.col.avg"), 38, Text.Align.RIGHT, false));
-        out.add(new Col("price", tr("gui.stock.v2.col.price"), 38, Text.Align.RIGHT, false));
+        out.add(new Col("qty", tr("gui.stock.v2.col.qty"), 42, Text.Align.RIGHT, false));
+        out.add(new Col("avg", tr("gui.stock.v2.col.avg"), 44, Text.Align.RIGHT, false));
+        out.add(new Col("price", tr("gui.stock.v2.col.price"), 44, Text.Align.RIGHT, false));
         out.add(new Col("value", tr("gui.stock.v2.col.value"), 50, Text.Align.RIGHT, true));
         out.add(new Col("pnl", tr("gui.stock.v2.col.pnl"), 46, Text.Align.RIGHT, true));
         out.add(new Col("pct", tr("gui.stock.v2.col.ret"), 44, Text.Align.RIGHT, true));
@@ -320,11 +321,11 @@ public final class PortfolioView implements StockView {
                             }
                             case "dir" -> V2.tag(cv, tr(r.shortSide ? "gui.stock.v2.dir.short"
                                     : "gui.stock.v2.dir.long"), dirColor, cx, cy);
-                            case "qty" -> V2.medium(cv, V2.money(r.qty), V2.FS_S, ShopTheme.text(), cx, cy, cw,
+                            case "qty" -> V2.medium(cv, Ui.qty(r.qty), V2.FS_S, ShopTheme.text(), cx, cy, cw,
                                     Text.Align.RIGHT);
-                            case "avg" -> V2.medium(cv, V2.money(r.avg), V2.FS_S, ShopTheme.text2(), cx, cy, cw,
+                            case "avg" -> V2.medium(cv, Ui.price(r.avg), V2.FS_S, ShopTheme.text2(), cx, cy, cw,
                                     Text.Align.RIGHT);
-                            case "price" -> V2.semibold(cv, V2.money(r.price), V2.FS_S, ShopTheme.text(), cx, cy, cw,
+                            case "price" -> V2.semibold(cv, Ui.price(r.price), V2.FS_S, ShopTheme.text(), cx, cy, cw,
                                     Text.Align.RIGHT);
                             case "value" -> V2.medium(cv, V2.money(r.value), V2.FS_S, ShopTheme.text2(), cx, cy, cw,
                                     Text.Align.RIGHT);
@@ -334,7 +335,7 @@ public final class PortfolioView implements StockView {
                                     Text.Align.RIGHT);
                             case "margin" -> V2.medium(cv, r.shortSide ? V2.money(r.margin) : "—", V2.FS_S,
                                     r.shortSide ? ShopTheme.text2() : ShopTheme.text3(), cx, cy, cw, Text.Align.RIGHT);
-                            case "frozen" -> V2.medium(cv, r.frozen > 0L ? V2.money(r.frozen) : "0", V2.FS_S,
+                            case "frozen" -> V2.medium(cv, r.frozen > 0L ? Ui.qty(r.frozen) : "0", V2.FS_S,
                                     r.frozen > 0L ? Ui.accent(ShopTheme.gold()) : ShopTheme.text3(), cx, cy, cw,
                                     Text.Align.RIGHT);
                             case "act" -> POSITIONS.button(cv, row, "close", tr("gui.stock.v2.close"), V2.Btn.NORMAL,
@@ -430,9 +431,9 @@ public final class PortfolioView implements StockView {
                                     cx, cy, cw, Text.Align.LEFT);
                             case "type" -> V2.text(cv, tr(o.market ? "gui.stock.market" : "gui.stock.limit"),
                                     V2.FS_S, ShopTheme.text2(), cx, cy, cw, Text.Align.LEFT);
-                            case "price" -> V2.text(cv, o.price > 0L ? V2.money(o.price) : "—", V2.FS_S,
+                            case "price" -> V2.text(cv, o.price > 0L ? Ui.price(o.price) : "—", V2.FS_S,
                                     ShopTheme.text(), cx, cy, cw, Text.Align.RIGHT);
-                            case "filled" -> V2.text(cv, V2.money(o.filled) + " / " + V2.money(o.quantity), V2.FS_S,
+                            case "filled" -> V2.text(cv, Ui.qty(o.filled) + " / " + Ui.qty(o.quantity), V2.FS_S,
                                     ShopTheme.text2(), cx, cy, cw, Text.Align.RIGHT);
                             case "state" -> drawState(cv, o, cx, cy, cw);
                             case "remain" -> drawRemain(cv, o, open, now, cx, cy, cw);
@@ -516,7 +517,7 @@ public final class PortfolioView implements StockView {
                 continue;
             }
             StockMarketState.Position p = entry.getValue();
-            long lv = p.quantity > 0L ? StockMarketState.multiply(q.price, p.quantity) : 0L;
+            long lv = p.quantity > 0L ? PriceMath.sellCoinsFloor(q.price, p.quantity) : 0L;
             longVal += lv;
             shortEq += Math.max(0L, StockMarketState.positionValue(entry.getKey()) - lv);
         }
@@ -563,9 +564,9 @@ public final class PortfolioView implements StockView {
                 V2.levelColor(1.0F - open / (float) Math.max(1, StockMarketState.maxOpenOrders)));
         cy += 14.0F;
         cy = line(c, tr("gui.stock.v2.side.max_trade"), tr("gui.stock.v2.unit_shares",
-                V2.money(StockMarketState.maxTradeQuantity)), ShopTheme.text(), px, cy, pw);
+                Ui.qty(StockMarketState.maxTradeQtyMicro)), ShopTheme.text(), px, cy, pw);
         cy = line(c, tr("gui.stock.v2.side.max_pos"), tr("gui.stock.v2.unit_shares",
-                V2.money(StockMarketState.maxPosition)), ShopTheme.text(), px, cy, pw);
+                Ui.qty(StockMarketState.maxPositionMicro)), ShopTheme.text(), px, cy, pw);
         line(c, tr("gui.stock.v2.side.fee"), tr("gui.stock.v2.side.fee_value",
                 String.format(Locale.ROOT, "%.2f%%", StockMarketState.feeBps / 100.0D),
                 V2.money(StockMarketState.minFee)), ShopTheme.text(), px, cy, pw);
@@ -627,7 +628,7 @@ public final class PortfolioView implements StockView {
         return false;
     }
 
-    /** 点持仓行 / 「平仓」：选中该股并预填可平数量，切到行情页下单。 */
+    /** 点持仓行 / 「平仓」：选中该股并切到按股数模式预填精确可平碎股数量，切到行情页下单。 */
     private void openRow(Row r) {
         StockMarketState.select(r.symbol);
         StockMarketState.Position pos = StockMarketState.position(r.symbol);
@@ -635,7 +636,8 @@ public final class PortfolioView implements StockView {
         if (avail <= 0L) {
             avail = r.qty;
         }
-        StockMarketState.quantity = String.valueOf(Math.min(avail, StockMarketState.maxTradeQuantity));
+        StockMarketState.byAmountMode = false;
+        StockMarketState.quantity = StockMarketState.editableQty(Math.min(avail, StockMarketState.maxTradeQtyMicro));
         this.openQuote.run();
     }
 

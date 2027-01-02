@@ -134,4 +134,7 @@ tasks.named('processResources', ProcessResources).configure {
 
 tasks.named('jar', Jar).configure {
     archiveFileName = "Module-Shop-Stock-${mod_version}-for-NeoForge-${minecraft_version}.jar"
+    if (file('LICENSE').isFile()) {
+        from(file('LICENSE')) { into 'META-INF' }
+    }
 }

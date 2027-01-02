@@ -19,9 +19,11 @@ import org.junit.jupiter.api.Test;
 class RealFeedSafetyTest {
     @Test
     void scalesExternalPricesSafely() {
-        assertEquals(4715L, RealFeedPolicy.scaleExternalPrice(47150.0D, 0.1D));
-        assertEquals(135L, RealFeedPolicy.scaleExternalPrice(134.85D, 1.0D));
-        assertEquals(1L, RealFeedPolicy.scaleExternalPrice(0.00001D, 0.1D));
+        // v3.0 fixed-point: priceMicro = rawPrice * priceScale * 10_000
+        assertEquals(47_150_000L, RealFeedPolicy.scaleExternalPrice(47150.0D, 0.1D));
+        assertEquals(1_348_500L, RealFeedPolicy.scaleExternalPrice(134.85D, 1.0D));
+        assertEquals(3_245L, RealFeedPolicy.scaleExternalPrice(0.3245D, 1.0D));
+        assertEquals(1L, RealFeedPolicy.scaleExternalPrice(0.000001D, 0.1D));
         assertEquals(1L, RealFeedPolicy.scaleExternalPrice(Double.NaN, 1.0D));
         assertEquals(1L, RealFeedPolicy.scaleExternalPrice(-50.0D, 1.0D));
         assertEquals(RealFeedPolicy.MAX_SCALED_PRICE, RealFeedPolicy.scaleExternalPrice(1_000_000_000.0D, 10.0D));
@@ -95,14 +97,15 @@ class RealFeedSafetyTest {
         assertEquals(0L, RealFeedPolicy.holdCooldownRemainingSeconds(realDef, pos, Order.Action.SELL, openAt + 30_000L, 30));
         assertEquals(0L, RealFeedPolicy.holdCooldownRemainingSeconds(realDef, pos, Order.Action.COVER, openAt + 30_000L, 30));
 
-        // Spread enforcement (30 bps total = 15 bps half-spread per side)
-        long bid = RealFeedPolicy.realFeedBid1(10_000L, 30);
-        long ask = RealFeedPolicy.realFeedAsk1(10_000L, 30);
-        assertEquals(9_985L, bid);
-        assertEquals(10_015L, ask);
-        assertTrue(bid < 10_000L && ask > 10_000L);
-        assertEquals(10_000L, RealFeedPolicy.realFeedBid1(10_000L, 0));
-        assertEquals(10_000L, RealFeedPolicy.realFeedAsk1(10_000L, 0));
+        // Spread enforcement on v3.0 priceMicro (574_700 = $57.47, 10 bps -> bid1 57.44 / ask1 57.50)
+        long mid = 574_700L;
+        long bid = RealFeedPolicy.realFeedBid1(mid, 10);
+        long ask = RealFeedPolicy.realFeedAsk1(mid, 10);
+        assertEquals(574_400L, bid);
+        assertEquals(575_000L, ask);
+        assertTrue(bid < mid && ask > mid);
+        assertEquals(mid, RealFeedPolicy.realFeedBid1(mid, 0));
+        assertEquals(mid, RealFeedPolicy.realFeedAsk1(mid, 0));
     }
 
     @Test

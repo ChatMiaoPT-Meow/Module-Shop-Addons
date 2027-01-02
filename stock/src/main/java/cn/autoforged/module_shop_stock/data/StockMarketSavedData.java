@@ -5,8 +5,10 @@ import cn.autoforged.module_shop_stock.StockMarketConfig;
 import cn.autoforged.module_shop_stock.market.AuditEntry;
 import cn.autoforged.module_shop_stock.market.Bar;
 import cn.autoforged.module_shop_stock.market.FeedStatus;
+import cn.autoforged.module_shop_stock.market.LegacyMigration;
 import cn.autoforged.module_shop_stock.market.Order;
 import cn.autoforged.module_shop_stock.market.Position;
+import cn.autoforged.module_shop_stock.market.PriceMath;
 import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.market.StockDef;
 import cn.autoforged.module_shop_stock.market.feed.RealFeedSavedCodec;
@@ -42,11 +44,13 @@ public final class StockMarketSavedData extends SavedData {
     private static final String NAME = "module_shop_stock";
     private static final int DATA_VERSION = 3;
     /**
-     * 区分同为 dataVersion 3 的本地 2.0.x / 2.2 / 2.3 存档；不是此值的存档首次加载前会被备份。
-     * 同时也是"波动率已迁移到小时口径"的标记：只有读到非此值的存档才做一次 volatility 迁移，保存后写成此值。
+     * v3.0 存档格式标识：全链路 priceMicro (×10_000) + qtyMicro (×10_000) + 64-bit K 线 + 26 只即装即用实盘标的。
+     * 读取任何非 zip-3.0 的旧档前均先自动备份为 {@code module_shop_stock.dat.pre-3.0.bak}，再一次性无损放大。
      */
-    public static final String FORMAT = "zip-2.3";
-    /** 2.2 存档的 format；升级到 2.3 时备份为 pre-2.3。 */
+    public static final String FORMAT = "zip-3.0";
+    /** 2.3/2.6 存档的 format（波动率已迁移，但价格与股数仍为旧整数口径）。 */
+    public static final String FORMAT_2_3 = "zip-2.3";
+    /** 2.2 存档的 format。 */
     public static final String FORMAT_2_2 = "zip-2.2";
     private static final int AUDIT_LIMIT = 200;
     private static final int ORDER_HISTORY_LIMIT = 200;
@@ -253,7 +257,7 @@ public final class StockMarketSavedData extends SavedData {
             CompoundTag out = new CompoundTag();
             out.putLong("t0", packed.t0);
             out.putIntArray("dt", packed.dt);
-            out.putIntArray("p", packed.ohlc);
+            out.putLongArray("p64", packed.ohlc64);
             out.putLongArray("v", packed.vol);
             if (packed.flags != null) {
                 out.putByteArray("f", packed.flags);
@@ -272,7 +276,11 @@ public final class StockMarketSavedData extends SavedData {
             BarCodec.Packed packed = new BarCodec.Packed();
             packed.t0 = in.getLong("t0");
             packed.dt = in.getIntArray("dt");
-            packed.ohlc = in.getIntArray("p");
+            if (in.contains("p64", Tag.TAG_LONG_ARRAY)) {
+                packed.ohlc64 = in.getLongArray("p64");
+            } else {
+                packed.ohlc = in.getIntArray("p");
+            }
             packed.vol = in.getLongArray("v");
             packed.flags = in.contains("f", Tag.TAG_BYTE_ARRAY) ? in.getByteArray("f") : null;
             BarSeries series = quote.book.series(period);
@@ -567,8 +575,10 @@ public final class StockMarketSavedData extends SavedData {
     private static StockMarketSavedData load(CompoundTag tag, HolderLookup.Provider registries) {
         StockMarketSavedData data = new StockMarketSavedData();
         int version = tag.getInt("dataVersion");
-        // 非 zip-2.3 的存档：个股 volatility 还是旧口径，读取时迁移一次；保存后 format 变成 zip-2.3，不会再迁。
-        boolean migrateVol = !FORMAT.equals(tag.getString("format"));
+        String format = tag.getString("format");
+        boolean migrateToV3 = !FORMAT.equals(format);
+        // 仅 < zip-2.3 的旧档需要迁移 volatility 到小时口径
+        boolean migrateVol = migrateToV3 && !FORMAT_2_3.equals(format);
         data.revision = tag.getLong("revision");
         data.dayKey = tag.getLong("dayKey");
         data.fund = Math.max(0L, tag.getLong("fund"));
@@ -593,9 +603,6 @@ public final class StockMarketSavedData extends SavedData {
         }
         data.loadDefs(tag, migrateVol);
         data.loadQuotes(tag, migrateVol);
-        if (migrateVol) {
-            data.setDirty();
-        }
         data.loadPositions(tag);
         data.loadOrders(tag);
         data.loadWatchlist(tag);
@@ -609,6 +616,17 @@ public final class StockMarketSavedData extends SavedData {
         if (version < 2) {
             data.migrateFromV1(tag);
         }
+        if (migrateToV3) {
+            // 无损升级 v2.x 整数价格/整数股数 -> v3.0 定点微单位（× 10_000），保留所有已有持仓与委托
+            LegacyMigration.migrateAll(data.defs.values(), data.quotes.values(), null, data.orders);
+            for (Map<String, Position> byOwner : data.positions.values()) {
+                for (Position pos : byOwner.values()) {
+                    LegacyMigration.migratePosition(pos);
+                }
+            }
+            data.setDirty();
+        }
+        // 自动补齐 26 只内置全球实盘标的（保留旧档中所有已有标的不删除）
         for (StockDef seed : StockMarket.SEED) {
             data.defs.computeIfAbsent(seed.symbol, ignored -> seed.copy());
         }
@@ -735,6 +753,7 @@ public final class StockMarketSavedData extends SavedData {
             order.buy = entry.getBoolean("buy");
             order.action = parseAction(entry.getString("action"), order.buy, entry.getBoolean("short"));
             order.price = Math.max(1L, entry.getLong("price"));
+            order.execPrice = Math.max(0L, entry.getLong("execPrice"));
             order.quantity = Math.max(0L, entry.getLong("quantity"));
             order.filled = Math.max(0L, entry.getLong("filled"));
             order.escrow = Math.max(0L, entry.getLong("escrow"));
@@ -788,18 +807,17 @@ public final class StockMarketSavedData extends SavedData {
     }
 
     private void migrateFromV1(CompoundTag tag) {
-        for (StockDef seed : StockMarket.SEED) {
-            this.defs.computeIfAbsent(seed.symbol, ignored -> seed.copy());
-        }
         ListTag quoteList = tag.getList("quotes", Tag.TAG_COMPOUND);
         long now = System.currentTimeMillis() / 1000L;
         for (int i = 0; i < quoteList.size(); i++) {
             CompoundTag entry = quoteList.getCompound(i);
             String symbol = entry.getString("symbol");
-            StockDef def = this.defs.get(symbol);
-            if (def == null) {
+            if (!StockMarket.isValidSymbol(symbol)) {
                 continue;
             }
+            long legacyPrice = Math.max(1L, entry.getLong("price"));
+            StockDef def = this.defs.computeIfAbsent(symbol,
+                    s -> new StockDef(s, s, null, "", legacyPrice, 0.03D, 3_500L));
             Quote quote = this.quotes.get(symbol);
             if (quote == null) {
                 quote = new Quote(Math.max(1L, entry.getLong("price")));
@@ -1001,6 +1019,9 @@ public final class StockMarketSavedData extends SavedData {
             out.putBoolean("buy", order.buy);
             out.putString("action", order.action.name());
             out.putLong("price", order.price);
+            if (order.execPrice > 0L) {
+                out.putLong("execPrice", order.execPrice);
+            }
             out.putLong("quantity", order.quantity);
             out.putLong("filled", order.filled);
             out.putLong("escrow", order.escrow);

@@ -34,17 +34,23 @@ class FeedParsersTest {
         assertEquals(1576.0D, moutai.dayHigh(), 1e-6);
         assertEquals(1555.88D, moutai.dayLow(), 1e-6);
         assertEquals("Tencent", moutai.providerName());
+        assertEquals("贵州茅台", moutai.displayName());
+        assertEquals(2_882_500L, moutai.marketVolumeLong()); // A-share lots (28825) * 100
         assertTrue(moutai.marketOpen());
 
         ExternalQuote tencent = map.get("hk00700");
         assertNotNull(tencent);
         assertEquals(350.6D, tencent.price(), 1e-6);
+        assertEquals("腾讯控股", tencent.displayName());
+        assertEquals(11_393_768L, tencent.marketVolumeLong());
         assertTrue(tencent.marketOpen());
 
         ExternalQuote nvda = map.get("usNVDA");
         assertNotNull(nvda);
         assertEquals(134.85D, nvda.price(), 1e-6);
         assertEquals(136.67D, nvda.prevClose(), 1e-6);
+        assertEquals("英伟达", nvda.displayName());
+        assertEquals(141_320_351L, nvda.marketVolumeLong());
         assertFalse(nvda.marketOpen());
     }
 
@@ -85,6 +91,8 @@ class FeedParsersTest {
         assertEquals(1568.0D, closed.price(), 1e-6);
         assertEquals(1565.0D, closed.prevClose(), 1e-6);
         assertEquals("Eastmoney", closed.providerName());
+        assertEquals("贵州茅台", closed.displayName());
+        assertEquals(2_882_500L, closed.marketVolumeLong());
         assertFalse(closed.marketOpen());
 
         ExternalQuote open = FeedParsers.parseEastmoneyQuote("sh600519",
@@ -110,6 +118,7 @@ class FeedParsersTest {
                   "chart": {
                     "result": [{
                       "meta": {
+                        "shortName": "NVIDIA Corporation",
                         "regularMarketPrice": 134.85,
                         "chartPreviousClose": 136.67,
                         "regularMarketDayHigh": 136.64,
@@ -141,6 +150,8 @@ class FeedParsersTest {
         assertEquals(135.45D, live.dayOpen(), 1e-6);
         assertTrue(live.marketOpen());
         assertEquals("Yahoo", live.providerName());
+        assertEquals("NVIDIA Corporation", live.displayName());
+        assertEquals(141_320_351L, live.marketVolumeLong());
 
         ExternalQuote afterClose = FeedParsers.parseYahooQuote("usNVDA", json, Instant.ofEpochSecond(1798760000L));
         assertNotNull(afterClose);
@@ -179,6 +190,8 @@ class FeedParsersTest {
         assertEquals(49250.5D, okx.prevClose(), 1e-6);
         assertTrue(okx.marketOpen());
         assertEquals("OKX", okx.providerName());
+        assertEquals("BTC", okx.displayName());
+        assertEquals(6627L, okx.marketVolumeLong());
 
         String okxCandles = """
                 {"code":"0","data":[["1798863540000","47186.5","47190","47150","47150","11.5"],["1798863480000","47185.8","47196.8","47182.6","47186.5","0.75"]]}

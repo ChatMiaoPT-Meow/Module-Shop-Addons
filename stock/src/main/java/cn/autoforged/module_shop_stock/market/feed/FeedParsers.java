@@ -69,13 +69,22 @@ public final class FeedParsers {
             if (parts.length < 35) {
                 continue;
             }
+            String displayName = parts.length > 1 ? parts[1].trim() : "";
             double price = parseDouble(parts[3]);
             if (price <= 0.0D) {
                 continue;
             }
             double prevClose = parseDouble(parts[4]);
             double dayOpen = parseDouble(parts[5]);
-            double volume = parseDouble(parts[6]);
+            double volumeRaw = parts.length > 36 ? parseDouble(parts[36]) : 0.0D;
+            if (volumeRaw <= 0.0D) {
+                volumeRaw = parseDouble(parts[6]);
+            }
+            // 腾讯财经 A 股成交量单位为「手」（100 股），港股与美股直接为「股」
+            boolean isCnAShare = canonical.startsWith("sh")
+                    || canonical.startsWith("sz")
+                    || canonical.startsWith("bj");
+            double volume = isCnAShare ? volumeRaw * 100.0D : volumeRaw;
             double dayHigh = parseDouble(parts[33]);
             if (dayHigh <= 0.0D && parts.length > 41) {
                 dayHigh = parseDouble(parts[41]);
@@ -95,7 +104,7 @@ public final class FeedParsers {
                     dayHigh > 0.0D ? dayHigh : price,
                     dayLow > 0.0D ? dayLow : price,
                     Math.max(0.0D, volume),
-                    quoteEpochSec, fetchedSec, marketOpen, "Tencent");
+                    quoteEpochSec, fetchedSec, marketOpen, "Tencent", displayName);
             out.put(canonical, quote);
         }
         return out;
@@ -201,7 +210,12 @@ public final class FeedParsers {
             double dayHigh = parseEastmoneyNumber(data.get("f44"), scale);
             double dayLow = parseEastmoneyNumber(data.get("f45"), scale);
             double dayOpen = parseEastmoneyNumber(data.get("f46"), scale);
-            double volume = parseDouble(data.get("f47"));
+            double volumeRaw = parseDouble(data.get("f47"));
+            boolean isCnAShare = canonical.startsWith("sh")
+                    || canonical.startsWith("sz")
+                    || canonical.startsWith("bj");
+            double volume = isCnAShare ? volumeRaw * 100.0D : volumeRaw;
+            String displayName = str(data.get("f58")).trim();
             double prevClose = parseEastmoneyNumber(data.get("f60"), scale);
             long status = parseLong(data.get("f292"), -1L);
             // f292 == 2 表示东财盘中交易中；其他状态（如 1/3/4/5/13）表示休市/集合竞价外/停牌
@@ -215,7 +229,7 @@ public final class FeedParsers {
                     dayHigh > 0.0D ? dayHigh : price,
                     dayLow > 0.0D ? dayLow : price,
                     Math.max(0.0D, volume),
-                    nowSec, nowSec, marketOpen, "Eastmoney");
+                    nowSec, nowSec, marketOpen, "Eastmoney", displayName);
         } catch (RuntimeException e) {
             return null;
         }
@@ -311,6 +325,10 @@ public final class FeedParsers {
             double dayLow = parseDouble(meta.get("regularMarketDayLow"));
             double volume = parseDouble(meta.get("regularMarketVolume"));
             double dayOpen = firstValidOpenFromYahoo(res);
+            String displayName = str(meta.get("shortName")).trim();
+            if (displayName.isEmpty()) {
+                displayName = str(meta.get("longName")).trim();
+            }
             long quoteEpochSec = parseLong(meta.get("regularMarketTime"), 0L);
 
             long regStart = 0L;
@@ -329,7 +347,7 @@ public final class FeedParsers {
                     dayHigh > 0.0D ? dayHigh : price,
                     dayLow > 0.0D ? dayLow : price,
                     Math.max(0.0D, volume),
-                    quoteEpochSec, now.getEpochSecond(), marketOpen, "Yahoo");
+                    quoteEpochSec, now.getEpochSecond(), marketOpen, "Yahoo", displayName);
         } catch (RuntimeException e) {
             return null;
         }
@@ -427,6 +445,9 @@ public final class FeedParsers {
             double high24h = parseDouble(row.get("high24h"));
             double low24h = parseDouble(row.get("low24h"));
             double vol24h = parseDouble(row.get("vol24h"));
+            if (vol24h <= 0.0D) {
+                vol24h = parseDouble(row.get("volCcy24h"));
+            }
             long tsMs = parseLong(row.get("ts"), 0L);
             long quoteSec = tsMs > 0L ? tsMs / 1000L : now.getEpochSecond();
             return new ExternalQuote(
@@ -436,7 +457,8 @@ public final class FeedParsers {
                     high24h > 0.0D ? high24h : price,
                     low24h > 0.0D ? low24h : price,
                     Math.max(0.0D, vol24h),
-                    quoteSec, now.getEpochSecond(), true, "OKX");
+                    quoteSec, now.getEpochSecond(), true, "OKX",
+                    FeedSymbolNormalizer.cryptoBase(canonicalCrypto));
         } catch (RuntimeException e) {
             return null;
         }
@@ -502,6 +524,9 @@ public final class FeedParsers {
             double high24h = parseDouble(row.get("high_24h"));
             double low24h = parseDouble(row.get("low_24h"));
             double vol = parseDouble(row.get("base_volume"));
+            if (vol <= 0.0D) {
+                vol = parseDouble(row.get("quote_volume"));
+            }
             double chgPct = parseDouble(row.get("change_percentage"));
             double prevClose = (Double.isFinite(chgPct) && chgPct > -99.0D)
                     ? price / (1.0D + chgPct / 100.0D)
@@ -514,7 +539,8 @@ public final class FeedParsers {
                     high24h > 0.0D ? high24h : price,
                     low24h > 0.0D ? low24h : price,
                     Math.max(0.0D, vol),
-                    nowSec, nowSec, true, "Gate");
+                    nowSec, nowSec, true, "Gate",
+                    FeedSymbolNormalizer.cryptoBase(canonicalCrypto));
         } catch (RuntimeException e) {
             return null;
         }
@@ -577,6 +603,9 @@ public final class FeedParsers {
             double high = parseDouble(row.get("highPrice"));
             double low = parseDouble(row.get("lowPrice"));
             double vol = parseDouble(row.get("volume"));
+            if (vol <= 0.0D) {
+                vol = parseDouble(row.get("quoteVolume"));
+            }
             long closeMs = parseLong(row.get("closeTime"), 0L);
             long quoteSec = closeMs > 0L ? closeMs / 1000L : now.getEpochSecond();
             return new ExternalQuote(
@@ -586,7 +615,8 @@ public final class FeedParsers {
                     high > 0.0D ? high : price,
                     low > 0.0D ? low : price,
                     Math.max(0.0D, vol),
-                    quoteSec, now.getEpochSecond(), true, "Binance");
+                    quoteSec, now.getEpochSecond(), true, "Binance",
+                    FeedSymbolNormalizer.cryptoBase(canonicalCrypto));
         } catch (RuntimeException e) {
             return null;
         }

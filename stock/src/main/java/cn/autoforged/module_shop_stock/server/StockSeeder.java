@@ -3,6 +3,7 @@ package cn.autoforged.module_shop_stock.server;
 import cn.autoforged.module_shop_stock.StockMarket;
 import cn.autoforged.module_shop_stock.StockMarketConfig;
 import cn.autoforged.module_shop_stock.data.StockMarketSavedData;
+import cn.autoforged.module_shop_stock.market.PriceMath;
 import cn.autoforged.module_shop_stock.market.PriceSource;
 import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.market.StockDef;
@@ -44,16 +45,13 @@ public final class StockSeeder {
             if (StockMarketSavedData.FORMAT.equals(format)) {
                 return;
             }
-            // zip-2.2 存档升级到 2.3（价格模型 v3 + 波动率口径迁移）；更早的存档沿用 pre-2.2 备份
-            boolean from22 = StockMarketSavedData.FORMAT_2_2.equals(format);
-            Path backup = data.resolveSibling(from22
-                    ? "module_shop_stock.dat.pre-2.3.bak"
-                    : "module_shop_stock.dat.pre-2.2.bak");
+            // 任何 < zip-3.0 的旧档（zip-2.3 / zip-2.2 / 更早）均先备份为 module_shop_stock.dat.pre-3.0.bak
+            Path backup = data.resolveSibling("module_shop_stock.dat.pre-3.0.bak");
             if (Files.exists(backup)) {
                 return;
             }
             Files.copy(data, backup);
-            LOG.info("检测到旧版股市存档（format={}），已备份为 {}；加载时会把个股波动迁移到 2.3 的小时口径",
+            LOG.info("检测到旧版股市存档（format={}），已自动备份为 {}；加载时将无损升级至 3.0 定点小数/碎股格式",
                     format.isEmpty() ? "无" : format, backup.getFileName());
         } catch (IOException | RuntimeException e) {
             LOG.warn("备份旧股市存档失败：{}", e.getMessage());
@@ -90,7 +88,8 @@ public final class StockSeeder {
                 }
                 String name = string(object, "name", symbol);
                 String sector = string(object, "sector", "");
-                long base = clampLong(object, "base", 100L, 1L, 1_000_000L);
+                double baseReal = clampDouble(object, "base", 100.0D, 0.0001D, 1_000_000_000.0D);
+                long base = PriceMath.fromDouble(baseReal);
                 double vol = clampDouble(object, "vol", 0.022D, 0.002D, 0.35D);
                 long depth = object.has("depth") || !object.has("float")
                         ? clampLong(object, "depth", 3_500L, 100L, 1_000_000L)

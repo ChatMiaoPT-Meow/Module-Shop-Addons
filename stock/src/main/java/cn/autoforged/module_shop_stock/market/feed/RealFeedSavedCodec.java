@@ -72,11 +72,13 @@ public final class RealFeedSavedCodec {
             quote.rawExternalPrice = Double.isFinite(raw) && raw > 0.0D ? raw : 0.0D;
             String prov = in.getString("feedProviderName");
             quote.feedProviderName = prov == null ? "" : prov;
+            quote.marketVolume = Math.max(0L, in.getLong("marketVolume"));
         } else {
             quote.feedStatus = FeedStatus.SIMULATED;
             quote.lastFeedEpochSec = 0L;
             quote.rawExternalPrice = 0.0D;
             quote.feedProviderName = "";
+            quote.marketVolume = 0L;
         }
     }
 
@@ -89,6 +91,9 @@ public final class RealFeedSavedCodec {
         out.putLong("lastFeedEpochSec", Math.max(0L, quote.lastFeedEpochSec));
         out.putDouble("rawExternalPrice", Double.isFinite(quote.rawExternalPrice) ? quote.rawExternalPrice : 0.0D);
         out.putString("feedProviderName", quote.feedProviderName == null ? "" : quote.feedProviderName);
+        if (quote.marketVolume > 0L) {
+            out.putLong("marketVolume", quote.marketVolume);
+        }
     }
 
     /** 读取 Position 的实盘开仓时间戳（防重登/重启绕过最小持仓冷静期）；旧档缺失默认 0。 */

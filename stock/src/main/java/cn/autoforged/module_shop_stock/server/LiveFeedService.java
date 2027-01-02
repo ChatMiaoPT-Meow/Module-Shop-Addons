@@ -176,6 +176,15 @@ public final class LiveFeedService {
         });
     }
 
+    /** 直接向熔断器写入刚拉取到的新鲜实盘报价（供 autoAdd 一键秒生效，无首跳 STALE 闪烁）。 */
+    public static void seedLiveQuote(String symbol, ExternalQuote quote) {
+        if (symbol == null || quote == null || !quote.isValid()) {
+            return;
+        }
+        long nowSec = quote.fetchedEpochSec() > 0L ? quote.fetchedEpochSec() : Instant.now().getEpochSecond();
+        BREAKER.recordSuccess(symbol, quote, nowSec);
+    }
+
     /** 异步测试单个外部代码是否可达（仅后台 HTTP，回调交付给主线程回包）。 */
     public static void testFeedAsync(PriceSource source, String canonicalExternalSymbol, double priceScale,
             String providerOverride, Consumer<FeedHttpClient.FetchResult> onComplete) {

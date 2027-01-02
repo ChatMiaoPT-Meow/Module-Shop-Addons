@@ -4,6 +4,7 @@ import cn.autoforged.module_shop_stock.StockMarketConfig;
 import cn.autoforged.module_shop_stock.data.StockMarketSavedData;
 import cn.autoforged.module_shop_stock.market.FeedStatus;
 import cn.autoforged.module_shop_stock.market.Order;
+import cn.autoforged.module_shop_stock.market.PriceMath;
 import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.market.StockDef;
 import cn.autoforged.module_shop_stock.market.feed.ExternalQuote;
@@ -61,7 +62,7 @@ public final class MarketEngine {
         for (StockDef def : data.defs().values()) {
             Quote quote = quoteOf(data, def);
             if (def.isRealFeed()) {
-                tickRealFeed(data, def, quote, nowSecond, barSeconds, barLimit);
+                tickRealFeed(server, data, def, quote, nowSecond, barSeconds, barLimit);
                 continue;
             }
             quote.feedStatus = FeedStatus.SIMULATED;
@@ -216,8 +217,8 @@ public final class MarketEngine {
         MarketMakerEngine.rebuildOrderBook(data, def, quote);
     }
 
-    /** 实盘标的每个行情 tick 仅做 O(1) 无锁快照同步 + 历史回填消费，严禁主线程网络阻塞。 */
-    static void tickRealFeed(StockMarketSavedData data, StockDef def, Quote quote,
+    /** 实盘标的每个行情 tick 仅做 O(1) 无锁快照同步 + 历史回填消费 + 异动快讯检测，严禁主线程网络阻塞。 */
+    static void tickRealFeed(MinecraftServer server, StockMarketSavedData data, StockDef def, Quote quote,
             long nowSecond, int barSeconds, int barLimit) {
         LiveFeedService.consumeBackfill(def, quote);
         LiveFeedService.requestBackfillIfNeeded(def, quote);
@@ -230,8 +231,13 @@ public final class MarketEngine {
         ExternalQuote eq = snap.quote();
         if (eq != null && eq.isValid()) {
             boolean firstRealQuote = quote.rawExternalPrice <= 0.0D;
+            long prevMarketVol = quote.marketVolume;
             quote.rawExternalPrice = eq.price();
             quote.feedProviderName = eq.providerName();
+            long nextMarketVol = eq.marketVolumeLong();
+            if (nextMarketVol > 0L) {
+                quote.marketVolume = nextMarketVol;
+            }
 
             long nextPrice = eq.scaledPrice(def.priceScale);
             long scaledPrevClose = eq.scaledPrevClose(def.priceScale, nextPrice);
@@ -254,15 +260,21 @@ public final class MarketEngine {
             quote.dayHigh = scaledDayHigh;
             quote.dayLow = scaledDayLow;
 
+            long deltaBarVol = (prevMarketVol > 0L && nextMarketVol > prevMarketVol)
+                    ? Math.min(100_000_000L, nextMarketVol - prevMarketVol)
+                    : 0L;
             if (snap.status() == FeedStatus.LIVE || quote.bars.isEmpty()) {
-                quote.sample(nowSecond, barSeconds, barLimit);
+                quote.sampleWithWick(nowSecond, barSeconds, barLimit, nextPrice, nextPrice, deltaBarVol);
+            }
+            if (!firstRealQuote && server != null) {
+                NewsEngine.checkRealMover(server, data, def, quote);
             }
         }
         MarketMakerEngine.rebuildOrderBook(data, def, quote);
     }
 
-    static void applyImpact(StockMarketSavedData data, StockDef def, Quote quote, long quantity, boolean buySide) {
-        if (quantity <= 0L) {
+    static void applyImpact(StockMarketSavedData data, StockDef def, Quote quote, long qtyMicro, boolean buySide) {
+        if (qtyMicro <= 0L) {
             return;
         }
         // 实盘标的价格由真实外盘驱动，玩家成交不人为扭曲外盘基准价，仅刷新盘口
@@ -270,24 +282,25 @@ public final class MarketEngine {
             MarketMakerEngine.rebuildOrderBook(data, def, quote);
             return;
         }
+        double shares = PriceMath.qtyToDouble(qtyMicro);
         if (isV3()) {
-            applyImpactV3(data, def, quote, quantity, buySide);
+            applyImpactV3(data, def, quote, shares, buySide);
             return;
         }
         double depth = Math.max(1.0D, def.depth);
-        double impact = Math.min(0.045D, quantity / depth * 0.012D);
+        double impact = Math.min(0.045D, shares / depth * 0.012D);
         long next = Math.round(quote.price * (buySide ? 1.0D + impact : 1.0D - impact));
         quote.moveTo(clamp(def, quote, next));
         quote.trend += (buySide ? 1.0D : -1.0D) * impact * 0.25D;
         MarketMakerEngine.rebuildOrderBook(data, def, quote);
     }
 
-    static void applyImpactV3(StockMarketSavedData data, StockDef def, Quote quote, long quantity, boolean buySide) {
+    static void applyImpactV3(StockMarketSavedData data, StockDef def, Quote quote, double shares, boolean buySide) {
         PriceParams params = StockMarketConfig.priceParams();
         PriceModelV3.Env env = envOf(params, def, quote, 1.0D);
         PriceModelV3.State state = stateOf(quote);
         double sigmaNow = state.sigma > 0.0D ? state.sigma : env.sigmaBase;
-        double impact = ImpactModel.magnitude(params, quantity, def.depth, sigmaNow);
+        double impact = ImpactModel.magnitude(params, shares, def.depth, sigmaNow);
         double spot = ImpactModel.apply(params, state, impact, buySide, env.sigmaBase);
         double[] band = PriceModelV3.band(params, env, state.price);
         state.price = PriceModelV3.clamp(spot, band[0], band[1]);
@@ -303,23 +316,26 @@ public final class MarketEngine {
 
     static long lowerBound(StockDef def, Quote quote) {
         if (def != null && def.isRealFeed()) {
-            return Math.max(1L, StockMarketConfig.MIN_PRICE.get());
+            // 实盘标的允许低至 $0.0001（支持 DOGE / SHIB 等低价币），绝不硬截断到 1.00
+            return 1L;
         }
-        return Math.max(1L, Math.max(StockMarketConfig.MIN_PRICE.get(), def.basePrice / 4L));
+        return Math.max(1L, Math.max(StockMarketConfig.minPriceMicro(), def.basePrice / 4L));
     }
 
     static long upperBound(StockDef def, Quote quote) {
         if (def != null && def.isRealFeed()) {
             long ref = quote != null ? Math.max(quote.price, def.basePrice) : def.basePrice;
-            long dynamicMax = Math.min(RealFeedPolicy.MAX_SCALED_PRICE, Math.max(StockMarketConfig.MAX_PRICE.get(), ref * 2L));
+            long dynamicMax = Math.min(RealFeedPolicy.MAX_SCALED_PRICE,
+                    Math.max(StockMarketConfig.maxPriceMicro(), ref > PriceMath.MAX_PRICE_MICRO / 2L
+                            ? PriceMath.MAX_PRICE_MICRO : ref * 2L));
             return Math.max(lowerBound(def, quote), dynamicMax);
         }
-        long max = Math.min(StockMarketConfig.MAX_PRICE.get(), def.basePrice * 4L);
+        long max = Math.min(StockMarketConfig.maxPriceMicro(), def.basePrice * 4L);
         return Math.max(lowerBound(def, quote), max);
     }
 
     public static Quote quoteOf(StockMarketSavedData data, StockDef def) {
-        return data.ensureQuote(def, StockMarketConfig.MIN_PRICE.get(), StockMarketConfig.MAX_PRICE.get());
+        return data.ensureQuote(def, StockMarketConfig.minPriceMicro(), StockMarketConfig.maxPriceMicro());
     }
 
     static void rollDayIfNeeded(StockMarketSavedData data) {

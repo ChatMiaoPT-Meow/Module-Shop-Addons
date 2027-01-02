@@ -112,6 +112,7 @@ class RealFeedSavedCodecTest {
         quote.lastFeedEpochSec = 1_798_863_588L;
         quote.rawExternalPrice = 47_150.0D;
         quote.feedProviderName = "OKX";
+        quote.marketVolume = 678_010L;
         MapTag quoteTag = new MapTag();
         RealFeedSavedCodec.writeQuoteFields(btc, quote, quoteTag);
 
@@ -121,6 +122,7 @@ class RealFeedSavedCodecTest {
         assertEquals(1_798_863_588L, reloadedQuote.lastFeedEpochSec);
         assertEquals(47_150.0D, reloadedQuote.rawExternalPrice, 1e-6);
         assertEquals("OKX", reloadedQuote.feedProviderName);
+        assertEquals(678_010L, reloadedQuote.marketVolume);
 
         // Position hold-cooldown timestamps persist across restarts
         Position pos = new Position();

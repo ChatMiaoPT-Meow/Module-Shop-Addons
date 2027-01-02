@@ -12,6 +12,7 @@ import cn.autoforged.module_shop.client.ui.widget.SkiaTextField;
 import cn.autoforged.module_shop_stock.client.ChartRenderer;
 import cn.autoforged.module_shop_stock.client.StockMarketState;
 import cn.autoforged.module_shop_stock.market.FeedStatus;
+import cn.autoforged.module_shop_stock.market.PriceMath;
 import cn.autoforged.module_shop_stock.market.bars.BarPeriod;
 import io.github.humbleui.skija.Canvas;
 import java.util.ArrayList;
@@ -34,8 +35,8 @@ public final class QuoteView implements StockView {
     private static final float TABLE_MIN_W = 200.0F;
     private static final float DETAIL_MIN_W = 176.0F;
     /** 详情栏够宽时改双栏：左 K 线，右盘口 + 下单。 */
-    private static final float WIDE_DETAIL_W = 400.0F;
-    private static final float SIDE_W = 176.0F;
+    private static final float WIDE_DETAIL_W = 412.0F;
+    private static final float SIDE_W = 192.0F;
 
     /** 跨界面重建保留：表格滚动、排序、行业与范围筛选。 */
     private static final ListTable TABLE = new ListTable();
@@ -49,6 +50,7 @@ public final class QuoteView implements StockView {
 
     private final Ui.Hits hits = new Ui.Hits();
     private SkiaTextField search;
+    private SkiaTextField amountField;
     private SkiaTextField quantity;
     private SkiaTextField price;
 
@@ -58,6 +60,8 @@ public final class QuoteView implements StockView {
     private float scopeY;
     private float[][] modeRects = new float[0][2];
     private float modeY;
+    private float[][] unitRects = new float[0][2];
+    private float unitY;
     private final float[] chartRect = new float[4];
     private final float[] chipRect = new float[4];
     private boolean chartShown;
@@ -81,16 +85,25 @@ public final class QuoteView implements StockView {
         });
         host.registerInput(this.search.editBox());
 
-        this.quantity = new SkiaTextField(host.screen(), host.font(), 7)
-                .placeholder(tr("gui.stock.quantity")).fontSize(V2.FS_S);
-        this.quantity.editBox().setFilter(text -> text.chars().allMatch(Character::isDigit));
+        this.amountField = new SkiaTextField(host.screen(), host.font(), 10)
+                .placeholder(tr("gui.stock.v3.amount_placeholder")).fontSize(V2.FS_S);
+        this.amountField.editBox().setFilter(text -> text.chars().allMatch(Character::isDigit));
+        this.amountField.setValue(StockMarketState.amountText);
+        this.amountField.onChange(text -> StockMarketState.amountText = text);
+        host.registerInput(this.amountField.editBox());
+
+        this.quantity = new SkiaTextField(host.screen(), host.font(), 12)
+                .placeholder(tr("gui.stock.v3.qty_placeholder")).fontSize(V2.FS_S);
+        this.quantity.editBox().setFilter(text -> text.chars().allMatch(ch -> Character.isDigit(ch) || ch == '.')
+                && text.indexOf('.') == text.lastIndexOf('.'));
         this.quantity.setValue(StockMarketState.quantity);
         this.quantity.onChange(text -> StockMarketState.quantity = text);
         host.registerInput(this.quantity.editBox());
 
-        this.price = new SkiaTextField(host.screen(), host.font(), 7)
+        this.price = new SkiaTextField(host.screen(), host.font(), 12)
                 .placeholder(tr("gui.stock.price")).fontSize(V2.FS_S);
-        this.price.editBox().setFilter(text -> text.chars().allMatch(Character::isDigit));
+        this.price.editBox().setFilter(text -> text.chars().allMatch(ch -> Character.isDigit(ch) || ch == '.')
+                && text.indexOf('.') == text.lastIndexOf('.'));
         this.price.setValue(StockMarketState.limitPrice);
         this.price.onChange(text -> StockMarketState.limitPrice = text);
         host.registerInput(this.price.editBox());
@@ -166,6 +179,7 @@ public final class QuoteView implements StockView {
 
     private static long sortValue(String symbol) {
         StockMarketState.Quote q = StockMarketState.quote(symbol);
+        StockMarketState.Def def = StockMarketState.def(symbol);
         if (q == null) {
             return 0L;
         }
@@ -173,7 +187,7 @@ public final class QuoteView implements StockView {
             case "price" -> q.price;
             case "chg" -> q.price - baseOf(q);
             case "pct" -> q.changeBps();
-            case "vol" -> q.volume;
+            case "vol" -> q.displayVolume(def);
             default -> 0L;
         };
     }
@@ -182,13 +196,13 @@ public final class QuoteView implements StockView {
         List<Col> out = new ArrayList<>();
         out.add(new Col("code", tr("gui.stock.v2.col.code"), 42, Text.Align.LEFT, false));
         out.add(new Col("name", tr("gui.stock.v2.col.name"), 0, Text.Align.LEFT, false));
-        out.add(new Col("price", tr("gui.stock.v2.col.price"), 40, Text.Align.RIGHT, true));
+        out.add(new Col("price", tr("gui.stock.v2.col.price"), 44, Text.Align.RIGHT, true));
         if (tw >= 340) {
-            out.add(new Col("chg", tr("gui.stock.v2.col.chg"), 34, Text.Align.RIGHT, true));
+            out.add(new Col("chg", tr("gui.stock.v2.col.chg"), 38, Text.Align.RIGHT, true));
         }
         out.add(new Col("pct", tr("gui.stock.v2.col.pct"), 44, Text.Align.RIGHT, true));
         if (tw >= 250) {
-            out.add(new Col("vol", tr("gui.stock.v2.col.vol"), 46, Text.Align.RIGHT, true));
+            out.add(new Col("vol", tr("gui.stock.v2.col.vol"), 44, Text.Align.RIGHT, true));
         }
         out.add(new Col("star", "★", 14, Text.Align.CENTER, false));
         return out;
@@ -433,15 +447,15 @@ public final class QuoteView implements StockView {
                             cx, cy, cw, Text.Align.LEFT);
                     case "name" -> drawNameCell(cv, def, q, symbol, selected, cx, cy, cw);
                     case "sector" -> V2.text(cv, def.sector, V2.FS_S, ShopTheme.text3(), cx, cy, cw, Text.Align.LEFT);
-                    case "price" -> V2.semibold(cv, V2.money(q.price), V2.FS, trend, cx, cy, cw, Text.Align.RIGHT);
-                    case "chg" -> V2.medium(cv, Ui.signed(chg), V2.FS_S, trend, cx, cy, cw, Text.Align.RIGHT);
+                    case "price" -> V2.semibold(cv, Ui.price(q.price), V2.FS, trend, cx, cy, cw, Text.Align.RIGHT);
+                    case "chg" -> V2.medium(cv, Ui.signedPrice(chg), V2.FS_S, trend, cx, cy, cw, Text.Align.RIGHT);
                     case "pct" -> V2.semibold(cv, Ui.pct(bps), V2.FS_S, trend, cx, cy, cw, Text.Align.RIGHT);
-                    case "open" -> V2.medium(cv, q.dayOpen > 0L ? V2.money(q.dayOpen) : "—", V2.FS_S,
+                    case "open" -> V2.medium(cv, q.dayOpen > 0L ? Ui.price(q.dayOpen) : "—", V2.FS_S,
                             ShopTheme.text2(), cx, cy, cw, Text.Align.RIGHT);
-                    case "prev" -> V2.medium(cv, baseOf(q) > 0L ? V2.money(baseOf(q)) : "—", V2.FS_S,
+                    case "prev" -> V2.medium(cv, baseOf(q) > 0L ? Ui.price(baseOf(q)) : "—", V2.FS_S,
                             ShopTheme.text2(), cx, cy, cw, Text.Align.RIGHT);
-                    case "vol" -> V2.medium(cv, V2.money(q.volume), V2.FS_S, ShopTheme.text2(), cx, cy, cw,
-                            Text.Align.RIGHT);
+                    case "vol" -> V2.medium(cv, Ui.marketVolume(q.displayVolume(def)), V2.FS_S, ShopTheme.text2(),
+                            cx, cy, cw, Text.Align.RIGHT);
                     case "star" -> {
                         boolean watched = StockMarketState.watch().contains(symbol);
                         V2.text(cv, watched ? "★" : "☆", V2.FS,
@@ -537,14 +551,14 @@ public final class QuoteView implements StockView {
             float bookHeight = 9.0F + 5 * BOOK_ROW + 3.0F;
             drawBook(c, f, q, sx, top, sideW);
             float formAvailH = bottom - (top + bookHeight + 4.0F);
-            boolean sideCompact = compact || formAvailH < (realFeed ? 112.0F : 102.0F);
+            boolean sideCompact = compact || formAvailH < 108.0F;
             drawForm(c, f, def, q, pos, sx, top + bookHeight + 4.0F, sideW, sideCompact);
             updateChart(def.symbol);
             return;
         }
 
         // 自上而下：统计格（高度够才画）、K 线（吃掉剩余高度）、盘口、下单区
-        float formH = (compact ? 63.0F : 100.0F) + (realFeed ? 10.5F : 0.0F);
+        float formH = compact ? (StockMarketState.limitMode ? 96.0F : 78.0F) : 107.0F;
         float bookH = 9.0F + 5 * BOOK_ROW + 3.0F;
         float rest = y + h - 3.0F - formH - bookH - cy - CHIP_H - 4.0F;
         boolean stats = !compact && rest - 36.0F >= 70.0F;
@@ -569,7 +583,7 @@ public final class QuoteView implements StockView {
         long bps = q.changeBps();
         int trend = Ui.trend(bps);
         float half = w * 0.5F;
-        V2.bold(c, V2.money(q.price), 11.5F, trend, x + half, y + 7.0F, half, Text.Align.RIGHT);
+        V2.bold(c, Ui.price(q.price), 11.5F, trend, x + half, y + 7.0F, half, Text.Align.RIGHT);
         float nw = V2.bold(c, def.label(), V2.FS_T, ShopTheme.text(), x, y + 7.0F, half - 2.0F, Text.Align.LEFT);
         if (half - nw > 22.0F) {
             V2.medium(c, def.symbol, V2.FS_S, ShopTheme.text3(), x + nw + 3.0F, y + 7.5F, half - nw - 5.0F,
@@ -622,17 +636,18 @@ public final class QuoteView implements StockView {
         }
         if (!pos.isEmpty()) {
             String held = pos.quantity > 0L && pos.shortQuantity > 0L
-                    ? tr("gui.stock.v2.tag.held_both", pos.quantity, pos.shortQuantity)
-                    : pos.quantity > 0L ? tr("gui.stock.v2.tag.held_long", V2.money(pos.quantity))
-                    : tr("gui.stock.v2.tag.held_short", V2.money(pos.shortQuantity));
+                    ? tr("gui.stock.v2.tag.held_both", Ui.qty(pos.quantity), Ui.qty(pos.shortQuantity))
+                    : pos.quantity > 0L ? tr("gui.stock.v2.tag.held_long", Ui.qty(pos.quantity))
+                    : tr("gui.stock.v2.tag.held_short", Ui.qty(pos.shortQuantity));
             if (cursor + V2.tagWidth(held) < limit) {
                 V2.tag(c, held, ShopTheme.accent(), cursor, ty);
             }
         }
         long chg = q.price - baseOf(q);
-        V2.semibold(c, Ui.signed(chg) + "  " + Ui.pct(bps), V2.FS_S, trend, x + w - 70.0F, ty, 70.0F, Text.Align.RIGHT);
+        V2.semibold(c, Ui.signedPrice(chg) + "  " + Ui.pct(bps), V2.FS_S, trend, x + w - 78.0F, ty, 78.0F,
+                Text.Align.RIGHT);
 
-        // 4. 实盘行情元信息微胶囊条：外部代码、原始实盘价与缩放比例、数据源与刷新新鲜度
+        // 4. 实盘行情元信息微胶囊条：外部代码、1:1 真实行情来源与成交量、刷新新鲜度
         if (def.isRealFeed()) {
             float my = y + 26.5F;
             float mh = 9.5F;
@@ -643,13 +658,21 @@ public final class QuoteView implements StockView {
             Draw.fill(c, x, my, w, mh, mh * 0.5F, barBg);
 
             String ext = def.externalSymbol.isEmpty() ? def.symbol : def.externalSymbol;
-            String scaleStr = StockMarketState.formatScale(def.priceScale);
-            String rawStr = StockMarketState.formatExternalPrice(q.rawExternalPrice);
-            String meta = q.rawExternalPrice > 0.0D
-                    ? tr("gui.stock.v2.real.meta", rawStr, scaleStr)
-                    : tr("gui.stock.v2.real.meta_syncing", scaleStr);
             String prov = q.feedProviderName == null ? "" : q.feedProviderName.trim();
-            String leftText = prov.isEmpty() ? ext + " · " + meta : ext + " · " + meta + " · " + prov;
+            String volStr = Ui.marketVolume(q.displayVolume(def));
+            String leftText;
+            if (q.price <= 0L && q.rawExternalPrice <= 0.0D) {
+                leftText = ext + " · " + tr("gui.stock.v3.real.syncing");
+            } else {
+                StringBuilder sb = new StringBuilder(ext);
+                if (!prov.isEmpty()) {
+                    sb.append(" · ").append(prov);
+                }
+                if (q.marketVolume > 0L) {
+                    sb.append(" · ").append(tr("gui.stock.v3.real.vol_inline", volStr));
+                }
+                leftText = sb.toString();
+            }
 
             String rightText = "";
             int rightColor = ShopTheme.text3();
@@ -675,7 +698,7 @@ public final class QuoteView implements StockView {
                 String feedText = !StockMarketState.realFeedEnabled
                         ? tr("gui.stock.v2.feed.disabled")
                         : Ui.feedLabel(q.feedStatus, false);
-                String tip = tr("gui.stock.v2.real.tip_detail", ext, rawStr, scaleStr,
+                String tip = tr("gui.stock.v3.real.tip_detail", ext, Ui.price(q.price), volStr,
                         prov.isEmpty() ? def.providerOverride : prov, feedText);
                 if (StockMarketState.realFeedMinHoldSeconds > 0) {
                     tip += tr("gui.stock.v2.real.tip_hold", StockMarketState.realFeedMinHoldSeconds);
@@ -689,17 +712,21 @@ public final class QuoteView implements StockView {
             StockMarketState.Position pos, float x, float y, float w) {
         long profit = StockMarketState.positionProfit(def.symbol);
         long avg = pos.quantity > 0L ? pos.averageCost() : pos.shortQuantity > 0L ? pos.averageShortPrice() : 0L;
+        String sixthLabel = tr(def.isRealFeed() ? "gui.stock.v3.stat.spread" : "gui.stock.v2.stat.vola");
+        String sixthVal = def.isRealFeed()
+                ? String.format(Locale.ROOT, "%.2f%%", StockMarketState.realFeedSpreadBps / 100.0D)
+                : String.format(Locale.ROOT, "%.1f%%", def.volatility * 100.0D);
         String[] labels = {tr("gui.stock.v2.stat.open"), tr("gui.stock.v2.stat.high"), tr("gui.stock.v2.stat.low"),
-                tr("gui.stock.v2.stat.prev"), tr("gui.stock.v2.stat.vol"), tr("gui.stock.v2.stat.vola"),
+                tr("gui.stock.v2.stat.prev"), tr("gui.stock.v2.stat.vol"), sixthLabel,
                 tr("gui.stock.v2.stat.avg"), tr("gui.stock.v2.stat.pnl")};
         String[] values = {
-                q.dayOpen > 0L ? V2.money(q.dayOpen) : "—",
-                q.dayHigh > 0L ? V2.money(q.dayHigh) : "—",
-                q.dayLow > 0L ? V2.money(q.dayLow) : "—",
-                baseOf(q) > 0L ? V2.money(baseOf(q)) : "—",
-                compact(q.volume),
-                String.format(Locale.ROOT, "%.1f%%", def.volatility * 100.0D),
-                avg > 0L ? V2.money(avg) : "—",
+                q.dayOpen > 0L ? Ui.price(q.dayOpen) : "—",
+                q.dayHigh > 0L ? Ui.price(q.dayHigh) : "—",
+                q.dayLow > 0L ? Ui.price(q.dayLow) : "—",
+                baseOf(q) > 0L ? Ui.price(baseOf(q)) : "—",
+                Ui.marketVolume(q.displayVolume(def)),
+                sixthVal,
+                avg > 0L ? Ui.price(avg) : "—",
                 pos.isEmpty() ? "—" : Ui.signed(profit)};
         int[] colors = {ShopTheme.text(), Ui.accent(ShopTheme.red()), Ui.accent(ShopTheme.green()), ShopTheme.text(),
                 ShopTheme.text(), ShopTheme.text(), ShopTheme.text(),
@@ -712,16 +739,6 @@ public final class QuoteView implements StockView {
             V2.semibold(c, values[i], V2.FS_S, colors[i], cx, cy + 12.0F, cw - 2.0F, Text.Align.LEFT);
         }
         Draw.hairline(c, x, y + 34.5F, w, ShopTheme.borderDim());
-    }
-
-    private static String compact(long v) {
-        if (v >= 1_000_000L) {
-            return String.format(Locale.ROOT, "%.1fM", v / 1_000_000.0D);
-        }
-        if (v >= 100_000L) {
-            return String.format(Locale.ROOT, "%.0fk", v / 1000.0D);
-        }
-        return V2.money(v);
     }
 
     // K 线：周期切换 + 图
@@ -790,21 +807,29 @@ public final class QuoteView implements StockView {
         return tr("gui.stock.period." + period.id());
     }
 
-    // 五档盘口：左买右卖，字号不小于 FS_S，点击填入限价
+    // 五档盘口：左买右卖，自适应小数刻度，点击填入限价
     private static long bidPrice(StockMarketState.Quote q, int i) {
-        return q.bidPrices[i] > 0L ? q.bidPrices[i] : Math.max(1L, q.price - i - 1L);
+        if (q.bidPrices[i] > 0L) {
+            return q.bidPrices[i];
+        }
+        long step = PriceMath.adaptiveTickMicro(q.price);
+        return Math.max(1L, q.price - step * (i + 1L));
     }
 
     private static long bidVol(StockMarketState.Quote q, int i) {
-        return q.bidVolumes[i] > 0L ? q.bidVolumes[i] : (i + 1L) * 45L;
+        return q.bidVolumes[i] > 0L ? q.bidVolumes[i] : (i + 1L) * 45L * PriceMath.QTY_SCALE;
     }
 
     private static long askPrice(StockMarketState.Quote q, int i) {
-        return q.askPrices[i] > 0L ? q.askPrices[i] : q.price + i + 1L;
+        if (q.askPrices[i] > 0L) {
+            return q.askPrices[i];
+        }
+        long step = PriceMath.adaptiveTickMicro(q.price);
+        return q.price + step * (i + 1L);
     }
 
     private static long askVol(StockMarketState.Quote q, int i) {
-        return q.askVolumes[i] > 0L ? q.askVolumes[i] : (i + 1L) * 40L;
+        return q.askVolumes[i] > 0L ? q.askVolumes[i] : (i + 1L) * 40L * PriceMath.QTY_SCALE;
     }
 
     private void drawBook(Canvas c, AddonFrame f, StockMarketState.Quote q, float x, float y, float w) {
@@ -813,7 +838,7 @@ public final class QuoteView implements StockView {
         for (int i = 0; i < StockMarketState.BOOK_LEVELS; i++) {
             maxVol = Math.max(maxVol, Math.max(askVol(q, i), bidVol(q, i)));
         }
-        long limit = StockMarketState.limitMode ? StockMarketState.parseLong(StockMarketState.limitPrice, -1L) : -1L;
+        long limit = StockMarketState.limitMode ? StockMarketState.parsePriceMicro(StockMarketState.limitPrice, -1L) : -1L;
         for (int side = 0; side < 2; side++) {
             boolean bid = side == 0;
             float cx = x + side * (half + 4.0F);
@@ -827,7 +852,7 @@ public final class QuoteView implements StockView {
                 float ry = y + 9.0F + i * BOOK_ROW;
                 long p = bid ? bidPrice(q, i) : askPrice(q, i);
                 long v = bid ? bidVol(q, i) : askVol(q, i);
-                float depth = (half - 1.0F) * Math.min(1.0F, v / (float) maxVol);
+                float depth = (half - 1.0F) * (float) Math.min(1.0D, (double) v / (double) maxVol);
                 Draw.fill(c, cx + half - depth, ry + 0.5F, depth, BOOK_ROW - 1.0F, 2.0F, Draw.alpha(color, 0.16F));
                 boolean over = Ui.in(f.mouseX(), f.mouseY(), cx, ry, half, BOOK_ROW);
                 if (over) {
@@ -840,18 +865,18 @@ public final class QuoteView implements StockView {
                 float cyRow = ry + BOOK_ROW / 2.0F;
                 V2.text(c, tr(bid ? "gui.stock.book_bid_level" : "gui.stock.book_ask_level", i + 1), V2.FS_S,
                         ShopTheme.text3(), cx + 1.5F, cyRow, 12.0F, Text.Align.LEFT);
-                V2.medium(c, V2.money(p), V2.FS_S, textColor, cx + 12.0F, cyRow, half * 0.5F, Text.Align.LEFT);
-                V2.medium(c, compact(v), V2.FS_S, ShopTheme.text2(), cx, cyRow, half - 2.0F, Text.Align.RIGHT);
+                V2.medium(c, Ui.price(p), V2.FS_S, textColor, cx + 12.0F, cyRow, half * 0.56F, Text.Align.LEFT);
+                V2.medium(c, Ui.bookQty(v), V2.FS_S, ShopTheme.text2(), cx, cyRow, half - 2.0F, Text.Align.RIGHT);
                 this.hits.add(cx, ry, half, BOOK_ROW, (bid ? "bid:" : "ask:") + i);
             }
         }
     }
 
-    // ---- 下单区
+    // ---- 下单区（按金额 / 按股数双模式 + 碎股快捷比例 + 唯一底栏合规声明）
 
     private static long refPrice(StockMarketState.Quote q) {
         return StockMarketState.limitMode
-                ? Math.max(1L, StockMarketState.parseLong(StockMarketState.limitPrice, q.price))
+                ? Math.max(1L, StockMarketState.parsePriceMicro(StockMarketState.limitPrice, q.price))
                 : q.price;
     }
 
@@ -860,69 +885,127 @@ public final class QuoteView implements StockView {
         this.formShown = true;
         float mx = f.mouseX();
         float my = f.mouseY();
-        float gap = 3.5F;
+        float gap = 3.0F;
         float cursor = y;
 
-        // 行 A：市价 / 限价（compact 时右侧直接放限价输入）
+        // 行 A：左 [市价 | 限价] + 右 [按金额 | 按股数]
         this.modeY = cursor;
         String[] modes = {tr("gui.stock.market"), tr("gui.stock.limit")};
-        this.modeRects = V2.segmented(c, modes, StockMarketState.limitMode ? 1 : 0, x, cursor, null);
-        float afterSeg = V2.segmentedRight(this.modeRects) + ShopTheme.CTRL_GAP;
-        if (compact) {
-            placePrice(c, f, def, q, afterSeg, cursor, x + w - afterSeg);
+        this.modeRects = Ui.segmentedNested(c, modes, StockMarketState.limitMode ? 1 : 0, x, cursor, mx, my);
+        String[] units = {tr("gui.stock.v3.mode.amount"), tr("gui.stock.v3.mode.qty")};
+        float unitW = 3.0F
+                + V2.width(units[0], V2.FS_S, StockMarketState.byAmountMode ? ShopTheme.semibold() : ShopTheme.regular()) + 14.0F
+                + V2.width(units[1], V2.FS_S, !StockMarketState.byAmountMode ? ShopTheme.semibold() : ShopTheme.regular()) + 14.0F;
+        this.unitY = cursor;
+        float ux = Math.max(V2.segmentedRight(this.modeRects) + 4.0F, x + w - unitW);
+        this.unitRects = Ui.segmentedNested(c, units, StockMarketState.byAmountMode ? 0 : 1, ux, cursor, mx, my);
+        cursor += V2.CTRL + gap;
+
+        // 行 B：金额输入框（默认）或碎股数量输入框
+        if (StockMarketState.byAmountMode) {
+            this.quantity.visible(false);
+            this.amountField.bounds(x, cursor, w, V2.CTRL).visible(true);
+            this.amountField.render(c, mx, my, f.dtMs());
         } else {
-            V2.text(c, tr("gui.stock.v2.can_close", V2.money(pos.available()), V2.money(pos.availableShort())),
-                    V2.FS_S, ShopTheme.text2(), afterSeg, cursor + V2.CTRL / 2.0F, x + w - afterSeg, Text.Align.RIGHT);
+            this.amountField.visible(false);
+            this.quantity.bounds(x, cursor, w, V2.CTRL).visible(true);
+            this.quantity.render(c, mx, my, f.dtMs());
         }
         cursor += V2.CTRL + gap;
 
-        // 行 B：数量 + 满仓 + 清仓
-        float qb = 24.0F;
-        float qx = x + w - qb * 2.0F - ShopTheme.CTRL_GAP;
-        this.quantity.bounds(x, cursor, Math.max(20.0F, qx - x - ShopTheme.CTRL_GAP), V2.CTRL).visible(true);
-        this.quantity.render(c, mx, my, f.dtMs());
-        Ui.button(c, this.hits, "fill", tr("gui.stock.fill_buy"), V2.Btn.NORMAL, qx, cursor, qb, V2.CTRL, mx, my);
-        Ui.button(c, this.hits, "clear", tr("gui.stock.fill_sell"), V2.Btn.NORMAL, qx + qb + ShopTheme.CTRL_GAP, cursor,
-                qb, V2.CTRL, mx, my);
-        cursor += V2.CTRL + gap;
+        // 行 B2：快捷仓位胶囊（25% / 50% / 75% / 满仓 / 清仓）
+        float pillH = 11.5F;
+        float pillGap = 2.5F;
+        float pillW = (w - pillGap * 4.0F) / 5.0F;
+        String[] pIds = {"pct:25", "pct:50", "pct:75", "pct:100", "clear"};
+        String[] pLabels = {"25%", "50%", "75%", tr("gui.stock.fill_buy"), tr("gui.stock.fill_sell")};
+        for (int i = 0; i < 5; i++) {
+            float px = x + i * (pillW + pillGap);
+            boolean closeBtn = i == 4;
+            boolean activeClose = !closeBtn || pos.available() > 0L || pos.availableShort() > 0L;
+            boolean over = activeClose && Ui.in(mx, my, px, cursor, pillW, pillH);
+            float r = pillH * 0.5F;
+            int bg = !activeClose
+                    ? (ShopTheme.dark() ? 0x10FFFFFF : 0x0A0E1E38)
+                    : over
+                            ? Draw.alpha(ShopTheme.accent(), ShopTheme.dark() ? 0.28F : 0.16F)
+                            : (ShopTheme.dark() ? 0x18FFFFFF : 0x120E1E38);
+            int fg = !activeClose ? ShopTheme.text3() : over ? Ui.accent(ShopTheme.accent()) : ShopTheme.text2();
+            Draw.fill(c, px, cursor, pillW, pillH, r, bg);
+            V2.medium(c, pLabels[i], V2.FS_XS, fg, px, cursor + pillH * 0.5F, pillW, Text.Align.CENTER);
+            if (activeClose) {
+                this.hits.add(px, cursor, pillW, pillH, pIds[i]);
+            }
+        }
+        cursor += pillH + gap;
 
-        // 行 C：限价（非 compact）
-        if (!compact) {
+        // 行 C：限价输入（compact 且市价模式时省略以留给 K 线，其余展示限价框或市价/休市状态提示）
+        if (!compact || StockMarketState.limitMode) {
             placePrice(c, f, def, q, x, cursor, w);
             cursor += V2.CTRL + gap;
-        }
-
-        // 预估：金额 + 手续费 + 含费合计
-        long qty = StockMarketState.parseLong(StockMarketState.quantity, 0L);
-        long ref = refPrice(q);
-        long amount = StockMarketState.multiply(Math.max(0L, qty), ref);
-        long fee = StockMarketState.fee(amount);
-        boolean any = amount > 0L;
-        if (compact) {
-            V2.text(c, tr("gui.stock.v2.est.short", any ? V2.money(amount) : "—"), V2.FS_S, ShopTheme.text2(), x,
-                    cursor + 4.5F, w * 0.5F, Text.Align.LEFT);
-            V2.medium(c, tr("gui.stock.v2.est.short2", any ? V2.money(fee) : "—", any ? V2.money(amount + fee) : "—"),
-                    V2.FS_S, ShopTheme.text(), x + w * 0.35F, cursor + 4.5F, w * 0.65F, Text.Align.RIGHT);
-            cursor += 9.0F + gap;
         } else {
-            String feeRate = String.format(Locale.ROOT, "%.2f%%", StockMarketState.feeBps / 100.0D);
-            V2.text(c, tr("gui.stock.v2.est.amount", V2.money(ref), V2.money(Math.max(0L, qty))), V2.FS_S,
-                    ShopTheme.text2(), x, cursor + 4.0F, w * 0.62F, Text.Align.LEFT);
-            V2.medium(c, any ? V2.money(amount) : "—", V2.FS_S, ShopTheme.text(), x, cursor + 4.0F, w,
-                    Text.Align.RIGHT);
-            V2.text(c, tr("gui.stock.v2.est.fee", feeRate, V2.money(StockMarketState.minFee)), V2.FS_S,
-                    ShopTheme.text2(), x, cursor + 12.5F, w * 0.7F, Text.Align.LEFT);
-            V2.medium(c, any ? V2.money(fee) : "—", V2.FS_S, ShopTheme.text(), x, cursor + 12.5F, w,
-                    Text.Align.RIGHT);
-            V2.text(c, tr("gui.stock.v2.est.total"), V2.FS_S, ShopTheme.text2(), x, cursor + 21.0F, w * 0.4F,
-                    Text.Align.LEFT);
-            V2.semibold(c, any ? tr("gui.stock.v2.est.both", V2.money(amount + fee),
-                    V2.money(Math.max(0L, amount - fee))) : "—", V2.FS_S, ShopTheme.text(), x + w * 0.25F,
-                    cursor + 21.0F, w * 0.75F, Text.Align.RIGHT);
-            cursor += 26.0F + gap;
+            this.price.visible(false);
         }
 
-        // 四个方向全胶囊按钮（与服务端熔断 / 休市 / 防套利冷静期严格对齐，禁用时悬停提示明确原因）
+        // 实时预估区：按金额（约 X.XXXX 股 · 费 Y · 合计 Z）或按股数（预估 · 费 · 买/卖）
+        long ref = refPrice(q);
+        String feeRate = String.format(Locale.ROOT, "%.2f%%", StockMarketState.feeBps / 100.0D);
+        if (StockMarketState.byAmountMode) {
+            long budget = StockMarketState.parseLong(StockMarketState.amountText, 0L);
+            long estQty = budget > 0L ? PriceMath.maxQtyForBudget(budget, ref, StockMarketState.feeBps,
+                    StockMarketState.minFee) : 0L;
+            long rawCoins = estQty > 0L ? PriceMath.buyCoinsCeil(ref, estQty) : 0L;
+            long fee = rawCoins > 0L ? PriceMath.fee(rawCoins, StockMarketState.feeBps, StockMarketState.minFee) : 0L;
+            long total = rawCoins > 0L ? rawCoins + fee : 0L;
+            String qtyText = estQty > 0L ? tr("gui.stock.v3.est.approx_qty", Ui.qty(estQty)) : tr("gui.stock.v3.est.qty_none");
+            if (compact) {
+                V2.medium(c, qtyText, V2.FS_S, estQty > 0L ? Ui.accent(ShopTheme.accent()) : ShopTheme.text3(),
+                        x, cursor + 4.5F, w * 0.48F, Text.Align.LEFT);
+                V2.medium(c, tr("gui.stock.v2.est.short2", rawCoins > 0L ? V2.money(fee) : "—",
+                        total > 0L ? V2.money(total) : "—"), V2.FS_S, ShopTheme.text(),
+                        x + w * 0.42F, cursor + 4.5F, w * 0.58F, Text.Align.RIGHT);
+                cursor += 9.5F + gap;
+            } else {
+                V2.text(c, tr("gui.stock.v2.can_close", Ui.qty(pos.available()), Ui.qty(pos.availableShort())),
+                        V2.FS_S, ShopTheme.text2(), x, cursor + 4.0F, w * 0.56F, Text.Align.LEFT);
+                V2.semibold(c, qtyText, V2.FS_S, estQty > 0L ? Ui.accent(ShopTheme.accent()) : ShopTheme.text3(),
+                        x + w * 0.46F, cursor + 4.0F, w * 0.54F, Text.Align.RIGHT);
+                V2.text(c, tr("gui.stock.v2.est.fee", feeRate, V2.money(StockMarketState.minFee)),
+                        V2.FS_S, ShopTheme.text2(), x, cursor + 12.5F, w * 0.55F, Text.Align.LEFT);
+                V2.medium(c, tr("gui.stock.v2.est.short2", rawCoins > 0L ? V2.money(fee) : "—",
+                        total > 0L ? V2.money(total) : "—"), V2.FS_S, ShopTheme.text(),
+                        x + w * 0.42F, cursor + 12.5F, w * 0.58F, Text.Align.RIGHT);
+                cursor += 17.5F + gap;
+            }
+        } else {
+            long qtyMicro = StockMarketState.parseQtyMicro(StockMarketState.quantity, 0L);
+            long buyRaw = qtyMicro > 0L ? PriceMath.buyCoinsCeil(ref, qtyMicro) : 0L;
+            long sellRaw = qtyMicro > 0L ? PriceMath.sellCoinsFloor(ref, qtyMicro) : 0L;
+            long buyFee = buyRaw > 0L ? PriceMath.fee(buyRaw, StockMarketState.feeBps, StockMarketState.minFee) : 0L;
+            long sellFee = sellRaw > 0L ? PriceMath.fee(sellRaw, StockMarketState.feeBps, StockMarketState.minFee) : 0L;
+            boolean any = buyRaw > 0L;
+            if (compact) {
+                V2.text(c, tr("gui.stock.v2.est.short", any ? V2.money(buyRaw) : "—"), V2.FS_S, ShopTheme.text2(),
+                        x, cursor + 4.5F, w * 0.48F, Text.Align.LEFT);
+                V2.medium(c, tr("gui.stock.v2.est.short2", any ? V2.money(buyFee) : "—",
+                        any ? V2.money(buyRaw + buyFee) : "—"), V2.FS_S, ShopTheme.text(),
+                        x + w * 0.42F, cursor + 4.5F, w * 0.58F, Text.Align.RIGHT);
+                cursor += 9.5F + gap;
+            } else {
+                V2.text(c, tr("gui.stock.v2.est.amount", Ui.price(ref), Ui.qty(Math.max(0L, qtyMicro))), V2.FS_S,
+                        ShopTheme.text2(), x, cursor + 4.0F, w * 0.56F, Text.Align.LEFT);
+                V2.semibold(c, any ? tr("gui.stock.v2.est.both", V2.money(buyRaw + buyFee),
+                        V2.money(Math.max(0L, sellRaw - sellFee))) : "—", V2.FS_S, ShopTheme.text(),
+                        x + w * 0.36F, cursor + 4.0F, w * 0.64F, Text.Align.RIGHT);
+                V2.text(c, tr("gui.stock.v2.est.fee", feeRate, V2.money(StockMarketState.minFee)), V2.FS_S,
+                        ShopTheme.text2(), x, cursor + 12.5F, w * 0.65F, Text.Align.LEFT);
+                V2.medium(c, any ? V2.money(buyFee) : "—", V2.FS_S, ShopTheme.text(), x, cursor + 12.5F, w,
+                        Text.Align.RIGHT);
+                cursor += 17.5F + gap;
+            }
+        }
+
+        // 四个方向全胶囊按钮（与服务端熔断 / 休市 / 防套利冷静期严格对齐，禁用时悬停提示明确原因；合规声明仅在底栏展示一次）
         StockMarketState.TradeGuard buyG = StockMarketState.sideGuard(def, q, pos, "buy", StockMarketState.limitMode);
         StockMarketState.TradeGuard sellG = StockMarketState.sideGuard(def, q, pos, "sell", StockMarketState.limitMode);
         StockMarketState.TradeGuard shortG = StockMarketState.sideGuard(def, q, pos, "short", StockMarketState.limitMode);
@@ -939,15 +1022,6 @@ public final class QuoteView implements StockView {
                 shortG.allowed(), shortG.reasonText(), x + (bw + bg) * 2.0F, cursor, bw, bh, mx, my);
         Ui.tradeButton(c, f.host(), this.hits, "cover", tr("gui.stock.cover_short"), ShopTheme.red(), false,
                 coverG.allowed(), coverG.reasonText(), x + (bw + bg) * 3.0F, cursor, bw, bh, mx, my);
-
-        if (def.isRealFeed()) {
-            float dy = cursor + bh + 5.5F;
-            String disc = tr("gui.stock.v2.real_disclaimer");
-            V2.text(c, disc, V2.FS_XS, ShopTheme.text3(), x, dy, w, Text.Align.LEFT);
-            if (Ui.in(mx, my, x, cursor + bh + 1.0F, w, 9.0F) && V2.width(disc, V2.FS_XS, false) > w) {
-                f.host().textTooltip(Component.literal(disc));
-            }
-        }
     }
 
     private void placePrice(Canvas c, AddonFrame f, StockMarketState.Def def, StockMarketState.Quote q,
@@ -984,24 +1058,40 @@ public final class QuoteView implements StockView {
         StockMarketState.limitMode = limit;
         StockMarketState.Quote quote = StockMarketState.selectedQuote();
         if (limit && quote != null && StockMarketState.limitPrice.isEmpty()) {
-            StockMarketState.limitPrice = String.valueOf(quote.price);
+            StockMarketState.limitPrice = StockMarketState.editablePrice(quote.price);
             this.price.setValue(StockMarketState.limitPrice);
         }
     }
 
-    private void fillMaxQuantity() {
+    private void fillRatio(int percent) {
         StockMarketState.Quote quote = StockMarketState.selectedQuote();
         StockMarketState.Position position = StockMarketState.position(StockMarketState.selected);
         if (quote == null) {
             return;
         }
         long ref = refPrice(quote);
-        long unit = Math.max(1L, ref + StockMarketState.fee(ref));
-        long affordable = StockMarketState.balance <= 0L ? 0L : StockMarketState.balance / unit;
-        long room = Math.max(0L, StockMarketState.maxPosition - position.quantity);
-        long value = Math.min(Math.min(affordable, room), StockMarketState.maxTradeQuantity);
-        if (value > 0L) {
-            setQuantity(value);
+        long cash = Math.max(0L, StockMarketState.balance);
+        if (cash <= 0L) {
+            return;
+        }
+        long roomMicro = Math.max(0L, StockMarketState.maxPositionMicro - position.quantity);
+        long maxQtyMicro = Math.min(
+                PriceMath.maxQtyForBudget(cash, ref, StockMarketState.feeBps, StockMarketState.minFee),
+                Math.min(roomMicro, StockMarketState.maxTradeQtyMicro));
+        if (StockMarketState.byAmountMode) {
+            long maxCoins = maxQtyMicro > 0L
+                    ? Math.min(cash, PriceMath.buyCoinsCeil(ref, maxQtyMicro)
+                            + PriceMath.fee(PriceMath.buyCoinsCeil(ref, maxQtyMicro),
+                                    StockMarketState.feeBps, StockMarketState.minFee))
+                    : cash;
+            long target = Math.max(1L, maxCoins * percent / 100L);
+            StockMarketState.amountText = String.valueOf(target);
+            this.amountField.setValue(StockMarketState.amountText);
+        } else {
+            long targetMicro = Math.max(1L, maxQtyMicro * percent / 100L);
+            if (maxQtyMicro > 0L) {
+                setQuantityMicro(targetMicro);
+            }
         }
     }
 
@@ -1009,18 +1099,20 @@ public final class QuoteView implements StockView {
         StockMarketState.Position pos = StockMarketState.position(StockMarketState.selected);
         long avail = pos.available() > 0L ? pos.available() : pos.availableShort();
         if (avail > 0L) {
-            setQuantity(Math.min(avail, StockMarketState.maxTradeQuantity));
+            // 切到按股数模式精确清仓，避免碎股残留尾差
+            StockMarketState.byAmountMode = false;
+            setQuantityMicro(Math.min(avail, StockMarketState.maxTradeQtyMicro));
         }
     }
 
-    private void setQuantity(long value) {
-        StockMarketState.quantity = String.valueOf(Math.max(0L, value));
+    private void setQuantityMicro(long qtyMicro) {
+        StockMarketState.quantity = StockMarketState.editableQty(Math.max(0L, qtyMicro));
         this.quantity.setValue(StockMarketState.quantity);
     }
 
-    private void pickPrice(long picked) {
+    private void pickPrice(long pickedMicro) {
         StockMarketState.limitMode = true;
-        StockMarketState.limitPrice = String.valueOf(picked);
+        StockMarketState.limitPrice = StockMarketState.editablePrice(pickedMicro);
         this.price.setValue(StockMarketState.limitPrice);
     }
 
@@ -1036,7 +1128,12 @@ public final class QuoteView implements StockView {
     }
 
     private void syncFields() {
-        if (this.quantity != null && !this.quantity.value().equals(StockMarketState.quantity)) {
+        if (this.amountField != null && !this.amountField.isFocused()
+                && !this.amountField.value().equals(StockMarketState.amountText)) {
+            this.amountField.setValue(StockMarketState.amountText);
+        }
+        if (this.quantity != null && !this.quantity.isFocused()
+                && !this.quantity.value().equals(StockMarketState.quantity)) {
             this.quantity.setValue(StockMarketState.quantity);
         }
         if (this.price != null && !this.price.isFocused()
@@ -1047,6 +1144,9 @@ public final class QuoteView implements StockView {
 
     private void hideForm() {
         this.formShown = false;
+        if (this.amountField != null) {
+            this.amountField.visible(false);
+        }
         if (this.quantity != null) {
             this.quantity.visible(false);
         }
@@ -1077,7 +1177,10 @@ public final class QuoteView implements StockView {
             }
         }
         if (this.formShown) {
-            if (this.quantity.mouseClicked(mx, my, button)) {
+            if (StockMarketState.byAmountMode && this.amountField.mouseClicked(mx, my, button)) {
+                return true;
+            }
+            if (!StockMarketState.byAmountMode && this.quantity.mouseClicked(mx, my, button)) {
                 return true;
             }
             if (StockMarketState.limitMode && this.price.mouseClicked(mx, my, button)) {
@@ -1087,6 +1190,12 @@ public final class QuoteView implements StockView {
                 int seg = Ui.segHit(this.modeRects, this.modeY, mx, my);
                 if (seg >= 0) {
                     setLimitMode(seg == 1);
+                    return true;
+                }
+                int unitSeg = Ui.segHit(this.unitRects, this.unitY, mx, my);
+                if (unitSeg >= 0) {
+                    StockMarketState.byAmountMode = unitSeg == 0;
+                    clickedOutside();
                     return true;
                 }
             }
@@ -1163,8 +1272,11 @@ public final class QuoteView implements StockView {
             }
             return true;
         }
+        if (id.startsWith("pct:")) {
+            fillRatio(Integer.parseInt(id.substring(4)));
+            return true;
+        }
         switch (id) {
-            case "fill" -> fillMaxQuantity();
             case "clear" -> fillCloseQuantity();
             case "buy", "sell", "short", "cover" -> StockMarketState.submitSide(id);
             default -> {
@@ -1178,6 +1290,9 @@ public final class QuoteView implements StockView {
     public boolean mouseReleased(AddonFrame f, double mx, double my, int button) {
         this.draggingChart = false;
         boolean handled = TABLE.releaseBar();
+        if (this.amountField != null) {
+            handled |= this.amountField.mouseReleased(mx, my, button);
+        }
         if (this.quantity != null) {
             handled |= this.quantity.mouseReleased(mx, my, button);
         }
@@ -1206,7 +1321,8 @@ public final class QuoteView implements StockView {
         if (TABLE.dragBar(my)) {
             return true;
         }
-        return (this.quantity != null && this.quantity.mouseDragged(mx, my, button, dx, dy))
+        return (this.amountField != null && this.amountField.mouseDragged(mx, my, button, dx, dy))
+                || (this.quantity != null && this.quantity.mouseDragged(mx, my, button, dx, dy))
                 || (this.search != null && this.search.mouseDragged(mx, my, button, dx, dy))
                 || (this.price != null && this.price.mouseDragged(mx, my, button, dx, dy));
     }
@@ -1228,6 +1344,9 @@ public final class QuoteView implements StockView {
         this.draggingChart = false;
         if (this.search != null) {
             this.search.blur();
+        }
+        if (this.amountField != null) {
+            this.amountField.blur();
         }
         if (this.quantity != null) {
             this.quantity.blur();

@@ -1,5 +1,6 @@
 package cn.autoforged.module_shop_stock;
 
+import cn.autoforged.module_shop_stock.market.PriceMath;
 import cn.autoforged.module_shop_stock.market.Quote;
 import cn.autoforged.module_shop_stock.market.bars.BarPeriod;
 import cn.autoforged.module_shop_stock.market.model.PriceParams;
@@ -233,8 +234,8 @@ public final class StockMarketConfig {
                 .define("httpProxy", "");
         REAL_FEED_RELAY_BASE_URL = b.comment("可选自定义行情中继服务 URL（留空直连公开源；支持 {url} 占位符或自动追加 ?url=<encoded>）")
                 .define("relayBaseUrl", "");
-        REAL_FEED_SPREAD_BPS = b.comment("实盘防套利买卖总点差（万分比，30 = 0.30%，买一/卖一各向中间价偏移一半，市价与限价撮合均生效）")
-                .defineInRange("spreadBps", 30, 0, 500);
+        REAL_FEED_SPREAD_BPS = b.comment("实盘防套利买卖总点差（万分比，默认 10 = 0.10%，买一/卖一各向中间价偏移一半，市价与限价撮合均生效）")
+                .defineInRange("spreadBps", 10, 0, 500);
         REAL_FEED_MIN_HOLD_SECONDS = b.comment("实盘防提前看盘闪电套利的最小持仓冷静期（秒，默认 30；买多/卖空后需等待此秒数才可平仓，0 = 关闭）")
                 .defineInRange("minHoldSeconds", 30, 0, 3600);
 
@@ -326,13 +327,48 @@ public final class StockMarketConfig {
     }
 
     public static long fee(long total) {
-        int bps = FEE_BPS.get();
-        if (bps <= 0 || total <= 0L) {
-            return 0L;
+        int bps;
+        long minFee;
+        try {
+            bps = FEE_BPS.get();
+            minFee = MIN_FEE.get();
+        } catch (IllegalStateException e) {
+            bps = 30;
+            minFee = 1L;
         }
-        long raw = (total / 10_000L) * bps + ((total % 10_000L) * bps + 9_999L) / 10_000L;
-        long fee = Math.max(MIN_FEE.get(), raw);
-        return Math.min(fee, Math.max(0L, total - 1L));
+        return PriceMath.fee(total, bps, minFee);
+    }
+
+    public static long maxTradeQtyMicro() {
+        try {
+            return Math.min(PriceMath.MAX_QTY_MICRO, MAX_TRADE_QUANTITY.get() * PriceMath.QTY_SCALE);
+        } catch (IllegalStateException e) {
+            return 1000L * PriceMath.QTY_SCALE;
+        }
+    }
+
+    public static long maxPositionMicro() {
+        try {
+            return PriceMath.fromLegacyQty(MAX_POSITION.get());
+        } catch (IllegalStateException e) {
+            return 100_000L * PriceMath.QTY_SCALE;
+        }
+    }
+
+    public static long minPriceMicro() {
+        try {
+            return PriceMath.fromLegacyPrice(MIN_PRICE.get());
+        } catch (IllegalStateException e) {
+            return PriceMath.PRICE_SCALE;
+        }
+    }
+
+    public static long maxPriceMicro() {
+        try {
+            return PriceMath.fromLegacyPrice(MAX_PRICE.get());
+        } catch (IllegalStateException e) {
+            return PriceMath.fromLegacyPrice(1_000_000L);
+        }
     }
 
     // ---- real_feed 配置安全读取（测试或配置尚未加载时回退默认值）----
@@ -391,7 +427,7 @@ public final class StockMarketConfig {
         try {
             return REAL_FEED_SPREAD_BPS.get();
         } catch (IllegalStateException e) {
-            return 30;
+            return 10;
         }
     }
 

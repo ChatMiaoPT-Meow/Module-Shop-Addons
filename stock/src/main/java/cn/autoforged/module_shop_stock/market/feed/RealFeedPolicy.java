@@ -2,35 +2,29 @@ package cn.autoforged.module_shop_stock.market.feed;
 
 import cn.autoforged.module_shop_stock.market.Order;
 import cn.autoforged.module_shop_stock.market.Position;
+import cn.autoforged.module_shop_stock.market.PriceMath;
 import cn.autoforged.module_shop_stock.market.StockDef;
 
 /**
- * 实盘防套利与价格折算策略（纯 Java，无 Minecraft 依赖）：
+ * 实盘防套利与高精度价格折算策略（纯 Java，无 Minecraft 依赖）：
  * <ul>
- *   <li>外部浮点价格 × {@code priceScale} → 安全范围游戏内整数价格</li>
+ *   <li>外部浮点价格 × {@code priceScale} → v3.0 定点 {@code priceMicro}（{@code × 10_000}，零小数截断）</li>
  *   <li>最小持仓冷静期（防提前看外盘闪电买入秒卖套利）</li>
- *   <li>实盘买卖点差（防零点差无风险搬砖）</li>
+ *   <li>自适应小数档位实盘买卖点差（如 SOL 57.47 → 买一 57.44 / 卖一 57.50，杜绝 56/58 粗糙假价差）</li>
  * </ul>
  */
 public final class RealFeedPolicy {
-    public static final long MAX_SCALED_PRICE = 100_000_000L;
+    public static final long MAX_SCALED_PRICE = PriceMath.MAX_PRICE_MICRO;
 
     private RealFeedPolicy() {
     }
 
-    /** 把外部原价按倍率折算为游戏币整数价，安全截断至 [1, 100_000_000]。 */
+    /** 把外部原价按倍率折算为 v3.0 定点价格（priceMicro，× 10_000），安全截断至 [1, MAX_PRICE_MICRO]。 */
     public static long scaleExternalPrice(double rawPrice, double priceScale) {
         if (!Double.isFinite(rawPrice) || rawPrice <= 0.0D) {
             return 1L;
         }
-        double scaled = rawPrice * StockDef.sanitizeScale(priceScale);
-        if (!Double.isFinite(scaled) || scaled <= 1.0D) {
-            return 1L;
-        }
-        if (scaled >= MAX_SCALED_PRICE) {
-            return MAX_SCALED_PRICE;
-        }
-        return Math.max(1L, Math.round(scaled));
+        return PriceMath.fromDouble(rawPrice * StockDef.sanitizeScale(priceScale));
     }
 
     /**
@@ -60,32 +54,49 @@ public final class RealFeedPolicy {
         return Math.max(1L, (remainingMs + 999L) / 1000L);
     }
 
-    /** 实盘买一价（总点差 spreadBps 的一半向下偏移，玩家卖出/卖空时成交）。 */
-    public static long realFeedBid1(long midPrice, int spreadBps) {
-        long mid = Math.max(1L, midPrice);
+    /** 实盘买一价（priceMicro，按总点差的一半向下偏移并对齐自适应小数 tick）。 */
+    public static long realFeedBid1(long midPriceMicro, int spreadBps) {
+        long mid = Math.max(1L, midPriceMicro);
         if (spreadBps <= 0) {
             return mid;
         }
-        long half = halfSpreadCoins(mid, spreadBps);
-        return Math.max(1L, mid - half);
+        long half = halfSpreadMicro(mid, spreadBps);
+        long tick = PriceMath.adaptiveTickMicro(mid);
+        long raw = Math.max(1L, mid - half);
+        long aligned = PriceMath.alignDown(raw, tick);
+        if (aligned >= mid) {
+            aligned = Math.max(1L, mid - Math.min(tick, Math.max(1L, mid - 1L)));
+        }
+        return Math.max(1L, aligned);
     }
 
-    /** 实盘卖一价（总点差 spreadBps 的一半向上偏移，玩家买入/平空时成交）。 */
-    public static long realFeedAsk1(long midPrice, int spreadBps) {
-        long mid = Math.max(1L, midPrice);
+    /** 实盘卖一价（priceMicro，按总点差的一半向上偏移并对齐自适应小数 tick）。 */
+    public static long realFeedAsk1(long midPriceMicro, int spreadBps) {
+        long mid = Math.max(1L, midPriceMicro);
         if (spreadBps <= 0) {
             return mid;
         }
-        long half = halfSpreadCoins(mid, spreadBps);
-        return Math.min(MAX_SCALED_PRICE, mid + half);
+        long half = halfSpreadMicro(mid, spreadBps);
+        long tick = PriceMath.adaptiveTickMicro(mid);
+        long raw = Math.min(MAX_SCALED_PRICE, mid + half);
+        long aligned = PriceMath.alignUp(raw, tick);
+        if (aligned <= mid) {
+            aligned = Math.min(MAX_SCALED_PRICE, mid + tick);
+        }
+        return Math.min(MAX_SCALED_PRICE, aligned);
     }
 
-    public static long halfSpreadCoins(long midPrice, int spreadBps) {
+    /** 单边半价差（priceMicro）。spreadBps 为总点差（如 10 bps = 0.10%），单边 = spreadBps / 20000。 */
+    public static long halfSpreadMicro(long midPriceMicro, int spreadBps) {
         if (spreadBps <= 0) {
             return 0L;
         }
-        // spreadBps 为总点差（如 30 bps = 0.30%），单边半价差 = spreadBps / 20000
-        double raw = Math.max(1L, midPrice) * (spreadBps / 20_000.0D);
+        double raw = Math.max(1L, midPriceMicro) * (spreadBps / 20_000.0D);
         return Math.max(1L, Math.round(raw));
+    }
+
+    /** 兼容旧方法名。 */
+    public static long halfSpreadCoins(long midPriceMicro, int spreadBps) {
+        return halfSpreadMicro(midPriceMicro, spreadBps);
     }
 }

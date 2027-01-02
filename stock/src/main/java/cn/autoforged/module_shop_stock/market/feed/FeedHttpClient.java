@@ -32,7 +32,7 @@ import javax.annotation.Nullable;
  */
 public final class FeedHttpClient {
     private static final String USER_AGENT =
-            "Mozilla/5.0 (compatible; ModuleShopStock/2.6; +https://github.com/NoWordz/Module-Shop-Addons)";
+            "Mozilla/5.0 (compatible; ModuleShopStock/3.0; +https://github.com/NoWordz/Module-Shop-Addons)";
     private static final Charset GB18030 = resolveGbCharset();
     private static final int TENCENT_BATCH_SIZE = 40;
 

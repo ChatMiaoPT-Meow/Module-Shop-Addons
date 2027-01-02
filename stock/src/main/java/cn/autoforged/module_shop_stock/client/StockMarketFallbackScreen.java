@@ -2,6 +2,7 @@ package cn.autoforged.module_shop_stock.client;
 
 import cn.autoforged.module_shop.api.client.ShopModules;
 import cn.autoforged.module_shop_stock.market.FeedStatus;
+import cn.autoforged.module_shop_stock.market.PriceMath;
 import cn.autoforged.module_shop_stock.market.PriceSource;
 import java.util.ArrayList;
 import java.util.List;
@@ -51,16 +52,23 @@ public final class StockMarketFallbackScreen extends Screen {
 
         this.quantity = new EditBox(this.font, left, top + 126, 236, 18,
                 Component.translatable("gui.stock.quantity"));
-        this.quantity.setFilter(text -> text.chars().allMatch(Character::isDigit));
-        this.quantity.setMaxLength(7);
+        this.quantity.setFilter(text -> text.chars().allMatch(ch -> Character.isDigit(ch) || ch == '.')
+                && text.indexOf('.') == text.lastIndexOf('.'));
+        this.quantity.setMaxLength(12);
         this.quantity.setValue(StockMarketState.quantity);
         this.quantity.setResponder(text -> StockMarketState.quantity = text);
         addRenderableWidget(this.quantity);
 
         this.buy = addRenderableWidget(Button.builder(Component.translatable("gui.stock.buy"),
-                button -> StockMarketState.submit(true)).bounds(left, top + 148, 116, 20).build());
+                button -> {
+                    StockMarketState.byAmountMode = false;
+                    StockMarketState.submit(true);
+                }).bounds(left, top + 148, 116, 20).build());
         this.sell = addRenderableWidget(Button.builder(Component.translatable("gui.stock.sell"),
-                button -> StockMarketState.submit(false)).bounds(left + 120, top + 148, 116, 20).build());
+                button -> {
+                    StockMarketState.byAmountMode = false;
+                    StockMarketState.submit(false);
+                }).bounds(left + 120, top + 148, 116, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.stock.refresh"),
                 button -> StockMarketState.requestSnapshot()).bounds(left, top + 172, 116, 18).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.stock.back"),
@@ -118,14 +126,14 @@ public final class StockMarketFallbackScreen extends Screen {
             sourceTag = "[" + Component.translatable(srcKey).getString()
                     + "·" + Component.translatable(feedKey).getString() + "] ";
         }
-        String price = sourceTag + def.label() + " · " + StockMarketState.number(quote.price) + " " + currency
+        String price = sourceTag + def.label() + " · " + PriceMath.formatPrice(quote.price) + " " + currency
                 + " " + StockMarketState.percent(quote.changeBps());
         graphics.drawCenteredString(this.font, price, center, top + 110,
                 quote.changeBps() >= 0L ? 0xFFFF7777 : 0xFF77CC99);
         StockMarketState.Position position = pos;
         graphics.drawCenteredString(this.font, Component.translatable("gui.stock.position_line",
-                StockMarketState.number(position.quantity),
-                StockMarketState.number(position.averageCost()),
+                PriceMath.formatQty(position.quantity),
+                PriceMath.formatPrice(position.averageCost()),
                 StockMarketState.number(StockMarketState.positionValue(quote.symbol)))
                 .getString(), center, top + 121, 0xFFC8C8C8);
         Component message = StockMarketState.message();

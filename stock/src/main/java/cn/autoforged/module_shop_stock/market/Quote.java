@@ -38,6 +38,10 @@ public final class Quote {
     public double rawExternalPrice;
     /** v2.6：最近一次命中的数据源名称（如 Tencent / Yahoo / OKX / Gate / Binance）。 */
     public String feedProviderName = "";
+    /** v3.0：外部真实市场当日/24H 成交量（股/币，与游戏内玩家成交量 {@link #volume} 独立）。 */
+    public long marketVolume;
+    /** v3.0：实盘异动快讯当日已触发的最高档位（0 / ±3 / ±5 / ±10，日切重置，不持久化）。 */
+    public transient int lastMoverTier;
 
     /** 五档买盘（买1..买5 价格与挂单量，包含真实玩家限价单与做市商深度）。 */
     public final long[] bidPrices = new long[BOOK_LEVELS];
@@ -121,6 +125,7 @@ public final class Quote {
         this.dayHigh = this.price;
         this.dayLow = this.price;
         this.volume = 0L;
+        this.lastMoverTier = 0;
     }
 
     public long changeBps() {
