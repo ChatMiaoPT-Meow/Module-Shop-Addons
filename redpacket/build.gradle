@@ -92,4 +92,8 @@ tasks.named('processResources', ProcessResources).configure {
 
 tasks.named('jar', Jar).configure {
     archiveFileName = "Module-Shop-RedPacket-${mod_version}-for-NeoForge-${minecraft_version}.jar"
+    def licenseFile = file('LICENSE').isFile() ? file('LICENSE') : file('../LICENSE')
+    if (licenseFile.isFile()) {
+        from(licenseFile) { into 'META-INF' }
+    }
 }
