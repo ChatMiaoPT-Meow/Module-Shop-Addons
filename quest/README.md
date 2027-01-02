@@ -1,6 +1,6 @@
-# 星途纪行（Module Shop: Quest & Pass · `module_shop_quest`）
+# 星途纪行（Module Shop: Quest & Pass · `module_shop_quest`）v1.3.0
 
-基于主模组 [Module-Shop](https://drive.google.com/drive/folders/1QGnciUgHdODqfP-UlqXNr8UOZ5WyfktE) `1.1.0`（公共 API `1.3.0`，参见 [公共API-使用文档.md](https://drive.google.com/file/d/14AhqFUnBlXvvanzHL3BjH0F9l3W0XzBH/view?usp=drivesdk)）与客户端前置库 [AtomLib](https://drive.google.com/drive/folders/1DVH8cmg-R2MriNdjJUBvmhxS5KoMuW6Y) `0.4.0`（参见 [README.md](https://drive.google.com/file/d/1xlXIU2Inh6mR_ArSvhmeRipm5q4tCiCB/view?usp=drivesdk)）构建的高完成度附属模组，完整实现 **双层积分赛季通行证（免费基础线 + 星币解锁进阶线）+ 每日任务 + 每周任务 + 防挂机在线时长奖励**，并严格遵循 [每日任务通行证附属方案.md](https://drive.google.com/file/d/1C43abnDTY0YE8wH3MkXXkEb5NQVr287G/view?usp=drivesdk)、[系统玩法方案-2026-11-11.md](https://drive.google.com/file/d/1FP0EOZ7VQSRm1wX1RadrNOSI3vf3-uGy/view?usp=drivesdk) 及 UI v2 规范（[addon-brief.md](https://drive.google.com/file/d/1WjR_M6x39Nw1OTe-bnbWMFEloIcF78wq/view?usp=drivesdk)、[UPDATE_NOTES_20261111.md](https://drive.google.com/file/d/1VkD_2ENeHcDLZ5NfPk0DX4QHSVaFvTDz/view?usp=drivesdk)）。
+基于主模组 **Module-Shop `2.1.0+`**（公共 API `1.9.0`，支持液态玻璃 UI 与首页小组件）与客户端前置库 **AtomLib `0.4.0+`** 构建的高完成度附属模组，完整实现 **双层积分赛季通行证（免费基础线 + 星币解锁进阶线）+ 每日任务 + 每周任务 + 防挂机在线时长奖励 + 赛季持续周数/领奖宽限天数配置**。
 
 ## 1. 核心架构与工程亮点
 
@@ -19,15 +19,15 @@
 
 ## 2. 编译与安装步骤
 
-工程目录 `quest/` 已内置 [module_shop-1.1.0-api.jar](https://drive.google.com/file/d/1SJrLkyoCh3N-sS8g_OfNnKzoEKQVUGBH/view?usp=drivesdk) 与完整的 Gradle Wrapper（且专门适配了 Windows 中文目录路径下的 JUnit 5 测试运行）：
+工程目录 `quest/` 支持通过 `libs/module_shop-2.1.0-api.jar` 或 `-Pmodule_shop_api_jar` 与内置 Gradle Wrapper 独立构建（且专门适配了 Windows 中文目录路径下的 JUnit 5 测试运行）：
 
-1. 将解压后的 `quest/` 文件夹放入本地 `Module-Shop-Addons/quest`（或任意独立目录）。
+1. 将 `quest/` 文件夹放入本地 `Module-Shop-Addons/quest`（或任意独立目录），并将 `module_shop-2.1.0-api.jar` 放进 `libs/`。
 2. 在 `quest/` 目录下执行构建：
    ```powershell
    .\gradlew.bat build
    ```
    如需直接指向本地主模组仓库构建产物，也可附加 `-Pmodule_shop_root=..\Module-Shop`。
-3. 构建完成后取出 `build/libs/module_shop_quest-1.0.0.jar`，与 `module_shop-1.1.0.jar`（客户端另需安装 `atomlib-1.21.1-neoforge-0.4.0.jar`）一同放入 `mods/` 目录即可启动。
+3. 构建完成后取出 `build/libs/Module-Shop-Quest-1.3.0-for-NeoForge-1.21.1.jar`，与 `Module-Shop-2.1.0-for-NeoForge-1.21.1.jar`（或更高 2.1.x 版本，客户端另需安装 `atomlib-1.21.1-neoforge-0.4.0.jar`）一同放入 `mods/` 目录即可启动。
 
 ## 3. 快速调整奖励与积分规则指南（零改代码热生效）
 
