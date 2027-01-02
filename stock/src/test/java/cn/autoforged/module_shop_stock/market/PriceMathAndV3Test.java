@@ -339,4 +339,15 @@ class PriceMathAndV3Test {
         assertEquals(10_000L, PriceMath.parseQtyMicro("1"));
         assertEquals(-1L, PriceMath.parseQtyMicro("0"));
     }
+
+    @Test
+    void preservesLegacyPriceScaleWhenAdminEditOmitsPriceScale() {
+        // Migrated v2.6 stock with priceScale=0.01 edited in 3.0 simplified AdminView (no priceScale sent)
+        assertEquals(0.01D, RealFeedPolicy.preservePriceScaleOnEdit(false, Double.NaN, 0.01D), 1e-9D);
+        assertEquals(0.1D, RealFeedPolicy.preservePriceScaleOnEdit(false, 0.0D, 0.1D), 1e-9D);
+        // Explicit valid scale overrides
+        assertEquals(0.5D, RealFeedPolicy.preservePriceScaleOnEdit(true, 0.5D, 0.01D), 1e-9D);
+        // Brand-new stock without prior scale defaults to 1.0
+        assertEquals(1.0D, RealFeedPolicy.preservePriceScaleOnEdit(false, Double.NaN, 1.0D), 1e-9D);
+    }
 }

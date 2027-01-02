@@ -551,14 +551,14 @@ public final class QuoteView implements StockView {
             float bookHeight = 9.0F + 5 * BOOK_ROW + 3.0F;
             drawBook(c, f, q, sx, top, sideW);
             float formAvailH = bottom - (top + bookHeight + 4.0F);
-            boolean sideCompact = compact || formAvailH < 108.0F;
+            boolean sideCompact = compact || formAvailH < 110.0F;
             drawForm(c, f, def, q, pos, sx, top + bookHeight + 4.0F, sideW, sideCompact);
             updateChart(def.symbol);
             return;
         }
 
         // 自上而下：统计格（高度够才画）、K 线（吃掉剩余高度）、盘口、下单区
-        float formH = compact ? (StockMarketState.limitMode ? 96.0F : 78.0F) : 107.0F;
+        float formH = compact ? (StockMarketState.limitMode ? 100.0F : 81.0F) : 109.0F;
         float bookH = 9.0F + 5 * BOOK_ROW + 3.0F;
         float rest = y + h - 3.0F - formH - bookH - cy - CHIP_H - 4.0F;
         boolean stats = !compact && rest - 36.0F >= 70.0F;

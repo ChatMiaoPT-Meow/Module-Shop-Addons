@@ -99,4 +99,17 @@ public final class RealFeedPolicy {
     public static long halfSpreadCoins(long midPriceMicro, int spreadBps) {
         return halfSpreadMicro(midPriceMicro, spreadBps);
     }
+
+    /**
+     * 解析编辑/新增标的时的有效 {@code priceScale}：
+     * 若表单未显式携带 {@code priceScale}（3.0 精简表单默认省略），则保留旧标的已有倍率，
+     * 防止编辑旧 v2.6 迁移标的的名称/板块时意外把 {@code 0.1}/{@code 0.01} 覆盖为 {@code 1.0} 引发百倍跳价。
+     */
+    public static double preservePriceScaleOnEdit(boolean hasExplicitScale, double explicitScale,
+            double existingScale) {
+        if (hasExplicitScale && Double.isFinite(explicitScale) && explicitScale > 0.0D) {
+            return StockDef.sanitizeScale(explicitScale);
+        }
+        return StockDef.sanitizeScale(existingScale);
+    }
 }

@@ -360,7 +360,8 @@ public final class AdminService {
                 StockServer.reply(player, nonce, false, "msg.stock.external_symbol_invalid");
                 return null;
             }
-            priceScale = readPriceScale(tag, 1.0D);
+            double fallbackScale = (existing != null && existing.isRealFeed()) ? existing.priceScale : 1.0D;
+            priceScale = readPriceScale(tag, fallbackScale);
             String rawOverride = tag.getString("providerOverride").trim();
             if (!rawOverride.isEmpty()) {
                 providerOverride = rawOverride;
@@ -406,14 +407,14 @@ public final class AdminService {
 
     private static double readPriceScale(CompoundTag tag, double fallback) {
         if (!tag.contains("priceScale")) {
-            return fallback;
+            return RealFeedPolicy.preservePriceScaleOnEdit(false, Double.NaN, fallback);
         }
         if (tag.contains("priceScale", Tag.TAG_STRING)) {
             String raw = tag.getString("priceScale").trim();
-            return raw.isEmpty() ? fallback : StockDef.sanitizeScale(parseDouble(raw, fallback));
+            return RealFeedPolicy.preservePriceScaleOnEdit(!raw.isEmpty(), parseDouble(raw, -1.0D), fallback);
         }
         double value = tag.getDouble("priceScale");
-        return Double.isFinite(value) && value > 0.0D ? StockDef.sanitizeScale(value) : fallback;
+        return RealFeedPolicy.preservePriceScaleOnEdit(Double.isFinite(value) && value > 0.0D, value, fallback);
     }
 
     // ------------------------------------------------------------------ 清理无持仓旧虚拟股

@@ -348,11 +348,16 @@ public final class NewsEngine {
         LOG.info("[实盘异动] {} {}% -> {}", label, roundedPct, priceStr);
 
         String key = tier > 0 ? "msg.stock.real_mover_up" : "msg.stock.real_mover_down";
-        String signedPctStr = tier > 0 ? pctAbsStr : "-" + pctAbsStr;
+        String signedPctStr = formatSignedMoverPct(tier, pct);
         Component msg = Component.translatable(key, label, signedPctStr, priceStr);
         for (ServerPlayer online : server.getPlayerList().getPlayers()) {
             online.displayClientMessage(msg, false);
         }
+    }
+
+    static String formatSignedMoverPct(int tier, double pct) {
+        String pctAbsStr = String.format(Locale.ROOT, "%.2f", Math.abs(pct));
+        return (tier > 0 ? "+" : "-") + pctAbsStr + "%";
     }
 
     static int moverTier(double pct) {
