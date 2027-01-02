@@ -1,52 +1,17 @@
 plugins {
     id 'java-library'
-    id 'net.neoforged.moddev' version '2.0.150'
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
 version = mod_version
 group = mod_group_id
 
 base {
-    archivesName = "${mod_id}"
+    archivesName = mod_id
 }
 
-java.toolchain.languageVersion = JavaLanguageVersion.of(25)
-
-neoForge {
-    version = project.neo_version
-
-    runs {
-        client {
-            client()
-        }
-        server {
-            server()
-            programArgument '--nogui'
-        }
-    }
-
-    mods {
-        "${mod_id}" {
-            sourceSet(sourceSets.main)
-        }
-    }
-}
-
-def shopVersion = project.module_shop_version.toString()
-def pick = { String key, String fallback -> (project.findProperty(key) ?: fallback).toString() }
-def shopRootProp = project.findProperty('module_shop_root')
-def shopLibs = shopRootProp ? new File(file(shopRootProp.toString()), 'build/libs') : file('libs')
-def shopApiJar = pick('module_shop_api_jar', new File(shopLibs, "module_shop-${shopVersion}-api.jar").path)
-def shopJar = pick('module_shop_jar', new File(shopLibs, "Module-Shop-${shopVersion}-for-NeoForge-${minecraft_version}.jar").path)
-
-tasks.named('compileJava').configure {
-    def apiJar = shopApiJar
-    doFirst {
-        if (!new File(apiJar).isFile()) {
-            throw new GradleException("找不到模块商店公共 API jar：${apiJar}\n" +
-                    "请放入 libs/，或使用 -Pmodule_shop_root=<主仓库目录>。")
-        }
-    }
+repositories {
+    mavenCentral()
 }
 
 configurations {
@@ -54,96 +19,75 @@ configurations {
     runtimeClasspath.extendsFrom localRuntime
 }
 
-apply from: 'gradle/atomlib.gradle'
-
-dependencies {
-    compileOnly files(shopApiJar)
-    testImplementation files(shopApiJar)
-    if (new File(shopJar).isFile()) {
-        localRuntime files(shopJar)
+loom {
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
     }
-
-    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
-    testCompileOnly files(sourceSets.main.compileClasspath)
 }
 
-// 兼容 Windows 非 ASCII（中文）工作目录路径运行 JUnit 5 测试
-def nonAsciiPath = !projectDir.path.chars().allMatch { it < 128 }
-if (nonAsciiPath) {
-    def asciiSafeRoot = new File(System.getProperty('java.io.tmpdir'), 'msq-263-junit-safe')
-    def syncMainForTest = tasks.register('syncMainClassesForTest', Sync) {
-        from sourceSets.main.output.classesDirs
-        into new File(asciiSafeRoot, 'main-classes')
-    }
-    def syncTestClasses = tasks.register('syncTestClassesForTest', Sync) {
-        from sourceSets.test.output.classesDirs
-        into new File(asciiSafeRoot, 'test-classes')
-    }
-    def syncMcJars = tasks.register('syncMcJarsForTest', Sync) {
-        from(layout.buildDirectory.dir('moddev/artifacts')) {
-            include "minecraft-patched-${project.neo_version}-merged.jar",
-                    "minecraft-patched-${project.neo_version}.jar",
-                    "neoforge-${project.neo_version}-merged.jar",
-                    "neoforge-${project.neo_version}.jar"
-        }
-        dependsOn 'createMinecraftArtifacts'
-        into new File(asciiSafeRoot, 'mc-jars')
-    }
-    def syncExtJars = tasks.register('syncExtJarsForTest', Sync) {
-        from files(shopApiJar)
-        into new File(asciiSafeRoot, 'ext-jars')
-    }
-    def asciiRuntimeDeps = (sourceSets.test.runtimeClasspath + sourceSets.main.runtimeClasspath).filter { File f ->
-        f.isFile() && f.path.chars().allMatch { it < 128 }
-    }
-    tasks.named('test', Test).configure {
-        dependsOn syncMainForTest, syncTestClasses, syncMcJars, syncExtJars
-        useJUnitPlatform()
-        testClassesDirs = files(new File(asciiSafeRoot, 'test-classes'))
-        classpath = files(
-                new File(asciiSafeRoot, 'test-classes'),
-                new File(asciiSafeRoot, 'main-classes'),
-                asciiRuntimeDeps,
-                fileTree(new File(asciiSafeRoot, 'mc-jars')),
-                fileTree(new File(asciiSafeRoot, 'ext-jars'))
-        )
-        testLogging { events 'passed', 'failed', 'skipped' }
-    }
-} else {
-    tasks.named('test', Test).configure {
-        useJUnitPlatform()
-        classpath += sourceSets.main.runtimeClasspath
-        testLogging { events 'passed', 'failed', 'skipped' }
+apply from: 'gradle/atomlib.gradle'
+
+def shopApiJar = file("libs/module_shop-${module_shop_version}-fabric-${minecraft_version}-api.jar")
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+    compileOnly files(shopApiJar)
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+    compileOnly 'org.jetbrains:annotations:24.0.1'
+
+    testCompileOnly files(shopApiJar)
+    testRuntimeOnly files(shopApiJar)
+    testImplementation 'com.google.code.gson:gson:2.10.1'
+    testImplementation platform('org.junit:junit-bom:5.10.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
     }
 }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+    options.release = 25
 }
 
 tasks.withType(ProcessResources).configureEach {
     filteringCharset = 'UTF-8'
-}
-
-tasks.named('processResources', ProcessResources).configure {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     def replaceProperties = [
             minecraft_version        : minecraft_version,
-            minecraft_version_range  : minecraft_version_range,
-            neo_version_range        : neo_version_range,
-            loader_version_range     : loader_version_range,
             mod_id                   : mod_id,
             mod_name                 : mod_name,
+            mod_license              : mod_license,
             mod_version              : mod_version,
             module_shop_version_range: module_shop_version_range,
-            atomlib_version_range    : atomlib_version_range,
+            atomlib_version_range    : atomlibVersionRange,
     ]
     inputs.properties replaceProperties
-    filesMatching('META-INF/neoforge.mods.toml') {
+    filesMatching('fabric.mod.json') {
         expand replaceProperties
     }
 }
 
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        showStandardStreams = true
+    }
+}
+
 tasks.named('jar', Jar).configure {
-    archiveFileName = "Module-Shop-Quest-${mod_version}-for-NeoForge-${minecraft_version}.jar"
+    archiveFileName = "Module-Shop-Quest-${mod_version}-for-Fabric-${minecraft_version}.jar"
+    from(rootProject.file('LICENSE')) {
+        into 'META-INF'
+    }
 }

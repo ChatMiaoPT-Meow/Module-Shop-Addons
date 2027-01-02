@@ -22,24 +22,44 @@ import org.junit.jupiter.api.Test;
 class RedPacketUpgradeTest {
 
     @Test
-    void mainModClassDoesNotReferenceClientOrSkijaClasses() throws IOException {
-        try (InputStream in = RedPacketMod.class.getResourceAsStream("RedPacketMod.class")) {
-            assertNotNull(in, "RedPacketMod.class should be readable from classpath");
-            String bytecode = new String(in.readAllBytes(), StandardCharsets.ISO_8859_1);
-            List<String> forbidden = List.of(
-                    "io/github/humbleui/skija",
-                    "api/client/ShopTheme",
-                    "api/client/HomeWidget",
-                    "api/client/HomeWidgetKit",
-                    "client/ui/v2/V2",
-                    "client/RedPacketPage",
-                    "client/RedPacketHomeWidget",
-                    "client/RedPacketDetailAtomScreen",
-                    "net/minecraft/client/gui/screens/Screen");
-            for (String token : forbidden) {
-                assertFalse(bytecode.contains(token),
-                        "Dedicated server safety violated: RedPacketMod references " + token);
+    void mainModAndServerClassesDoNotReferenceClientOrSkijaClasses() throws IOException {
+        List<String> forbidden = List.of(
+                "io/github/humbleui/skija",
+                "api/client/ShopTheme",
+                "api/client/HomeWidget",
+                "api/client/HomeWidgetKit",
+                "client/ui/v2/V2",
+                "client/RedPacketPage",
+                "client/RedPacketHomeWidget",
+                "client/RedPacketDetailAtomScreen",
+                "client/RedPacketClient",
+                "net/fabricmc/fabric/api/client/",
+                "net/minecraft/client/");
+        for (Class<?> cls : List.of(
+                RedPacketMod.class,
+                RedPacketConfig.class,
+                AtomChatRedPacketBridge.class,
+                cn.autoforged.module_shop_redpacket.network.RedPacketNetwork.class)) {
+            try (InputStream in = cls.getResourceAsStream(cls.getSimpleName() + ".class")) {
+                assertNotNull(in, cls.getSimpleName() + ".class should be readable from classpath");
+                String bytecode = new String(in.readAllBytes(), StandardCharsets.ISO_8859_1);
+                for (String token : forbidden) {
+                    assertFalse(bytecode.contains(token),
+                            "Dedicated server safety violated: " + cls.getSimpleName() + " references " + token);
+                }
             }
+        }
+    }
+
+    @Test
+    void fabricModJsonValidatesMetadataAndDependencies() throws IOException {
+        try (InputStream in = RedPacketUpgradeTest.class.getResourceAsStream("/fabric.mod.json")) {
+            assertNotNull(in, "Missing fabric.mod.json");
+            JsonObject meta = JsonParser.parseString(new String(in.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
+            assertEquals("module_shop_redpacket", meta.get("id").getAsString());
+            assertEquals("1.4.0", meta.get("version").getAsString());
+            assertTrue(meta.getAsJsonObject("depends").has("module_shop"));
+            assertTrue(meta.getAsJsonObject("recommends").has("atomlib"));
         }
     }
 

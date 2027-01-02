@@ -36,7 +36,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.fml.ModList;
+import net.fabricmc.loader.api.FabricLoader;
 
 /**
  * 星途纪行服务端总控编排器：
@@ -52,7 +52,10 @@ public final class QuestManager {
 
     public static Set<String> loadedModIds() {
         Set<String> set = new HashSet<>();
-        ModList.get().getMods().forEach(info -> set.add(info.getModId()));
+        try {
+            FabricLoader.getInstance().getAllMods().forEach(mod -> set.add(mod.getMetadata().getId()));
+        } catch (Throwable ignored) {
+        }
         return set;
     }
 

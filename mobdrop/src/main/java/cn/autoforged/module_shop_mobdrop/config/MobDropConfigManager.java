@@ -9,7 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import net.neoforged.fml.loading.FMLPaths;
+import net.fabricmc.loader.api.FabricLoader;
 
 /**
  * {@code config/module_shop_mobdrop.json} 读写与热重载管理器。
@@ -31,7 +31,7 @@ public final class MobDropConfigManager {
     }
 
     public static Path configPath() {
-        return FMLPaths.CONFIGDIR.get().resolve(FILE_NAME);
+        return FabricLoader.getInstance().getConfigDir().resolve(FILE_NAME);
     }
 
     public static String toJson(MobDropConfigData data) {

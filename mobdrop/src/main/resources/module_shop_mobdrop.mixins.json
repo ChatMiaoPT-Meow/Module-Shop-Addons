@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "cn.autoforged.module_shop_mobdrop.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "MobSpawnTrackerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

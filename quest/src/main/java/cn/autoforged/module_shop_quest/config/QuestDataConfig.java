@@ -55,7 +55,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
-import net.neoforged.fml.loading.FMLPaths;
+import net.fabricmc.loader.api.FabricLoader;
 
 /**
  * 外部 JSON 数据表配置加载、热保存与可视化配置器双向序列化管理器（目录 {@code config/module_shop_quest/}）。
@@ -111,7 +111,11 @@ public final class QuestDataConfig {
     }
 
     public static Path configDir() {
-        return FMLPaths.CONFIGDIR.get().resolve(QuestMod.MODID);
+        try {
+            return FabricLoader.getInstance().getConfigDir().resolve(QuestMod.MODID);
+        } catch (Throwable ignored) {
+            return Path.of("config").resolve(QuestMod.MODID);
+        }
     }
 
     // ================================================================ JSON 编解码工具（供 GUI 配置器与快照共用）

@@ -4,7 +4,7 @@ import cn.autoforged.module_shop_redpacket.data.RedPacket;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.fml.ModList;
+import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -34,7 +34,7 @@ public final class AtomChatRedPacketBridge {
         if (resolved) return;
         resolved = true;
         try {
-            if (!ModList.get().isLoaded("atomchat")) {
+            if (!isAtomChatLoaded()) {
                 return;
             }
             Class<?> cls = Class.forName("com.atom.chat.api.card.AtomChatCards");
@@ -61,6 +61,15 @@ public final class AtomChatRedPacketBridge {
         } catch (Throwable ignored) {
             sendRedPacketMethod = null;
             updateStateMethod = null;
+        }
+    }
+
+    private static boolean isAtomChatLoaded() {
+        try {
+            FabricLoader loader = FabricLoader.getInstance();
+            return loader != null && loader.isModLoaded("atomchat");
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 

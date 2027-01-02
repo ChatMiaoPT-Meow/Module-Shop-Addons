@@ -1,45 +1,39 @@
 package com.atoms.Bshop.blind.server;
 
-import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.neoforge.event.entity.player.PlayerEvent;
-import net.neoforged.neoforge.event.server.ServerStartedEvent;
-import net.neoforged.neoforge.event.server.ServerStoppingEvent;
-import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.server.MinecraftServer;
 
-public class BlindVaultServer {
-    private int tickCounter = 0;
+public final class BlindVaultServer {
+    private static int tickCounter = 0;
 
-    @SubscribeEvent
-    public void onServerStarted(ServerStartedEvent event) {
-        BlindVaultEngine.onServerStarted(event.getServer());
+    private BlindVaultServer() {}
+
+    public static void register() {
+        ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            tickCounter = 0;
+            BlindVaultEngine.onServerStarted(server);
+        });
+        ServerLifecycleEvents.SERVER_STOPPING.register(BlindVaultEngine::onServerStopping);
+        ServerTickEvents.END_SERVER_TICK.register(BlindVaultServer::onServerTick);
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            if (handler.player != null) {
+                BlindVaultEngine.syncPlayer(handler.player);
+            }
+        });
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            if (handler.player != null) {
+                BlindVaultEngine.onLogout(handler.player);
+            }
+        });
     }
 
-    @SubscribeEvent
-    public void onServerStopping(ServerStoppingEvent event) {
-        BlindVaultEngine.onServerStopping(event.getServer());
-    }
-
-    @SubscribeEvent
-    public void onServerTick(ServerTickEvent.Post event) {
-        BlindVaultEngine.onServerTick(event.getServer());
+    private static void onServerTick(MinecraftServer server) {
+        BlindVaultEngine.onServerTick(server);
         if (++tickCounter >= 20) {
             tickCounter = 0;
-            BlindVaultEngine.tickServerSecond(event.getServer());
-        }
-    }
-
-    @SubscribeEvent
-    public void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
-        if (event.getEntity() instanceof ServerPlayer sp) {
-            BlindVaultEngine.syncPlayer(sp);
-        }
-    }
-
-    @SubscribeEvent
-    public void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (event.getEntity() instanceof ServerPlayer sp) {
-            BlindVaultEngine.onLogout(sp);
+            BlindVaultEngine.tickServerSecond(server);
         }
     }
 }

@@ -8,6 +8,7 @@ import cn.autoforged.module_shop_quest.config.QuestItemHelper;
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
@@ -195,8 +196,10 @@ public final class QuestFallbackScreen extends Screen {
                     QuestClientState.bannerOk() ? 0xFF55E08A : 0xFFFF6B6B, true);
         }
 
-        for (var renderable : this.renderables) {
-            renderable.extractRenderState(g, mouseX, mouseY, partialTick);
+        for (var child : this.children()) {
+            if (child instanceof Renderable renderable) {
+                renderable.extractRenderState(g, mouseX, mouseY, partialTick);
+            }
         }
     }
 

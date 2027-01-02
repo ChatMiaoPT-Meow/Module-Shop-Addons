@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "${mod_id}",
+  "version": "${mod_version}",
+  "name": "${mod_name}",
+  "description": "模块商店独立附属：打怪掉钱与玩家死亡掉星币（Fabric 26.3，支持多维防刷怪塔、规则热编辑与液态玻璃看板）。",
+  "authors": [
+    "ChatMiaoPT-Meow"
+  ],
+  "license": "${mod_license}",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "cn.autoforged.module_shop_mobdrop.MobDropMod"
+    ],
+    "client": [
+      "cn.autoforged.module_shop_mobdrop.client.MobDropClient"
+    ]
+  },
+  "mixins": [
+    "module_shop_mobdrop.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25",
+    "fabric-api": "*",
+    "module_shop": "${module_shop_version_range}"
+  },
+  "recommends": {
+    "atomlib": "${atomlib_version_range}"
+  }
+}

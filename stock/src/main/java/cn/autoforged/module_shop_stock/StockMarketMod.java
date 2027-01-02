@@ -6,39 +6,46 @@ import cn.autoforged.module_shop_stock.server.MarketEngine;
 import cn.autoforged.module_shop_stock.server.NewsEngine;
 import cn.autoforged.module_shop_stock.server.StockSeeder;
 import cn.autoforged.module_shop_stock.server.StockServer;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.IEventBus;
-import net.neoforged.fml.ModContainer;
-import net.neoforged.fml.common.Mod;
-import net.neoforged.fml.config.ModConfig;
-import net.neoforged.fml.loading.FMLEnvironment;
-import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
-import net.neoforged.neoforge.event.server.ServerStartedEvent;
-import net.neoforged.neoforge.event.server.ServerStoppedEvent;
-import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import javax.annotation.Nullable;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.server.MinecraftServer;
 
-/** 模组商店附属 · 虚拟股市（v2.2 订单簿做市撮合 + 多空双向交易 + 24股/120新闻版）。 */
-@Mod(StockMarketMod.MODID)
-public class StockMarketMod {
+/** 模组商店附属 · 虚拟股市与实盘联通行情（Fabric 26.3，v2.6.0）。 */
+public final class StockMarketMod implements ModInitializer {
     public static final String MODID = "module_shop_stock";
+    private static volatile MinecraftServer currentServer;
 
-    public StockMarketMod(IEventBus modBus, ModContainer container) {
+    @Override
+    public void onInitialize() {
         checkApiVersion();
-        container.registerConfig(ModConfig.Type.SYNCED, StockMarketConfig.SPEC, MODID + "-server.toml");
-        modBus.addListener(StockMarketNetwork::register);
-        NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> MarketEngine.tick(event.getServer()));
-        NeoForge.EVENT_BUS.addListener((ServerAboutToStartEvent event) -> StockSeeder.backupLegacy(event.getServer()));
-        NeoForge.EVENT_BUS.addListener((ServerStartedEvent event) -> StockSeeder.load(event.getServer()));
-        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> {
+        StockMarketConfig.SPEC.load();
+        StockMarketNetwork.register();
+        ServerLifecycleEvents.SERVER_STARTING.register(server -> {
+            currentServer = server;
+            StockSeeder.backupLegacy(server);
+        });
+        ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            currentServer = server;
+            StockSeeder.load(server);
+        });
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             LiveFeedService.reset();
             MarketEngine.reset();
             NewsEngine.reset();
             StockServer.clearSubscribers();
         });
-        if (FMLEnvironment.getDist() == Dist.CLIENT) {
-            cn.autoforged.module_shop_stock.client.StockMarketClient.init(modBus);
-        }
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            LiveFeedService.reset();
+            currentServer = null;
+        });
+        ServerTickEvents.END_SERVER_TICK.register(MarketEngine::tick);
+    }
+
+    @Nullable
+    public static MinecraftServer currentServer() {
+        return currentServer;
     }
 
     static void checkApiVersion() {

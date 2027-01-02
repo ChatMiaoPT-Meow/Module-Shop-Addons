@@ -3,6 +3,8 @@ package cn.autoforged.module_shop_mobdrop.network;
 import cn.autoforged.module_shop_mobdrop.MobDropMod;
 import cn.autoforged.module_shop_mobdrop.server.MobDropManager;
 import java.util.function.Consumer;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -10,14 +12,10 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.neoforge.network.PacketDistributor;
-import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
-import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /**
- * 两个通用 NBT 通道包（C2S {@link Request} 与 S2C {@link Response}）。
- * 客户端处理类与发送器仅在客户端侧绑定/lambda 中引用，确保专用服务器绝不加载客户端类。
+ * 两个通用 NBT 通道包（C2S {@link Request} 与 S2C {@link Response}，Fabric 26.3）。
+ * 客户端发送器与接收器仅在 {@code MobDropClient} 注册，服务端零客户端类引用。
  */
 public final class MobDropNetwork {
     private static volatile Consumer<CustomPacketPayload> clientSender;
@@ -53,27 +51,21 @@ public final class MobDropNetwork {
         }
     }
 
-    public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("1");
-        registrar.playToServer(Request.TYPE, Request.CODEC, MobDropNetwork::handleRequest);
-        registrar.playToClient(Response.TYPE, Response.CODEC, MobDropNetwork::handleResponse);
-    }
-
-    private static void handleRequest(Request payload, IPayloadContext context) {
-        context.enqueueWork(() -> {
-            if (!(context.player() instanceof ServerPlayer player)) {
-                return;
+    public static void register() {
+        PayloadTypeRegistry.serverboundPlay().register(Request.TYPE, Request.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Response.TYPE, Response.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(Request.TYPE, (payload, context) -> {
+            ServerPlayer player = context.player();
+            if (player != null) {
+                MobDropManager.handleClientRequest(player, payload.tag());
             }
-            MobDropManager.handleClientRequest(player, payload.tag());
         });
     }
 
-    private static void handleResponse(Response payload, IPayloadContext context) {
-        context.enqueueWork(() -> cn.autoforged.module_shop_mobdrop.client.MobDropClient.handle(payload.tag()));
-    }
-
     public static void sendToPlayer(ServerPlayer player, CompoundTag tag) {
-        PacketDistributor.sendToPlayer(player, new Response(tag));
+        if (player != null && ServerPlayNetworking.canSend(player, Response.TYPE)) {
+            ServerPlayNetworking.send(player, new Response(tag));
+        }
     }
 
     public static void sendToServer(CompoundTag tag) {

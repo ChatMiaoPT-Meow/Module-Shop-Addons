@@ -1,19 +1,17 @@
 package com.atoms.Bshop.blind;
 
-import net.neoforged.neoforge.common.ModConfigSpec;
-
 public final class BlindAuctionConfig {
-    public static final ModConfigSpec COMMON_SPEC;
-    public static final ModConfigSpec.IntValue ROUND_DURATION_SECONDS;
-    public static final ModConfigSpec.IntValue MATCHMAKING_WAIT_SECONDS;
-    public static final ModConfigSpec.BooleanValue MULTIPLAYER_AUTO_AI_FILL;
-    public static final ModConfigSpec.IntValue MIN_MULTIPLAYER_PLAYERS;
-    public static final ModConfigSpec.DoubleValue CHAMBER_SINK_TAX_RATE;
-    public static final ModConfigSpec.DoubleValue LOSS_DIVIDEND_RATE;
-    public static final ModConfigSpec.LongValue LOSS_DIVIDEND_CAP;
+    public static final BlindConfigSpec COMMON_SPEC;
+    public static final BlindConfigSpec.IntValue ROUND_DURATION_SECONDS;
+    public static final BlindConfigSpec.IntValue MATCHMAKING_WAIT_SECONDS;
+    public static final BlindConfigSpec.BooleanValue MULTIPLAYER_AUTO_AI_FILL;
+    public static final BlindConfigSpec.IntValue MIN_MULTIPLAYER_PLAYERS;
+    public static final BlindConfigSpec.DoubleValue CHAMBER_SINK_TAX_RATE;
+    public static final BlindConfigSpec.DoubleValue LOSS_DIVIDEND_RATE;
+    public static final BlindConfigSpec.LongValue LOSS_DIVIDEND_CAP;
 
     static {
-        ModConfigSpec.Builder b = new ModConfigSpec.Builder();
+        BlindConfigSpec.Builder b = new BlindConfigSpec.Builder();
         b.push("blind_vault");
         ROUND_DURATION_SECONDS = b.comment("每轮报价倒计时（秒）")
                 .defineInRange("roundDurationSeconds", 30, 10, 180);
@@ -30,7 +28,11 @@ public final class BlindAuctionConfig {
         LOSS_DIVIDEND_CAP = b.comment("每位玩家单局最多获得的亏损分红")
                 .defineInRange("lossDividendCap", 1_000_000L, 0L, 1_000_000_000L);
         b.pop();
-        COMMON_SPEC = b.build();
+        COMMON_SPEC = b.build(BlindAuctionMod.MODID + "-common.toml");
+    }
+
+    public static void init() {
+        COMMON_SPEC.load();
     }
 
     private BlindAuctionConfig() {}

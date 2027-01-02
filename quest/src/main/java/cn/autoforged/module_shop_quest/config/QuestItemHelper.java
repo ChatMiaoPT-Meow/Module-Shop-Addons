@@ -50,10 +50,10 @@ public final class QuestItemHelper {
                 });
             }
         }
-        // 兼容将 GunId / AmmoId / AttachmentId / BlockId 注册为独立 DataComponentType 的 1.21.1 TACZ 分支
+        // 兼容将 GunId / AmmoId / AttachmentId / BlockId 注册为独立 DataComponentType 的 TACZ 分支
         DataComponentPatch patch = stack.getComponentsPatch();
         if (patch != null && !patch.isEmpty()) {
-            for (var compType : patch.keySet()) {
+            for (var compType : patch.split().added().keySet()) {
                 Object compVal = stack.get(compType);
                 if (compVal == null) {
                     continue;

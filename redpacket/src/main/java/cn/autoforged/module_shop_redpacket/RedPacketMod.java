@@ -1,43 +1,40 @@
 package cn.autoforged.module_shop_redpacket;
 
 import cn.autoforged.module_shop_redpacket.network.RedPacketNetwork;
+import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.IEventBus;
-import net.neoforged.fml.ModContainer;
-import net.neoforged.fml.common.Mod;
-import net.neoforged.fml.config.ModConfig;
-import net.neoforged.fml.loading.FMLEnvironment;
-import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.event.RegisterCommandsEvent;
-import net.neoforged.neoforge.event.ServerChatEvent;
-import net.neoforged.neoforge.event.server.ServerStoppedEvent;
-import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
-/** 模块商店附属 · 红包。 */
-@Mod(RedPacketMod.MODID)
-public class RedPacketMod {
+/** 模块商店附属 · 红包（Fabric 26.3 v1.4.0，服务端侧零客户端类引用）。 */
+public class RedPacketMod implements ModInitializer {
     public static final String MODID = "module_shop_redpacket";
 
-    public RedPacketMod(IEventBus modBus, ModContainer container) {
+    @Override
+    public void onInitialize() {
         checkApiVersion();
-        container.registerConfig(ModConfig.Type.LOCAL, RedPacketConfig.SPEC, MODID + "-server.toml");
-        modBus.addListener(RedPacketNetwork::register);
-        NeoForge.EVENT_BUS.addListener(RedPacketMod::onCommands);
-        NeoForge.EVENT_BUS.addListener(RedPacketMod::onChat);
-        NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post e) -> RedPacketManager.tick(e.getServer()));
-        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent e) -> RedPacketManager.reset());
-        if (FMLEnvironment.getDist() == Dist.CLIENT) {
-            cn.autoforged.module_shop_redpacket.client.RedPacketClient.init(modBus);
-        }
+        RedPacketConfig.init();
+        RedPacketNetwork.registerCommon();
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, env) -> registerCommands(dispatcher));
+        ServerMessageEvents.CHAT_MESSAGE.register((message, sender, params) -> {
+            // 口令红包：聊天内容正好等于某个有效口令 → 领取（聊天照常发出，像群里发口令一样）。
+            if (sender != null && message != null) {
+                RedPacketManager.onChat(sender, message.signedContent());
+            }
+        });
+        ServerTickEvents.END_SERVER_TICK.register(RedPacketManager::tick);
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> RedPacketManager.reset());
     }
 
     static void checkApiVersion() {
@@ -52,13 +49,8 @@ public class RedPacketMod {
         }
     }
 
-    private static void onChat(ServerChatEvent event) {
-        // 口令红包：聊天内容正好等于某个有效口令 → 领取（聊天照常发出，像群里发口令一样）。
-        RedPacketManager.onChat(event.getPlayer(), event.getRawText());
-    }
-
-    private static void onCommands(RegisterCommandsEvent event) {
-        event.getDispatcher().register(Commands.literal("redpacket")
+    private static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
+        dispatcher.register(Commands.literal("redpacket")
                 .then(Commands.literal("claim")
                         .then(Commands.argument("id", StringArgumentType.word())
                                 .executes(ctx -> {

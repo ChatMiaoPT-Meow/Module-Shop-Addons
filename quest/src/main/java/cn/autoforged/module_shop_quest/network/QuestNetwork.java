@@ -36,10 +36,8 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.neoforge.network.PacketDistributor;
-import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
-import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 
 /**
  * 通行证与任务独立网络通道（协议版本 {@code "10"}）。
@@ -142,16 +140,17 @@ public final class QuestNetwork {
         }
     }
 
-    public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION);
-        registrar.playToServer(Request.TYPE, Request.CODEC, QuestNetwork::handleRequest);
-        registrar.playToClient(Response.TYPE, Response.CODEC, QuestNetwork::handleResponse);
+    public static void register() {
+        PayloadTypeRegistry.serverboundPlay().register(Request.TYPE, Request.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Response.TYPE, Response.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(Request.TYPE, (payload, context) ->
+                context.server().execute(() -> handleRequest(context.player(), payload)));
     }
 
     // ================================================================ 发送接口（保持旧签名 100% 兼容）
 
     public static void sendToPlayer(ServerPlayer player, CompoundTag tag) {
-        if (player == null || tag == null) {
+        if (player == null || tag == null || !ServerPlayNetworking.canSend(player, Response.TYPE)) {
             return;
         }
         String typeStr = tag.getStringOr("type", "");
@@ -172,7 +171,7 @@ public final class QuestNetwork {
             int transferId = NEXT_S2C_TRANSFER_ID.getAndIncrement();
             int total = chunks.size();
             for (int i = 0; i < total; i++) {
-                PacketDistributor.sendToPlayer(player, new Response(transferId, i, total, chunks.get(i)));
+                ServerPlayNetworking.send(player, new Response(transferId, i, total, chunks.get(i)));
             }
         } catch (Throwable t) {
             QuestMod.LOGGER.error("[{}] S2C 编码/发送失败（player={}, type={}），已拦截防断线",
@@ -221,8 +220,10 @@ public final class QuestNetwork {
             err.putString("message", messageKey);
             err.putString("sound", "error");
             byte[] compressed = encodeTagCompressed(err);
-            PacketDistributor.sendToPlayer(player,
-                    new Response(NEXT_S2C_TRANSFER_ID.getAndIncrement(), 0, 1, compressed));
+            if (ServerPlayNetworking.canSend(player, Response.TYPE)) {
+                ServerPlayNetworking.send(player,
+                        new Response(NEXT_S2C_TRANSFER_ID.getAndIncrement(), 0, 1, compressed));
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -250,32 +251,30 @@ public final class QuestNetwork {
 
     // ================================================================ 接收与分片重组
 
-    private static void handleRequest(Request payload, IPayloadContext context) {
-        context.enqueueWork(() -> {
-            if (!(context.player() instanceof ServerPlayer player)) {
+    private static void handleRequest(ServerPlayer player, Request payload) {
+        if (player == null) {
+            return;
+        }
+        try {
+            byte[] assembled = SERVER_ASSEMBLER.accept(
+                    player.getUUID().toString(),
+                    payload.transferId(),
+                    payload.chunkIndex(),
+                    payload.totalChunks(),
+                    payload.data(),
+                    System.currentTimeMillis()
+            );
+            if (assembled == null) {
                 return;
             }
-            try {
-                byte[] assembled = SERVER_ASSEMBLER.accept(
-                        player.getUUID().toString(),
-                        payload.transferId(),
-                        payload.chunkIndex(),
-                        payload.totalChunks(),
-                        payload.data(),
-                        System.currentTimeMillis()
-                );
-                if (assembled == null) {
-                    return;
-                }
-                CompoundTag tag = decodeTagCompressed(assembled, MAX_C2S_DECOMPRESSED_BYTES);
-                dispatchServerRequest(player, tag);
-            } catch (Throwable t) {
-                QuestMod.LOGGER.error("[{}] 处理 C2S 载荷失败（player={}, transferId={}, chunk={}/{}），已拦截防踢出",
-                        QuestMod.MODID, player.getGameProfile().name(),
-                        payload.transferId(), payload.chunkIndex(), payload.totalChunks(), t);
-                sendSafeErrorBanner(player, "msg.module_shop_quest.network_error");
-            }
-        });
+            CompoundTag tag = decodeTagCompressed(assembled, MAX_C2S_DECOMPRESSED_BYTES);
+            dispatchServerRequest(player, tag);
+        } catch (Throwable t) {
+            QuestMod.LOGGER.error("[{}] 处理 C2S 载荷失败（player={}, transferId={}, chunk={}/{}），已拦截防踢出",
+                    QuestMod.MODID, player.getGameProfile().name(),
+                    payload.transferId(), payload.chunkIndex(), payload.totalChunks(), t);
+            sendSafeErrorBanner(player, "msg.module_shop_quest.network_error");
+        }
     }
 
     private static void dispatchServerRequest(ServerPlayer player, CompoundTag tag) {
@@ -325,27 +324,28 @@ public final class QuestNetwork {
         }
     }
 
-    private static void handleResponse(Response payload, IPayloadContext context) {
-        context.enqueueWork(() -> {
-            try {
-                byte[] assembled = CLIENT_ASSEMBLER.accept(
-                        "server",
-                        payload.transferId(),
-                        payload.chunkIndex(),
-                        payload.totalChunks(),
-                        payload.data(),
-                        System.currentTimeMillis()
-                );
-                if (assembled == null) {
-                    return;
-                }
-                CompoundTag tag = decodeTagCompressed(assembled, MAX_S2C_DECOMPRESSED_BYTES);
-                cn.autoforged.module_shop_quest.client.QuestClient.handlePacket(tag);
-            } catch (Throwable t) {
-                QuestMod.LOGGER.error("[{}] 解码 S2C 载荷失败（transferId={}, chunk={}/{}），已拦截防断线",
-                        QuestMod.MODID, payload.transferId(), payload.chunkIndex(), payload.totalChunks(), t);
+    public static void handleClientResponse(Response payload, Consumer<CompoundTag> handler) {
+        if (payload == null || handler == null) {
+            return;
+        }
+        try {
+            byte[] assembled = CLIENT_ASSEMBLER.accept(
+                    "server",
+                    payload.transferId(),
+                    payload.chunkIndex(),
+                    payload.totalChunks(),
+                    payload.data(),
+                    System.currentTimeMillis()
+            );
+            if (assembled == null) {
+                return;
             }
-        });
+            CompoundTag tag = decodeTagCompressed(assembled, MAX_S2C_DECOMPRESSED_BYTES);
+            handler.accept(tag);
+        } catch (Throwable t) {
+            QuestMod.LOGGER.error("[{}] 解码 S2C 载荷失败（transferId={}, chunk={}/{}），已拦截防断线",
+                    QuestMod.MODID, payload.transferId(), payload.chunkIndex(), payload.totalChunks(), t);
+        }
     }
 
     // ================================================================ 无长度上限 NBT 二进制编解码 + GZIP + 分片工具

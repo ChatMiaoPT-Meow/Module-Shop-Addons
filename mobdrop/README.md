@@ -1,6 +1,6 @@
-# Module-Shop Mob Drop（打怪掉钱 & 死亡掉星币附属）
+# Module-Shop Mob Drop v1.1.0（打怪掉钱 & 死亡掉星币附属）
 
-[模块商店（Module Shop）](https://github.com/Ar-Zhe/Module-Shop) 独立附属模组，Minecraft `1.21.1` · NeoForge `21.1.x`（依赖 `Module-Shop >= 1.8.0` / API `1.5.0+`）。
+[模块商店（Module Shop）](https://github.com/Ar-Zhe/Module-Shop) 独立附属模组，Minecraft `1.21.1` · NeoForge `21.1.x`（依赖 `Module-Shop >= 2.1.0` / 公共 API `1.9.0`，支持液态玻璃 UI 与首页小组件）。
 
 ## 功能亮点
 
@@ -46,4 +46,5 @@
 
 ```powershell
 .\gradlew.bat test build -Pmodule_shop_root=../../Module-Shop
+# 产物：build/libs/Module-Shop-MobDrop-1.1.0-for-NeoForge-1.21.1.jar
 ```

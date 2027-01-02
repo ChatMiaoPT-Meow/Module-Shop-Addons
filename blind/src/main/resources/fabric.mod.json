@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "${mod_id}",
+  "version": "${mod_version}",
+  "name": "${mod_name}",
+  "description": "模组商店附属：遗迹盲仓暗标竞拍（支持动态/实体货币与高水位托管）。8x6 盲仓、5 轮技能暗标、多人匹配与单人 AI 演练；资金全部通过模组商店公共 EconomyApi 结算。",
+  "authors": [
+    "ChatMiaoPT-Meow"
+  ],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.atoms.Bshop.blind.BlindAuctionMod"
+    ],
+    "client": [
+      "com.atoms.Bshop.blind.client.BlindAuctionClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25",
+    "fabric-api": "*",
+    "module_shop": "${module_shop_version_range}"
+  },
+  "recommends": {
+    "atomlib": "${atomlib_version_range}"
+  }
+}

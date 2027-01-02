@@ -34,7 +34,7 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.fml.loading.FMLPaths;
+import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -799,7 +799,7 @@ public final class AdminService {
         StockMarketSavedData data = StockMarketSavedData.get(server);
         data.addAudit(new AuditEntry(System.currentTimeMillis(), actorName, action, detail));
         String line = STAMP.format(LocalDateTime.now()) + " " + actorName + " " + action + " " + detail;
-        Path dir = FMLPaths.GAMEDIR.get().resolve("logs");
+        Path dir = FabricLoader.getInstance().getGameDir().resolve("logs");
         try {
             Files.createDirectories(dir);
             Files.writeString(dir.resolve("module_shop_stock-admin.log"), line + System.lineSeparator(),

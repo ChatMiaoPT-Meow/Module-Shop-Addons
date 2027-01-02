@@ -30,6 +30,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 
@@ -55,23 +56,21 @@ public final class QuestSavedData extends SavedData {
 
     private static final SavedDataType<QuestSavedData> TYPE = new SavedDataType<>(
             Identifier.fromNamespaceAndPath(QuestMod.MODID, FILE_ID),
-            level -> new QuestSavedData(),
-            level -> {
-                var regs = level == null ? null : level.registryAccess();
-                return CompoundTag.CODEC.flatXmap(tag -> {
-                    try {
-                        return DataResult.success(load(tag, regs));
-                    } catch (RuntimeException ex) {
-                        return DataResult.error(() -> "Invalid quest saved data: " + ex);
-                    }
-                }, data -> {
-                    try {
-                        return DataResult.success(data.save(new CompoundTag(), regs));
-                    } catch (RuntimeException ex) {
-                        return DataResult.error(() -> "Cannot encode quest saved data: " + ex);
-                    }
-                });
-            }
+            QuestSavedData::new,
+            CompoundTag.CODEC.flatXmap(tag -> {
+                try {
+                    return DataResult.success(load(tag, null));
+                } catch (RuntimeException ex) {
+                    return DataResult.error(() -> "Invalid quest saved data: " + ex);
+                }
+            }, data -> {
+                try {
+                    return DataResult.success(data.save(new CompoundTag(), null));
+                } catch (RuntimeException ex) {
+                    return DataResult.error(() -> "Cannot encode quest saved data: " + ex);
+                }
+            }),
+            DataFixTypes.LEVEL
     );
 
     public QuestSavedData() {

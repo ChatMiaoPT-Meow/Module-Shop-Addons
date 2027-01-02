@@ -1,22 +1,26 @@
 plugins {
     id 'java-library'
-    id 'net.neoforged.moddev' version '2.0.150'
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
 version = mod_version
 group = 'com.atoms.Bshop.blind'
-base { archivesName = "module_shop_blind" }
+base { archivesName = 'module_shop_blind' }
 
-java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+repositories {
+    mavenCentral()
+}
 
-neoForge {
-    version = project.neo_version
-    runs {
-        client { client() }
-        server { server(); programArgument '--nogui' }
-    }
+configurations {
+    localRuntime
+    runtimeClasspath.extendsFrom localRuntime
+}
+
+loom {
     mods {
-        "${mod_id}" { sourceSet sourceSets.main }
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
     }
 }
 
@@ -25,28 +29,28 @@ def shopVersion = project.module_shop_version.toString()
 def pick = { String key, String fallback -> (project.findProperty(key) ?: fallback).toString() }
 def shopRootProp = project.findProperty('module_shop_root')
 def shopLibs = shopRootProp ? new File(file(shopRootProp.toString()), 'build/libs') : file('libs')
-def shopApiJar = pick('module_shop_api_jar', new File(shopLibs, "module_shop-${shopVersion}-api.jar").path)
-def shopJar = pick('module_shop_jar', new File(shopLibs, "Module-Shop-${shopVersion}-for-NeoForge-${minecraft_version}.jar").path)
+def shopApiJar = pick('module_shop_api_jar',
+        new File(shopLibs, "module_shop-${shopVersion}-fabric-${minecraft_version}-api.jar").path)
+def shopJar = pick('module_shop_jar',
+        new File(shopLibs, "Module-Shop-${shopVersion}-for-Fabric-${minecraft_version}.jar").path)
 
 tasks.named('compileJava').configure {
     def apiJar = shopApiJar
     doFirst {
         if (!new File(apiJar).isFile()) {
             throw new GradleException("找不到模组商店公共 API jar：${apiJar}\n" +
-                    "请先用 -Pmodule_shop_root=<模组商店仓库目录> 指向已构建的主仓库。")
+                    "请把 module_shop-${shopVersion}-fabric-${minecraft_version}-api.jar 放进 libs/，或通过 -Pmodule_shop_api_jar 指定。")
         }
     }
 }
 
-configurations {
-    localRuntime
-    runtimeClasspath.extendsFrom localRuntime
-}
-
-
 apply from: 'gradle/atomlib.gradle'
 
 dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
     compileOnly files(shopApiJar)
     if (new File(shopJar).isFile()) {
         localRuntime files(shopJar)
@@ -54,31 +58,46 @@ dependencies {
     testImplementation files(shopApiJar)
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
-    testCompileOnly files(sourceSets.main.compileClasspath)
 }
 
-tasks.named('test', Test).configure {
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
+}
+
+tasks.withType(Test).configureEach {
     useJUnitPlatform()
-    classpath += sourceSets.main.runtimeClasspath
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+    }
 }
 
-tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
-tasks.withType(ProcessResources).configureEach { filteringCharset = 'UTF-8' }
-
-tasks.named('processResources', ProcessResources).configure {
+tasks.withType(ProcessResources).configureEach {
+    filteringCharset = 'UTF-8'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     def replaceProperties = [
             minecraft_version        : minecraft_version,
             mod_id                   : mod_id,
             mod_name                 : mod_name,
             mod_version              : mod_version,
             module_shop_version_range: module_shop_version_range,
+            atomlib_version_range    : atomlibVersionRange,
     ]
     inputs.properties replaceProperties
-    filesMatching('META-INF/neoforge.mods.toml') {
+    filesMatching('fabric.mod.json') {
         expand replaceProperties
     }
 }
 
 tasks.named('jar', Jar).configure {
-    archiveFileName = "Module-Shop-Blind-${mod_version}-for-NeoForge-${minecraft_version}.jar"
+    archiveFileName = "Module-Shop-Blind-${mod_version}-for-Fabric-${minecraft_version}.jar"
+    from(rootProject.file('LICENSE')) {
+        into 'META-INF'
+    }
 }

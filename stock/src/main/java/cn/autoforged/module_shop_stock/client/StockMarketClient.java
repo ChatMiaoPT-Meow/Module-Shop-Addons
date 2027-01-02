@@ -1,29 +1,36 @@
 package cn.autoforged.module_shop_stock.client;
 
 import cn.autoforged.module_shop.api.client.ShopModules;
+import cn.autoforged.module_shop_stock.network.StockMarketNetwork;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
-import net.neoforged.bus.api.IEventBus;
-import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
-import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
-import net.neoforged.neoforge.common.NeoForge;
 
-/** 客户端入口：注册商店内容页、原版回退界面、网络回包与可选实机自动截屏巡检器。 */
-public final class StockMarketClient {
+/** Fabric 26.3 客户端入口：注册网络接收器、商店内容页、首页小组件与登出重置。 */
+public final class StockMarketClient implements ClientModInitializer {
     public static final String MODULE_ID = "module_shop_stock";
 
-    private StockMarketClient() {
-    }
+    @Override
+    public void onInitializeClient() {
+        StockMarketNetwork.registerClientSender(ClientPlayNetworking::send);
+        ClientPlayNetworking.registerGlobalReceiver(StockMarketNetwork.Response.TYPE,
+                (payload, context) -> handle(payload.tag()));
 
-    public static void init(IEventBus modBus) {
-        modBus.addListener((FMLClientSetupEvent event) -> event.enqueueWork(() ->
-                ShopModules.registerPage(MODULE_ID,
-                        () -> Component.translatable("tab.module_shop_stock.market"),
-                        StockMarketPage::new,
-                        StockMarketFallbackScreen::new)));
-        NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> StockMarketState.reset());
+        ShopModules.registerPage(MODULE_ID,
+                () -> Component.translatable("tab.module_shop_stock.market"),
+                StockMarketPage::new,
+                StockMarketFallbackScreen::new);
+        StockMarketHomeWidget.register();
+
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            StockMarketState.reset();
+            StockMarketHomeWidget.reset();
+        });
         if (StockRealTour.enabled()) {
-            NeoForge.EVENT_BUS.addListener(StockRealTour::onClientTick);
+            ClientTickEvents.END_CLIENT_TICK.register(StockRealTour::onClientTick);
         }
     }
 

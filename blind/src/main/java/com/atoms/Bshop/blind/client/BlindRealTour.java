@@ -6,7 +6,6 @@ import java.io.File;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.Screen;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
 
 /**
  * 实机 OpenGL 帧缓冲自动巡检截屏器（仅在 JVM 参数包含 -Daddons.realshot=blind 或 all 时激活，平时零开销）。
@@ -25,12 +24,11 @@ public final class BlindRealTour {
         return "blind".equalsIgnoreCase(mode) || "all".equalsIgnoreCase(mode);
     }
 
-    public static void onClientTick(ClientTickEvent.Post event) {
+    public static void onClientTick(Minecraft mc) {
         if (done) {
             return;
         }
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.level == null) {
+        if (mc == null || mc.player == null || mc.level == null) {
             return;
         }
         if (startOffset < 0) {

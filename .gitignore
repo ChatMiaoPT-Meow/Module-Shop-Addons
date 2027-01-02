@@ -1,8 +1,11 @@
 .gradle/
+**/.gradle/
 build/
+**/build/
 run/
 runs/
 .atomlib/
+**/.atomlib/
 .idea/
 *.iml
 out/
@@ -10,3 +13,5 @@ libs/*.jar
 **/libs/*.jar
 *.gdoc
 logs/
+**/logs/
+.DS_Store

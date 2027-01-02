@@ -4,6 +4,7 @@ import cn.autoforged.module_shop.api.ApiErrorCode;
 import cn.autoforged.module_shop.api.ApiResult;
 import cn.autoforged.module_shop.api.ModuleShopApi;
 import cn.autoforged.module_shop_stock.StockMarketConfig;
+import cn.autoforged.module_shop_stock.StockMarketMod;
 import cn.autoforged.module_shop_stock.data.StockMarketSavedData;
 import cn.autoforged.module_shop_stock.market.FeedStatus;
 import cn.autoforged.module_shop_stock.market.Order;
@@ -847,7 +848,7 @@ public final class TradeService {
         if (tryCredit(target, amount, reason)) {
             return true;
         }
-        MinecraftServer server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
+        MinecraftServer server = StockMarketMod.currentServer();
         if (server != null) {
             StockMarketSavedData.get(server).addPendingPayout(target, amount);
             return true;

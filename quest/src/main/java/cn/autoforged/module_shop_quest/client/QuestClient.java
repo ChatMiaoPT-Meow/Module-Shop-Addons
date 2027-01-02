@@ -9,46 +9,38 @@ import cn.autoforged.module_shop_quest.config.ConfigModels.SeasonPassConfig;
 import cn.autoforged.module_shop_quest.config.QuestDataConfig;
 import cn.autoforged.module_shop_quest.config.QuestTomlConfig;
 import cn.autoforged.module_shop_quest.network.QuestNetwork;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
-import net.neoforged.bus.api.IEventBus;
-import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
-import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
-import net.neoforged.neoforge.common.NeoForge;
 
 /**
  * 客户端引导、侧栏页面挂载、网络收发与 UI 音效辅助类。
  */
-public final class QuestClient {
+public final class QuestClient implements ClientModInitializer {
     private static long lastUiPingMs = 0L;
 
-    private QuestClient() {
+    public QuestClient() {
     }
 
-    public static void init(IEventBus modBus) {
-        QuestNetwork.registerClientSender(net.neoforged.neoforge.client.network.ClientPacketDistributor::sendToServer);
-        modBus.addListener(QuestClient::onClientSetup);
-        NeoForge.EVENT_BUS.addListener(QuestClient::onLoggingOut);
-    }
-
-    private static void onClientSetup(FMLClientSetupEvent event) {
-        event.enqueueWork(() -> {
-            ShopModules.registerPage(
-                    QuestMod.MODID,
-                    QuestClient::sidebarTitle,
-                    QuestAddonPage::new,
-                    QuestFallbackScreen::new
-            );
-            QuestHomeWidget.register();
-        });
-    }
-
-    private static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
-        QuestClientState.reset();
+    @Override
+    public void onInitializeClient() {
+        QuestNetwork.registerClientSender(ClientPlayNetworking::send);
+        ClientPlayNetworking.registerGlobalReceiver(QuestNetwork.Response.TYPE, (payload, context) ->
+                context.client().execute(() -> QuestNetwork.handleClientResponse(payload, QuestClient::handlePacket)));
+        ShopModules.registerPage(
+                QuestMod.MODID,
+                QuestClient::sidebarTitle,
+                QuestAddonPage::new,
+                QuestFallbackScreen::new
+        );
+        QuestHomeWidget.register();
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> QuestClientState.reset());
     }
 
     public static Component sidebarTitle() {

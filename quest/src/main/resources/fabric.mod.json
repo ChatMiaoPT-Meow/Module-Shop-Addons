@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "id": "${mod_id}",
+  "version": "${mod_version}",
+  "name": "${mod_name}",
+  "description": "模块商店独立附属：星途纪行（Fabric 26.3，每日任务 + 每周任务 + 在线时长里程碑 + 双层赛季通行证 + 可视化热配置器）。",
+  "authors": [
+    "AutoForged",
+    "ChatMiaoPT-Meow"
+  ],
+  "license": "${mod_license}",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "cn.autoforged.module_shop_quest.QuestMod"
+    ],
+    "client": [
+      "cn.autoforged.module_shop_quest.client.QuestClient"
+    ]
+  },
+  "mixins": [
+    "module_shop_quest.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25",
+    "fabric-api": "*",
+    "module_shop": "${module_shop_version_range}"
+  },
+  "recommends": {
+    "atomlib": "${atomlib_version_range}"
+  }
+}

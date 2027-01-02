@@ -3,6 +3,7 @@ package cn.autoforged.module_shop_quest.server;
 import cn.autoforged.module_shop.api.ModuleShopApi;
 import cn.autoforged.module_shop.api.event.AuctionBidPlacedEvent;
 import cn.autoforged.module_shop.api.event.DemandCreatedEvent;
+import cn.autoforged.module_shop.api.event.EventBus;
 import cn.autoforged.module_shop.api.event.PurchaseCompletedEvent;
 import cn.autoforged.module_shop.api.event.SellCompletedEvent;
 import cn.autoforged.module_shop.api.event.SignInCompletedEvent;
@@ -12,6 +13,7 @@ import cn.autoforged.module_shop_quest.QuestMod;
 import cn.autoforged.module_shop_quest.config.ConfigModels.QuestTaskType;
 import cn.autoforged.module_shop_quest.config.QuestItemHelper;
 import cn.autoforged.module_shop_quest.config.QuestTomlConfig;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -35,11 +37,8 @@ import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
-import net.neoforged.bus.api.IEventBus;
-import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
-import net.neoforged.neoforge.event.entity.player.ItemFishedEvent;
-import net.neoforged.neoforge.event.entity.player.PlayerEvent;
-import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 
 /**
  * 跨模组与原版事件监听桥接器（已合入盲仓净门票去重、股市限价真实成交防刷过滤、64条批量流水窗口、
@@ -114,7 +113,7 @@ public final class QuestEventBridge {
     // ================================================================ 1. Module-Shop 公共事件总线监听
 
     public static void registerShopApiListeners() {
-        IEventBus shopBus = ModuleShopApi.events();
+        EventBus shopBus = ModuleShopApi.events();
 
         shopBus.addListener((SignInCompletedEvent e) -> {
             MinecraftServer server = ModuleShopApi.server();
@@ -192,69 +191,73 @@ public final class QuestEventBridge {
         QuestMod.LOGGER.info("[{}] 已挂载 ModuleShopApi.events() 业务事件监听器", QuestMod.MODID);
     }
 
-    // ================================================================ 2. NeoForge 原版生存任务监听
+    // ================================================================ 2. Fabric 原版生存任务监听
 
-    public static void registerNeoForgeListeners(IEventBus gameBus) {
-        gameBus.addListener((BreakBlockEvent e) -> {
-            if (!(e.getPlayer() instanceof ServerPlayer player) || player.isCreative()) {
+    public static void registerFabricListeners() {
+        PlayerBlockBreakEvents.AFTER.register((world, playerObj, pos, state, blockEntity) -> {
+            if (!(playerObj instanceof ServerPlayer player) || player.isCreative()) {
                 return;
             }
             OnlineTimeService.recordRealAction(player.getUUID());
             if (!QuestManager.hasActiveUnfinishedType(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_BREAK_BLOCK)) {
                 return;
             }
-            String blockKey = BuiltInRegistries.BLOCK.getKey(e.getState().getBlock()).toString();
-            Set<String> blockTags = extractHolderTags(BuiltInRegistries.BLOCK.wrapAsHolder(e.getState().getBlock()));
+            String blockKey = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+            Set<String> blockTags = extractHolderTags(BuiltInRegistries.BLOCK.wrapAsHolder(state.getBlock()));
             QuestManager.recordProgress(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_BREAK_BLOCK,
                     blockKey, blockTags, 1, true);
         });
 
-        gameBus.addListener((LivingDeathEvent e) -> {
-            if (e.getEntity().level().isClientSide()) {
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, damageSource) -> {
+            if (entity == null || entity.level().isClientSide()) {
                 return;
             }
-            if (!(e.getSource().getEntity() instanceof ServerPlayer player)) {
+            if (!(damageSource.getEntity() instanceof ServerPlayer player)) {
                 return;
             }
             OnlineTimeService.recordRealAction(player.getUUID());
             if (!QuestManager.hasActiveUnfinishedType(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_KILL_MOB)) {
                 return;
             }
-            boolean isEnemy = e.getEntity() instanceof Enemy;
-            String entityKey = BuiltInRegistries.ENTITY_TYPE.getKey(e.getEntity().getType()).toString();
-            Set<String> entityTags = extractHolderTags(BuiltInRegistries.ENTITY_TYPE.wrapAsHolder(e.getEntity().getType()));
+            boolean isEnemy = entity instanceof Enemy;
+            String entityKey = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
+            Set<String> entityTags = extractHolderTags(BuiltInRegistries.ENTITY_TYPE.wrapAsHolder(entity.getType()));
             QuestManager.recordProgress(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_KILL_MOB,
                     entityKey, entityTags, 1, isEnemy);
         });
+    }
 
-        gameBus.addListener((PlayerEvent.ItemCraftedEvent e) -> {
-            if (!(e.getEntity() instanceof ServerPlayer player)) {
-                return;
-            }
-            OnlineTimeService.recordRealAction(player.getUUID());
-            if (e.getCrafting().isEmpty()
-                    || !QuestManager.hasActiveUnfinishedType(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_CRAFT_ITEM)) {
-                return;
-            }
-            String itemKey = QuestItemHelper.buildTargetId(e.getCrafting());
-            int craftedCount = Math.max(1, e.getCrafting().getCount());
-            QuestManager.recordProgress(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_CRAFT_ITEM,
-                    itemKey, extractItemTags(e.getCrafting()), craftedCount, true);
-        });
+    /** 由 ResultSlotCraftMixin 在玩家工作台/合成格取走成品时回调。 */
+    public static void onItemCrafted(ServerPlayer player, ItemStack crafted, int count) {
+        if (player == null || crafted == null || crafted.isEmpty()) {
+            return;
+        }
+        OnlineTimeService.recordRealAction(player.getUUID());
+        if (!QuestManager.hasActiveUnfinishedType(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_CRAFT_ITEM)) {
+            return;
+        }
+        String itemKey = QuestItemHelper.buildTargetId(crafted);
+        int craftedCount = Math.max(1, count > 0 ? count : crafted.getCount());
+        QuestManager.recordProgress(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_CRAFT_ITEM,
+                itemKey, extractItemTags(crafted), craftedCount, true);
+    }
 
-        gameBus.addListener((ItemFishedEvent e) -> {
-            if (!(e.getEntity() instanceof ServerPlayer player) || e.getDrops().isEmpty()) {
-                return;
-            }
-            OnlineTimeService.recordRealAction(player.getUUID());
-            if (!QuestManager.hasActiveUnfinishedType(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_FISH)) {
-                return;
-            }
-            ItemStack primary = e.getDrops().get(0);
-            String fishKey = QuestItemHelper.buildTargetId(primary);
-            QuestManager.recordProgress(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_FISH,
-                    fishKey, extractItemTags(primary), 1, true);
-        });
+    /** 由 FishingRodHookedMixin 在原版钓鱼触发掉落时回调。 */
+    public static void onItemFished(ServerPlayer player, Collection<ItemStack> drops) {
+        if (player == null || drops == null || drops.isEmpty()) {
+            return;
+        }
+        ItemStack primary = drops.iterator().next();
+        if (primary == null || primary.isEmpty()) {
+            return;
+        }
+        OnlineTimeService.recordRealAction(player.getUUID());
+        if (!QuestManager.hasActiveUnfinishedType(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_FISH)) {
+            return;
+        }
+        String fishKey = QuestItemHelper.buildTargetId(primary);
+        QuestManager.recordProgress(player.level().getServer(), player.getUUID(), QuestTaskType.VANILLA_FISH,
+                fishKey, extractItemTags(primary), 1, true);
     }
 
     // ================================================================ 3. 公共 HistoryApi 流水桥接 + 低频群系/结构探索检查

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "${mod_id}",
+  "version": "${mod_version}",
+  "name": "${mod_name}",
+  "description": "模组商店附属：全自动全球实盘股市（Fabric 26.3，26 只开箱即用全球加密/美股/A股/港股实盘、四位小数 K 线、碎股与按金额下单、单字段自动识别与熔断防套利保护）。",
+  "authors": [
+    "ChatMiaoPT-Meow"
+  ],
+  "license": "${mod_license}",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "cn.autoforged.module_shop_stock.StockMarketMod"
+    ],
+    "client": [
+      "cn.autoforged.module_shop_stock.client.StockMarketClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25",
+    "fabric-api": "*",
+    "module_shop": "${module_shop_version_range}"
+  },
+  "recommends": {
+    "atomlib": "${atomlib_version_range}"
+  }
+}

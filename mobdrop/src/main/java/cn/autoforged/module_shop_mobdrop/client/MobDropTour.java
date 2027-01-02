@@ -6,10 +6,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.HashSet;
 import java.util.Set;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.common.NeoForge;
 
 /**
  * 开发期实机 UI 巡检钩子（仅在 {@code -Dmobdrop.tour=true} 时启用，平时零开销）。
@@ -35,11 +34,10 @@ final class MobDropTour {
         if (!Boolean.getBoolean("mobdrop.tour")) {
             return;
         }
-        NeoForge.EVENT_BUS.addListener(MobDropTour::onClientTick);
+        ClientTickEvents.END_CLIENT_TICK.register(MobDropTour::onClientTick);
     }
 
-    private static void onClientTick(ClientTickEvent.Post event) {
-        Minecraft mc = Minecraft.getInstance();
+    private static void onClientTick(Minecraft mc) {
         if (mc.player == null || mc.level == null) {
             return;
         }

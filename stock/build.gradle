@@ -1,48 +1,17 @@
 plugins {
     id 'java-library'
-    id 'net.neoforged.moddev' version '2.0.150'
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
 version = mod_version
-group = 'cn.autoforged.module_shop_stock'
-base { archivesName = "module_shop_stock" }
+group = mod_group_id
 
-java.toolchain.languageVersion = JavaLanguageVersion.of(25)
-
-neoForge {
-    version = project.neo_version
-    runs {
-        client { client() }
-        server { server(); programArgument '--nogui' }
-    }
-    mods {
-        "${mod_id}" { sourceSet sourceSets.main }
-    }
+base {
+    archivesName = mod_id
 }
 
 repositories {
     mavenCentral()
-}
-
-// 只编译公共 API jar；完整主体仅供本地运行，不打包进附属。
-def shopVersion = project.module_shop_version.toString()
-def pick = { String key, String fallback -> (project.findProperty(key) ?: fallback).toString() }
-def shopRootProp = project.findProperty('module_shop_root')
-def shopLibs = shopRootProp ? new File(file(shopRootProp.toString()), 'build/libs') : file('libs')
-def defaultApiName = new File(shopLibs, "module_shop-${shopVersion}-neoforge-${minecraft_version}-api.jar").isFile()
-        ? "module_shop-${shopVersion}-neoforge-${minecraft_version}-api.jar"
-        : "module_shop-${shopVersion}-api.jar"
-def shopApiJar = pick('module_shop_api_jar', new File(shopLibs, defaultApiName).path)
-def shopJar = pick('module_shop_jar', new File(shopLibs, "Module-Shop-${shopVersion}-for-NeoForge-${minecraft_version}.jar").path)
-
-tasks.named('compileJava').configure {
-    def apiJar = shopApiJar
-    doFirst {
-        if (!new File(apiJar).isFile()) {
-            throw new GradleException("找不到模组商店公共 API jar：${apiJar}\n" +
-                    "请先用 -Pmodule_shop_root=<模组商店仓库目录> 指向已构建的主仓库。")
-        }
-    }
 }
 
 configurations {
@@ -50,90 +19,75 @@ configurations {
     runtimeClasspath.extendsFrom localRuntime
 }
 
+loom {
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+    }
+}
+
 apply from: 'gradle/atomlib.gradle'
 
+def shopApiJar = file("libs/module_shop-${module_shop_version}-fabric-${minecraft_version}-api.jar")
+
 dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
     compileOnly files(shopApiJar)
-    if (new File(shopJar).isFile()) {
-        localRuntime files(shopJar)
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+    compileOnly 'org.jetbrains:annotations:24.0.1'
+
+    testCompileOnly files(shopApiJar)
+    testRuntimeOnly files(shopApiJar)
+    testImplementation 'com.google.code.gson:gson:2.10.1'
+    testImplementation platform('org.junit:junit-bom:5.10.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
     }
-    // 价格模型 v3 的纯 Java 核心单测（不依赖 Minecraft 类）
-    testImplementation "com.google.code.gson:gson:2.10.1"
-    testImplementation platform("org.junit:junit-bom:5.10.2")
-    testImplementation "org.junit.jupiter:junit-jupiter"
-    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
-// ---- 纯 Java 单测 / 模拟的运行环境 ----
-// Windows 上 Gradle 用 @argfile 把类路径交给测试 JVM，而 JVM 读 argfile 用的是系统编码；
-// 项目路径含中文时类路径会乱码，表现为 "Could not execute test class ... ClassNotFoundException"。
-// 所以把编译产物复制到纯 ASCII 的临时目录再运行；路径本身就是纯 ASCII 时不做任何事。
-def pathIsAscii = { String s -> s.chars().allMatch { it < 128 } }
-def stageRoot = new File(System.getProperty('java.io.tmpdir'), 'module_shop_stock_263_test_cp')
-def needStage = !pathIsAscii(projectDir.path)
-
-tasks.register("stageTestClasses", Sync) {
-    onlyIf { needStage }
-    dependsOn tasks.named('testClasses')
-    from(sourceSets.test.output.classesDirs) { into 'test' }
-    from(sourceSets.test.output.resourcesDir ?: files()) { into 'test-res' }
-    from(sourceSets.main.output.classesDirs) { into 'main' }
-    from(sourceSets.main.output.resourcesDir ?: files()) { into 'main-res' }
-    into stageRoot
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
 }
 
-def testRunClasspath = {
-    if (!needStage) {
-        return sourceSets.test.runtimeClasspath
-    }
-    def keep = sourceSets.test.runtimeClasspath.filter { f -> pathIsAscii(f.path) }
-    return files(new File(stageRoot, 'test'), new File(stageRoot, 'test-res'),
-            new File(stageRoot, 'main'), new File(stageRoot, 'main-res')) + keep
-}
-
-tasks.named("test") {
-    useJUnitPlatform()
-    if (needStage) {
-        dependsOn tasks.named('stageTestClasses')
-        testClassesDirs = files(new File(stageRoot, 'test'))
-    }
-    classpath = testRunClasspath()
-    testLogging { events "passed", "failed", "skipped"; showStandardStreams = true }
-}
-
-// 打印完整验收统计表：./gradlew.bat simulatePriceModel -Pmodule_shop_root=<主仓库> [-PsimPaths=200]
-tasks.register("simulatePriceModel", JavaExec) {
-    group = "verification"
-    description = "运行价格模型 v3 统计模拟并打印验收表"
-    if (needStage) {
-        dependsOn tasks.named('stageTestClasses')
-    }
-    classpath = testRunClasspath()
-    mainClass = "cn.autoforged.module_shop_stock.market.model.PriceModelSim"
-    args = [(project.findProperty("simPaths") ?: "200").toString()]
-    jvmArgs "-Dstdout.encoding=UTF-8", "-Dfile.encoding=UTF-8"
-}
-
-tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
-tasks.withType(ProcessResources).configureEach { filteringCharset = 'UTF-8' }
-
-tasks.named('processResources', ProcessResources).configure {
+tasks.withType(ProcessResources).configureEach {
+    filteringCharset = 'UTF-8'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     def replaceProperties = [
             minecraft_version        : minecraft_version,
             mod_id                   : mod_id,
             mod_name                 : mod_name,
+            mod_license              : mod_license,
             mod_version              : mod_version,
             module_shop_version_range: module_shop_version_range,
+            atomlib_version_range    : atomlibVersionRange,
     ]
     inputs.properties replaceProperties
-    filesMatching('META-INF/neoforge.mods.toml') {
+    filesMatching('fabric.mod.json') {
         expand replaceProperties
     }
 }
 
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        showStandardStreams = true
+    }
+}
+
 tasks.named('jar', Jar).configure {
-    archiveFileName = "Module-Shop-Stock-${mod_version}-for-NeoForge-${minecraft_version}.jar"
-    if (file('LICENSE').isFile()) {
-        from(file('LICENSE')) { into 'META-INF' }
+    archiveFileName = "Module-Shop-Stock-${mod_version}-for-Fabric-${minecraft_version}.jar"
+    from(rootProject.file('LICENSE')) {
+        into 'META-INF'
     }
 }

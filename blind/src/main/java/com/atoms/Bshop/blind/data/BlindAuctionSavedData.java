@@ -14,6 +14,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 
@@ -27,23 +28,21 @@ public class BlindAuctionSavedData extends SavedData {
 
     private static final SavedDataType<BlindAuctionSavedData> TYPE = new SavedDataType<>(
             Identifier.fromNamespaceAndPath(BlindAuctionMod.MODID, DATA_NAME),
-            level -> new BlindAuctionSavedData(),
-            level -> {
-                HolderLookup.Provider regs = level == null ? null : level.registryAccess();
-                return CompoundTag.CODEC.flatXmap(tag -> {
-                    try {
-                        return DataResult.success(load(tag, regs));
-                    } catch (RuntimeException ex) {
-                        return DataResult.error(() -> "Invalid blind auction data: " + ex);
-                    }
-                }, data -> {
-                    try {
-                        return DataResult.success(data.save(new CompoundTag(), regs));
-                    } catch (RuntimeException ex) {
-                        return DataResult.error(() -> "Cannot encode blind auction data: " + ex);
-                    }
-                });
-            });
+            BlindAuctionSavedData::new,
+            CompoundTag.CODEC.flatXmap(tag -> {
+                try {
+                    return DataResult.success(load(tag, null));
+                } catch (RuntimeException ex) {
+                    return DataResult.error(() -> "Invalid blind auction data: " + ex);
+                }
+            }, data -> {
+                try {
+                    return DataResult.success(data.save(new CompoundTag(), null));
+                } catch (RuntimeException ex) {
+                    return DataResult.error(() -> "Cannot encode blind auction data: " + ex);
+                }
+            }),
+            DataFixTypes.LEVEL);
 
     public static final class Loadout {
         public int zone = 2;

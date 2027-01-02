@@ -38,6 +38,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 
@@ -85,23 +86,21 @@ public final class StockMarketSavedData extends SavedData {
 
     private static final SavedDataType<StockMarketSavedData> TYPE = new SavedDataType<>(
             Identifier.fromNamespaceAndPath(StockMarketMod.MODID, NAME),
-            level -> new StockMarketSavedData(),
-            level -> {
-                HolderLookup.Provider regs = level == null ? null : level.registryAccess();
-                return CompoundTag.CODEC.flatXmap(tag -> {
-                    try {
-                        return DataResult.success(load(tag, regs));
-                    } catch (RuntimeException ex) {
-                        return DataResult.error(() -> "Invalid stock market data: " + ex);
-                    }
-                }, data -> {
-                    try {
-                        return DataResult.success(data.save(new CompoundTag(), regs));
-                    } catch (RuntimeException ex) {
-                        return DataResult.error(() -> "Cannot encode stock market data: " + ex);
-                    }
-                });
-            });
+            StockMarketSavedData::new,
+            CompoundTag.CODEC.flatXmap(tag -> {
+                try {
+                    return DataResult.success(load(tag, null));
+                } catch (RuntimeException ex) {
+                    return DataResult.error(() -> "Invalid stock market data: " + ex);
+                }
+            }, data -> {
+                try {
+                    return DataResult.success(data.save(new CompoundTag(), null));
+                } catch (RuntimeException ex) {
+                    return DataResult.error(() -> "Cannot encode stock market data: " + ex);
+                }
+            }),
+            DataFixTypes.LEVEL);
 
     public static StockMarketSavedData get(MinecraftServer server) {
         return server.overworld().getDataStorage().computeIfAbsent(TYPE);

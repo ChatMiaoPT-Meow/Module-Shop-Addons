@@ -3,63 +3,59 @@ package com.atoms.Bshop.blind.client;
 import cn.autoforged.module_shop.api.client.ShopModules;
 import com.atoms.Bshop.blind.BlindAuctionMod;
 import com.atoms.Bshop.blind.client.ui.BlindSound;
+import com.atoms.Bshop.blind.network.BlindAuctionNetwork;
 import com.mojang.blaze3d.platform.InputConstants;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingContext;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
-import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
-import net.neoforged.neoforge.common.NeoForge;
 
-/** 客户端入口（Dist.CLIENT 严格隔离）：商店侧栏内容页 + 首页小组件 + 回退界面 + 快捷键。 */
-@EventBusSubscriber(modid = BlindAuctionMod.MODID, value = Dist.CLIENT)
-public final class BlindAuctionClient {
+/** 客户端入口（Fabric ClientModInitializer 严格隔离）：商店侧栏内容页 + 首页小组件 + 回退界面 + 快捷键 + 客户端收发包。 */
+public final class BlindAuctionClient implements ClientModInitializer {
     public static final String MODULE_ID = "module_shop_blind";
-    public static final KeyMapping.Category KEY_CATEGORY = new KeyMapping.Category(
+    public static final KeyMapping.Category KEY_CATEGORY = KeyMapping.Category.register(
             Identifier.fromNamespaceAndPath(BlindAuctionMod.MODID, "blind"));
     public static KeyMapping OPEN_BLIND_KEY;
-    private static boolean gameBusRegistered;
 
-    private BlindAuctionClient() {}
-
-    @SubscribeEvent
-    public static void onClientSetup(FMLClientSetupEvent event) {
-        event.enqueueWork(() -> {
-            ShopModules.registerPage(MODULE_ID,
-                    () -> Component.translatable("module_shop_blind.nav.title"),
-                    BlindAuctionPage::new,
-                    BlindAuctionScreen::new);
-            BlindVaultHomeWidget.register();
-        });
-        if (!gameBusRegistered) {
-            gameBusRegistered = true;
-            NeoForge.EVENT_BUS.addListener(BlindAuctionClient::onClientTick);
-            NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
-                BlindAuctionState.reset();
-                BlindSound.resetTracking();
-            });
-            if (BlindRealTour.enabled()) {
-                NeoForge.EVENT_BUS.addListener(BlindRealTour::onClientTick);
+    @Override
+    public void onInitializeClient() {
+        BlindAuctionNetwork.setClientSender(payload -> {
+            if (ClientPlayNetworking.canSend(payload.type())) {
+                ClientPlayNetworking.send(payload);
             }
+        });
+        ClientPlayNetworking.registerGlobalReceiver(BlindAuctionNetwork.SnapshotPacket.TYPE,
+                (pkt, ctx) -> BlindAuctionState.apply(pkt.tag()));
+        ClientPlayNetworking.registerGlobalReceiver(BlindAuctionNetwork.ToastPacket.TYPE,
+                (pkt, ctx) -> BlindAuctionState.pushToast(pkt.message()));
+
+        ShopModules.registerPage(MODULE_ID,
+                () -> Component.translatable("module_shop_blind.nav.title"),
+                BlindAuctionPage::new,
+                BlindAuctionScreen::new);
+        BlindVaultHomeWidget.register();
+
+        OPEN_BLIND_KEY = new KeyMapping("key.module_shop_blind.open", InputConstants.Type.KEYBOARD,
+                InputConstants.KEY_B, KEY_CATEGORY);
+        KeyMappingHelper.registerKeyMapping(OPEN_BLIND_KEY, KeyMappingContext.IN_GAME);
+
+        ClientTickEvents.END_CLIENT_TICK.register(BlindAuctionClient::onClientTick);
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            BlindAuctionState.reset();
+            BlindSound.resetTracking();
+        });
+        if (BlindRealTour.enabled()) {
+            ClientTickEvents.END_CLIENT_TICK.register(BlindRealTour::onClientTick);
         }
     }
 
-    @SubscribeEvent
-    public static void onRegisterKeys(RegisterKeyMappingsEvent event) {
-        event.registerCategory(KEY_CATEGORY);
-        OPEN_BLIND_KEY = new KeyMapping("key.module_shop_blind.open", InputConstants.Type.KEYBOARD,
-                InputConstants.KEY_B, KEY_CATEGORY);
-        event.register(OPEN_BLIND_KEY);
-    }
-
-    private static void onClientTick(ClientTickEvent.Post event) {
-        Minecraft mc = Minecraft.getInstance();
+    private static void onClientTick(Minecraft mc) {
         boolean uiVisible = mc.gui.screen() instanceof BlindAuctionScreen
                 || (mc.gui.screen() != null && BlindAuctionPage.visibleOn(mc.gui.screen()) != null);
         BlindSound.pollStateTransitions(uiVisible);

@@ -6,7 +6,6 @@ import cn.autoforged.module_shop.api.client.ShopTheme;
 import cn.autoforged.module_shop.client.ui.render.Draw;
 import cn.autoforged.module_shop.client.ui.render.Text;
 import cn.autoforged.module_shop.client.ui.v2.V2;
-import cn.autoforged.module_shop_stock.StockMarketMod;
 import cn.autoforged.module_shop_stock.market.FeedStatus;
 import cn.autoforged.module_shop_stock.market.PriceSource;
 import io.github.humbleui.skija.Canvas;
@@ -15,17 +14,11 @@ import java.util.Locale;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
-import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 
 /**
- * 发现首页 / 个人页「股市脉搏」响应式小组件（严格 Dist.CLIENT 隔离）。
+ * 发现首页 / 个人页「股市脉搏」响应式小组件（Fabric 26.3 客户端注册）。
  * 宿主负责绘制 Tier 2/3 液态玻璃外壳，本类仅在透明玻璃上绘制数据内容。
  */
-@EventBusSubscriber(modid = StockMarketMod.MODID, value = Dist.CLIENT)
 public final class StockMarketHomeWidget {
     public static final String WIDGET_ID = "stock_market_pulse";
     private static final int CRYPTO_COLOR = 0xFF8B5CF6;
@@ -37,9 +30,8 @@ public final class StockMarketHomeWidget {
     private StockMarketHomeWidget() {
     }
 
-    @SubscribeEvent
-    public static void onClientSetup(FMLClientSetupEvent event) {
-        event.enqueueWork(() -> HomeWidgetKit.builder(WIDGET_ID)
+    public static void register() {
+        HomeWidgetKit.builder(WIDGET_ID)
                 .displayName(() -> Component.translatable("widget.module_shop_stock.pulse"))
                 .sizes(HomeWidget.Size.SMALL, HomeWidget.Size.MEDIUM)
                 .defaultSize(HomeWidget.Size.SMALL)
@@ -56,11 +48,10 @@ public final class StockMarketHomeWidget {
                                 Component.translatable("widget.module_shop_stock.refresh"),
                                 StockMarketHomeWidget::forceRefresh)))
                 .renderer(StockMarketHomeWidget::render)
-                .register());
+                .register();
     }
 
-    @SubscribeEvent
-    public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+    public static void reset() {
         lastRequestAt = 0L;
         lastHeartbeatAt = 0L;
     }

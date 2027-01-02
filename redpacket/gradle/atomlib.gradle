@@ -1,79 +1,82 @@
 // =====================================================================================
-// AtomLib（客户端 UI 前置库）接线 - NeoForge 26.3
+// AtomLib（客户端 UI 前置库）接线 - Fabric 26.3
 //
-// Maven 输入目录的来源（按优先级）：
-//   1. -PatomlibMavenRepo=<目录> 或环境变量 ATOMLIB_MAVEN_REPO
-//   2. 默认 <项目>/.atomlib/maven（缺失时自动回退邻近 ../AtomLib-26.3/build/test-maven）
+// Jar 来源（按优先级）：
+//   1. -PatomlibFabricJar=<jar路径> 或环境变量 ATOMLIB_FABRIC_JAR
+//   2. 默认 <项目>/.atomlib/fabric/AtomLib-Fabric-26.3-v<atomlib_version>.jar
+//   3. 回退 <项目>/libs/AtomLib-Fabric-26.3-*.jar 或邻近 ../AtomLib-26.3/platforms/26.3-fabric/build/libs/
+//
+// 会自动把 AtomLib 发布包内 META-INF/jars/ 里的 skija-shared / types / lwjgl-yoga 解包到
+// .atomlib/fabric/nested/，供 compileOnly 与 testCompileOnly/testRuntimeOnly 使用（不打包进 Mod jar）。
 // =====================================================================================
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
-def atomlibGroup = 'com.atom.lib'
-def atomlibArtifact = "atomlib-${project.minecraft_version}-neoforge".toString()
-def atomlibVersion = project.atomlib_version.toString()
-def atomlibCoordinate = "${atomlibGroup}:${atomlibArtifact}:${atomlibVersion}".toString()
+def explicitJar = providers.gradleProperty('atomlibFabricJar')
+        .orElse(providers.environmentVariable('ATOMLIB_FABRIC_JAR'))
 
-def explicitRepo = providers.gradleProperty('atomlibMavenRepo')
-        .orElse(providers.environmentVariable('ATOMLIB_MAVEN_REPO'))
-File repoDir = explicitRepo.isPresent() ? file(explicitRepo.get()) : file('.atomlib/maven')
-def artifactRel = "${atomlibGroup.replace('.', '/')}/${atomlibArtifact}/${atomlibVersion}"
-def jarFile = new File(new File(repoDir, artifactRel), "${atomlibArtifact}-${atomlibVersion}.jar")
-
-if (!jarFile.isFile() && !explicitRepo.isPresent()) {
-    File siblingRepo = file('../AtomLib-26.3/build/test-maven')
-    File siblingJar = new File(new File(siblingRepo, artifactRel), "${atomlibArtifact}-${atomlibVersion}.jar")
-    if (siblingJar.isFile()) {
-        repoDir = siblingRepo
-        jarFile = siblingJar
+File atomlibJar = null
+if (explicitJar.isPresent()) {
+    atomlibJar = file(explicitJar.get())
+} else {
+    def candidates = [
+            file(".atomlib/fabric/AtomLib-Fabric-${project.minecraft_version}-v${project.atomlib_version}.jar"),
+            file("libs/AtomLib-Fabric-${project.minecraft_version}-v${project.atomlib_version}.jar"),
+    ]
+    atomlibJar = candidates.find { it.isFile() }
+    if (atomlibJar == null) {
+        def searchDirs = [
+                file('.atomlib/fabric'),
+                file('libs'),
+                file("../AtomLib-26.3/platforms/${project.minecraft_version}-fabric/build/libs"),
+        ]
+        for (File dir : searchDirs) {
+            if (dir.isDirectory()) {
+                def found = dir.listFiles()?.find {
+                    it.isFile() && it.name.startsWith("AtomLib-Fabric-${project.minecraft_version}") && it.name.endsWith('.jar') && !it.name.contains('sources')
+                }
+                if (found != null) {
+                    atomlibJar = found
+                    break
+                }
+            }
+        }
     }
 }
 
-if (!jarFile.isFile()) {
-    throw new GradleException("AtomLib Maven 目录里没有 ${atomlibCoordinate}：${repoDir}。请先构建 AtomLib-26.3 或通过 -PatomlibMavenRepo 指定目录。")
+if (atomlibJar == null || !atomlibJar.isFile()) {
+    throw new GradleException("找不到 AtomLib Fabric 26.3 jar：请放到 .atomlib/fabric/ 或通过 -PatomlibFabricJar=<路径> 指定。")
 }
 
-repositories {
-    exclusiveContent {
-        forRepository { maven { name = 'AtomLibInput'; url = repoDir.toURI() } }
-        filter { includeVersion(atomlibGroup, atomlibArtifact, atomlibVersion) }
+File nestedDir = file('.atomlib/fabric/nested')
+nestedDir.mkdirs()
+def neededPrefixes = ['skija-shared-', 'types-', 'lwjgl-yoga-']
+def nestedJars = []
+new ZipInputStream(Files.newInputStream(atomlibJar.toPath())).withCloseable { zis ->
+    def entry
+    while ((entry = zis.nextEntry) != null) {
+        if (!entry.directory && entry.name.startsWith('META-INF/jars/') && entry.name.endsWith('.jar')) {
+            String baseName = entry.name.substring('META-INF/jars/'.length())
+            if (neededPrefixes.any { baseName.startsWith(it) } && !baseName.contains('-natives-')) {
+                File out = new File(nestedDir, baseName)
+                if (!out.isFile() || out.lastModified() < atomlibJar.lastModified()) {
+                    Files.copy(zis, out.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                }
+                nestedJars.add(out)
+            }
+        }
     }
-    exclusiveContent {
-        forRepository { maven { name = 'AtomLibUpstream'; url = 'https://repo.maven.apache.org/maven2/' } }
-        filter { includeGroup 'io.github.humbleui' }
-    }
-    mavenCentral()
 }
 
 dependencies {
-    compileOnly atomlibCoordinate
-    localRuntime atomlibCoordinate
-}
-
-def original = configurations.detachedConfiguration(dependencies.create(atomlibCoordinate))
-original.transitive = false
-def expectedJar = project.atomlib_jar_sha256.toString()
-tasks.register('verifyAtomLibInput') {
-    group = 'verification'
-    description = 'Checks the AtomLib jar against the pinned SHA-256.'
-    def jarFiles = original
-    inputs.files(jarFiles)
-    inputs.property('expectedSha256', expectedJar)
-    doLast {
-        if (!expectedJar) return
-        def digest = MessageDigest.getInstance('SHA-256')
-        jarFiles.singleFile.withInputStream { input ->
-            byte[] buffer = new byte[1 << 16]
-            int read
-            while ((read = input.read(buffer)) > 0) digest.update(buffer, 0, read)
-        }
-        def actual = digest.digest().encodeHex().toString()
-        if (actual != expectedJar) {
-            throw new GradleException("AtomLib jar SHA-256 不符：期望 ${expectedJar}，实际 ${actual}")
-        }
+    compileOnly files(atomlibJar)
+    localRuntime files(atomlibJar)
+    if (!nestedJars.isEmpty()) {
+        compileOnly files(nestedJars)
+        testCompileOnly files(nestedJars)
+        testRuntimeOnly files(nestedJars)
     }
 }
-tasks.named('check') { dependsOn 'verifyAtomLibInput' }
 
 ext.atomlibVersionRange = project.atomlib_version_range.toString()

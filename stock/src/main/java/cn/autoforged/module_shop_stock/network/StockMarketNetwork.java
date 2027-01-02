@@ -1,8 +1,10 @@
 package cn.autoforged.module_shop_stock.network;
 
 import cn.autoforged.module_shop_stock.StockMarketMod;
-import cn.autoforged.module_shop_stock.client.StockMarketClient;
 import cn.autoforged.module_shop_stock.server.StockServer;
+import java.util.function.Consumer;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -10,15 +12,17 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.neoforge.network.PacketDistributor;
-import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
-import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
+/** Fabric 26.3 网络注册：严格隔离客户端发送器与接收器，服务端零客户端类引用。 */
 public final class StockMarketNetwork {
     public static final String CHANNEL_VERSION = "4";
+    private static volatile Consumer<CustomPacketPayload> clientSender;
 
     private StockMarketNetwork() {
+    }
+
+    public static void registerClientSender(Consumer<CustomPacketPayload> sender) {
+        clientSender = sender;
     }
 
     public record Request(CompoundTag tag) implements CustomPacketPayload {
@@ -45,35 +49,27 @@ public final class StockMarketNetwork {
         }
     }
 
-    public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar(CHANNEL_VERSION);
-        registrar.playToServer(Request.TYPE, Request.CODEC, StockMarketNetwork::handleRequest);
-        registrar.playToClient(Response.TYPE, Response.CODEC, StockMarketNetwork::handleResponse);
-    }
-
-    private static void handleRequest(Request payload, IPayloadContext context) {
-        context.enqueueWork(() -> {
-            if (context.player() instanceof ServerPlayer player) {
+    public static void register() {
+        PayloadTypeRegistry.serverboundPlay().register(Request.TYPE, Request.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Response.TYPE, Response.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(Request.TYPE, (payload, context) -> {
+            ServerPlayer player = context.player();
+            if (player != null) {
                 StockServer.handleRequest(player, payload.tag());
             }
         });
     }
 
-    private static void handleResponse(Response payload, IPayloadContext context) {
-        context.enqueueWork(() -> StockMarketClient.handle(payload.tag()));
-    }
-
     public static void sendToPlayer(ServerPlayer player, CompoundTag tag) {
-        PacketDistributor.sendToPlayer(player, new Response(tag));
+        if (player != null && ServerPlayNetworking.canSend(player, Response.TYPE)) {
+            ServerPlayNetworking.send(player, new Response(tag));
+        }
     }
 
     public static void sendToServer(CompoundTag tag) {
-        ClientSender.send(new Request(tag));
-    }
-
-    private static final class ClientSender {
-        static void send(Request payload) {
-            net.neoforged.neoforge.client.network.ClientPacketDistributor.sendToServer(payload);
+        Consumer<CustomPacketPayload> sender = clientSender;
+        if (sender != null) {
+            sender.accept(new Request(tag));
         }
     }
 }

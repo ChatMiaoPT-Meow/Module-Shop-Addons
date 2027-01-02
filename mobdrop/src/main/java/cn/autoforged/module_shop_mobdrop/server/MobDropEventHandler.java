@@ -10,8 +10,13 @@ import cn.autoforged.module_shop_mobdrop.server.AntiFarmTracker.Verdict;
 import cn.autoforged.module_shop_mobdrop.server.DropRuleMatcher.EntityClass;
 import cn.autoforged.module_shop_mobdrop.server.PayoutAggregator.RecordSnapshot;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
+import net.fabricmc.fabric.api.entity.FakePlayer;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -20,7 +25,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
@@ -31,69 +38,75 @@ import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
-import net.neoforged.bus.api.EventPriority;
-import net.neoforged.bus.api.IEventBus;
-import net.neoforged.neoforge.common.util.FakePlayer;
-import net.neoforged.neoforge.event.entity.living.FinalizeSpawnEvent;
-import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 
 /**
- * 生物生成标记、击杀掉钱与玩家死亡掉星币事件监听器（纯服务端逻辑）。
+ * 生物生成标记、击杀掉钱与玩家死亡掉星币事件监听器（纯服务端逻辑，Fabric 26.3）。
  */
 public final class MobDropEventHandler {
-    /** 写入实体 PersistentData 的生成来源键名。 */
+    /** 生物生成来源键名与内存缓存上限。 */
     public static final String TAG_SPAWN_TYPE = "module_shop_mobdrop_spawn_type";
+    private static final int MAX_TRACKED_SPAWNS = 32_768;
+    private static final Map<UUID, String> SPAWN_TYPES = new ConcurrentHashMap<>();
 
     private MobDropEventHandler() {
     }
 
-    public static void register(IEventBus gameBus) {
-        gameBus.addListener(MobDropEventHandler::onFinalizeSpawn);
-        gameBus.addListener(MobDropEventHandler::onLivingDeath);
-        // 玩家死亡扣币挂在 LOWEST 优先级，确保若被复活/免死模组取消死亡则绝不误扣
-        gameBus.addListener(EventPriority.LOWEST, MobDropEventHandler::onPlayerDeathLowest);
+    public static void resetRuntime() {
+        SPAWN_TYPES.clear();
     }
 
-    private static void onPlayerDeathLowest(LivingDeathEvent event) {
-        if (event.isCanceled()) {
-            return;
-        }
-        LivingEntity victim = event.getEntity();
-        if (!(victim instanceof ServerPlayer deadPlayer) || deadPlayer instanceof FakePlayer || deadPlayer.level().isClientSide()) {
-            return;
-        }
-        ResolvedKiller killer = resolveKiller(deadPlayer, event.getSource());
-        ServerPlayer pvpKiller = null;
-        boolean killerIsFake = false;
-        if (killer != null && killer.player() != null && !killer.player().getUUID().equals(deadPlayer.getUUID())) {
-            pvpKiller = killer.player();
-            killerIsFake = pvpKiller instanceof FakePlayer;
-        }
-        MobDropManager.handlePlayerDeath(deadPlayer, pvpKiller, killerIsFake);
+    public static void register() {
+        // AFTER_DEATH 仅在死亡未被 ALLOW_DEATH 取消时触发，确保复活/免死模组不会误扣星币
+        ServerLivingEntityEvents.AFTER_DEATH.register(MobDropEventHandler::onEntityAfterDeath);
     }
 
-    /** 记录生物生成来源（用于识别刷怪笼 / 试炼刷怪笼 / 刷怪蛋 / 发射器等）。 */
-    private static void onFinalizeSpawn(FinalizeSpawnEvent event) {
-        if (event.getLevel().isClientSide()) {
+    /** 由 MobSpawnTrackerMixin 在 Mob.finalizeSpawn 时调用，记录刷怪笼/刷怪蛋等生成来源。 */
+    public static void recordSpawnReason(Mob mob, EntitySpawnReason reason) {
+        if (mob == null || reason == null) {
             return;
         }
-        if (event.getSpawnType() != null && event.getEntity() != null) {
-            event.getEntity().getPersistentData().putString(TAG_SPAWN_TYPE, event.getSpawnType().name());
+        if (SPAWN_TYPES.size() >= MAX_TRACKED_SPAWNS) {
+            SPAWN_TYPES.clear();
         }
+        SPAWN_TYPES.put(mob.getUUID(), reason.name());
     }
 
-    private static void onLivingDeath(LivingDeathEvent event) {
-        LivingEntity victim = event.getEntity();
-        if (victim == null || victim.level().isClientSide() || victim instanceof Player) {
+    private static void onEntityAfterDeath(LivingEntity victim, DamageSource source) {
+        if (victim == null || victim.level().isClientSide()) {
             return;
         }
+        if (victim instanceof ServerPlayer deadPlayer) {
+            if (deadPlayer instanceof FakePlayer) {
+                return;
+            }
+            ResolvedKiller killer = resolveKiller(deadPlayer, source);
+            ServerPlayer pvpKiller = null;
+            boolean killerIsFake = false;
+            if (killer != null && killer.player() != null && !killer.player().getUUID().equals(deadPlayer.getUUID())) {
+                pvpKiller = killer.player();
+                killerIsFake = pvpKiller instanceof FakePlayer;
+            }
+            MobDropManager.handlePlayerDeath(deadPlayer, pvpKiller, killerIsFake);
+            return;
+        }
+        if (victim instanceof Player) {
+            return;
+        }
+        String spawnType = SPAWN_TYPES.remove(victim.getUUID());
+        if (spawnType == null) {
+            spawnType = "";
+        }
+        handleMobKill(victim, source, spawnType);
+    }
+
+    private static void handleMobKill(LivingEntity victim, DamageSource source, String spawnType) {
         MobDropConfigData cfg = MobDropConfigManager.get();
         if (!cfg.enabled || cfg.rules.isEmpty()) {
             return;
         }
 
         // 解析击杀归属玩家与是否属于真实玩家直接/投射物/宠物击杀
-        ResolvedKiller resolved = resolveKiller(victim, event.getSource());
+        ResolvedKiller resolved = resolveKiller(victim, source);
         if (resolved == null) {
             return;
         }
@@ -116,7 +129,6 @@ public final class MobDropEventHandler {
         }
 
         // 多层防刷怪塔校验（防刷总开关关闭或规则单独豁免时直接放行）
-        String spawnType = victim.getPersistentData().getStringOr(TAG_SPAWN_TYPE, "");
         String dimId = victim.level().dimension().identifier().toString();
         int chunkX = victim.blockPosition().getX() >> 4;
         int chunkZ = victim.blockPosition().getZ() >> 4;

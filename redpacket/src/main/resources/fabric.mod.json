@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "${mod_id}",
+  "version": "${mod_version}",
+  "name": "${mod_name}",
+  "description": "模块商店（Module Shop）附属：红包。在商店左侧功能区发红包（拼手气 / 均分，可设口令与祝福语），红包会出现在聊天栏，点击即可领取；点「详情」查看手气最佳与领取明细，过期自动退回。",
+  "authors": [
+    "ChatMiaoPT-Meow"
+  ],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "cn.autoforged.module_shop_redpacket.RedPacketMod"
+    ],
+    "client": [
+      "cn.autoforged.module_shop_redpacket.client.RedPacketClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25",
+    "fabric-api": "*",
+    "module_shop": "${module_shop_version_range}"
+  },
+  "recommends": {
+    "atomlib": "${atomlib_version_range}"
+  },
+  "suggests": {
+    "atomchat": ">=0.10.0"
+  }
+}

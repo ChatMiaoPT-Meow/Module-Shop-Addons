@@ -1,21 +1,19 @@
 package cn.autoforged.module_shop_redpacket;
 
-import net.neoforged.neoforge.common.ModConfigSpec;
-
 /** 服务端配置（config/module_shop_redpacket-server.toml）。 */
 public final class RedPacketConfig {
-    public static final ModConfigSpec SPEC;
-    public static final ModConfigSpec.IntValue MAX_COUNT;
-    public static final ModConfigSpec.LongValue MIN_TOTAL;
-    public static final ModConfigSpec.LongValue MAX_TOTAL;
-    public static final ModConfigSpec.IntValue EXPIRE_MINUTES;
-    public static final ModConfigSpec.IntValue SEND_COOLDOWN_SECONDS;
-    public static final ModConfigSpec.BooleanValue ALLOW_SELF_CLAIM;
-    public static final ModConfigSpec.BooleanValue ANNOUNCE_FINISHED;
-    public static final ModConfigSpec.IntValue KEEP_HISTORY_HOURS;
+    public static final RedPacketConfigSpec SPEC;
+    public static final RedPacketConfigSpec.IntValue MAX_COUNT;
+    public static final RedPacketConfigSpec.LongValue MIN_TOTAL;
+    public static final RedPacketConfigSpec.LongValue MAX_TOTAL;
+    public static final RedPacketConfigSpec.IntValue EXPIRE_MINUTES;
+    public static final RedPacketConfigSpec.IntValue SEND_COOLDOWN_SECONDS;
+    public static final RedPacketConfigSpec.BooleanValue ALLOW_SELF_CLAIM;
+    public static final RedPacketConfigSpec.BooleanValue ANNOUNCE_FINISHED;
+    public static final RedPacketConfigSpec.IntValue KEEP_HISTORY_HOURS;
 
     static {
-        ModConfigSpec.Builder b = new ModConfigSpec.Builder();
+        RedPacketConfigSpec.Builder b = new RedPacketConfigSpec.Builder();
         b.push("red_packet");
         MAX_COUNT = b.comment("单个红包最多拆成几份").defineInRange("maxCount", 100, 1, 1000);
         MIN_TOTAL = b.comment("单个红包最小总额").defineInRange("minTotal", 1L, 1L, Long.MAX_VALUE / 4);
@@ -29,7 +27,11 @@ public final class RedPacketConfig {
         KEEP_HISTORY_HOURS = b.comment("结束后的红包详情保留多少小时")
                 .defineInRange("keepHistoryHours", 72, 1, 24 * 90);
         b.pop();
-        SPEC = b.build();
+        SPEC = b.build(RedPacketMod.MODID + "-server.toml");
+    }
+
+    public static void init() {
+        SPEC.load();
     }
 
     private RedPacketConfig() {

@@ -20,7 +20,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.server.MinecraftServer;
-import net.neoforged.fml.loading.FMLPaths;
+import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -61,7 +61,7 @@ public final class StockSeeder {
     public static void load(MinecraftServer server) {
         StockMarketSavedData data = StockMarketSavedData.get(server);
         data.seedIfEmpty();
-        Path path = FMLPaths.CONFIGDIR.get().resolve("module_shop_stock").resolve("stocks.json");
+        Path path = FabricLoader.getInstance().getConfigDir().resolve("module_shop_stock").resolve("stocks.json");
         if (!Files.isRegularFile(path)) {
             startRealFeeds(data);
             return;

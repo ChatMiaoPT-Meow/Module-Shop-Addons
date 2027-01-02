@@ -4,24 +4,20 @@ import cn.autoforged.module_shop.api.ApiVersion;
 import com.atoms.Bshop.blind.network.BlindAuctionNetwork;
 import com.atoms.Bshop.blind.server.BlindVaultServer;
 import com.mojang.logging.LogUtils;
-import net.neoforged.bus.api.IEventBus;
-import net.neoforged.fml.ModContainer;
-import net.neoforged.fml.common.Mod;
-import net.neoforged.fml.config.ModConfig;
-import net.neoforged.neoforge.common.NeoForge;
+import net.fabricmc.api.ModInitializer;
 import org.slf4j.Logger;
 
-/** 模组商店附属 · 遗迹盲仓（NeoForge 26.3 v3.8.0，适配 API 1.9.0）。 */
-@Mod(BlindAuctionMod.MODID)
-public class BlindAuctionMod {
+/** 模组商店附属 · 遗迹盲仓（Fabric 26.3 v3.8.0，适配 API 1.9.0）。 */
+public class BlindAuctionMod implements ModInitializer {
     public static final String MODID = "module_shop_blind";
     public static final Logger LOGGER = LogUtils.getLogger();
 
-    public BlindAuctionMod(IEventBus modBus, ModContainer container) {
+    @Override
+    public void onInitialize() {
         checkApiVersion();
-        container.registerConfig(ModConfig.Type.LOCAL, BlindAuctionConfig.COMMON_SPEC, MODID + "-common.toml");
-        modBus.addListener(BlindAuctionNetwork::register);
-        NeoForge.EVENT_BUS.register(new BlindVaultServer());
+        BlindAuctionConfig.init();
+        BlindAuctionNetwork.registerCommon();
+        BlindVaultServer.register();
     }
 
     static void checkApiVersion() {
